@@ -1400,10 +1400,37 @@ _AGG_WHY_TOP = re.compile(r"^no pom\.xml at the project root; (?P<top>\S+) (?:ag
                           + _AGG_RUN + "$")
 _AGG_WHY_ONE = re.compile(r"^no pom\.xml at the project root; (?P<agg>\S+) is the only aggregator pom \((?P<n>\d+) poms\)"
                           r"(?: and (?P<others>.+?) depend on it \((?P<edges>.+?)\))?" + _AGG_RUN +
+                          r"(?:; joined through a <parent>: (?P<par>.+?))?"
                           r"(?:; not listed by it and not linked: (?P<ex>.+?) \(left out — add them to its <modules> if "
                           r"they belong to the application\))?$")
-_AGG_WHY_SIB = re.compile(r"^no pom\.xml at the project root; (?P<n>\d+) poms depend on each other \((?P<edges>.+)\) and "
+_AGG_WHY_SIB = re.compile(r"^no pom\.xml at the project root; (?P<n>\d+) poms (?:depend on each other|"
+                          r"(?P<par>are linked by dependencies or a <parent>)) \((?P<edges>.+)\) and "
                           r"were built one by one — a root aggregator pom builds them in one reactor$")
+
+
+def parent_pairs_ko(text: str) -> str:
+    """``A/pom.xml (parent B/pom.xml), C/pom.xml`` 목록을 한국어로 바꾼다. 경로마다 백틱으로 감싼다."""
+    out = []
+    for item in text.split(", "):
+        m = re.match(r"^(?P<pom>.+) \(parent (?P<par>.+)\)$", item)
+        out.append(f"`{m.group('pom')}`(부모 `{m.group('par')}`)" if m else f"`{item}`")
+    return ", ".join(out)
+
+
+def _parent_linked_ko(m: "re.Match[str]") -> str:
+    """부모 pom이 애플리케이션 안에 있어 함께 바꾸고 빌드한 pom을 알리는 줄을 한국어로 바꾼다."""
+    more = f"과 그 밖의 {m.group('more')}개 pom은" if m.group("more") else "은"
+    return (f"{parent_pairs_ko(m.group('poms'))} 파일{more} 어느 `<modules>`에도 없지만 부모 pom이 이 애플리케이션 안에 "
+            "있어서 함께 바꾸고 빌드했습니다. 더 쓰지 않는 모듈이면 그 폴더를 지운 뒤 다시 요청해 주세요.")
+
+
+def _unlisted_poms_ko(m: "re.Match[str]") -> str:
+    """루트 pom.xml이 나열하지 않아 바꾸지도 빌드하지도 않은 pom을 알리는 줄을 한국어로 바꾼다."""
+    more = f"과 그 밖의 {m.group('more')}개 pom은" if m.group("more") else "은"
+    return (f"{parent_pairs_ko(m.group('poms'))} 파일{more} 루트 `pom.xml`의 `<modules>`로 이어져 있지 않아서 바꾸지 "
+            "않았고 빌드하지도 않았습니다. 그 폴더의 소스도 받은 그대로입니다. "
+            + ("부모 pom이 이번에 바뀐 pom은 지금 상태로는 빌드되지 않습니다. " if m.group("tail") else "")
+            + "애플리케이션에 필요한 모듈이면 루트 `pom.xml`의 `<modules>`에 추가한 뒤 다시 요청해 주세요.")
 
 
 def pom_only_ko(m: "re.Match[str]") -> str:
@@ -1586,11 +1613,18 @@ def _aggregator_why_base_ko(why: str) -> str:
             out += (f" {_spans(m.group('others'))} 모듈이 이 pom에 의존합니다(의존 관계: "
                     f"{_spans(m.group('edges'), '; ')}).")
         out += f" 루트 집계 pom에 {_spans(m.group('list'))} 모듈을 나열해 {run}"
+        if m.group("par"):
+            out += (f" {parent_pairs_ko(m.group('par'))} 파일은 다른 pom이 나열하지 않지만 `<parent>`로 이어져 있어 함께 "
+                    "넣었습니다.")
         if m.group("ex"):
             out += (f" 이 pom이 나열하지 않았고 연결되지도 않은 pom({_spans(m.group('ex'))})은 넣지 않았습니다. "
                     "애플리케이션에 필요한 pom이면 `<modules>`에 추가해 주세요.")
         return out
     m = _AGG_WHY_SIB.match(why)
+    if m and m.group("par"):
+        return (f"프로젝트 루트에 pom.xml이 없고 의존성이나 `<parent>`로 이어진 pom {m.group('n')}개(연결 관계: "
+                f"{_spans(m.group('edges'), '; ')})를 하나씩 따로 빌드하고 있었습니다. 루트 집계 pom으로 이 pom들을 한 "
+                "reactor로 함께 빌드합니다.")
     if m:
         return (f"프로젝트 루트에 pom.xml이 없고 서로 의존하는 pom {m.group('n')}개(의존 관계: "
                 f"{_spans(m.group('edges'), '; ')})를 하나씩 따로 빌드하고 있었습니다. 루트 집계 pom으로 이 pom들을 한 "
@@ -4717,6 +4751,15 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"on them — if they belong to the application, add them to the <modules> of (?P<d>.+?)/pom\.xml"
      r"(?P<gen> \(or the generated root pom\.xml\))? and run sbmig again; they were not migrated$",
      _left_out_poms_ko),
+    # 어느 <modules>에도 없지만 부모 pom이 애플리케이션 안에 있어 함께 바꾼 pom
+    (r"^poms no <modules> lists whose parent is in the application \((?P<poms>.+?)(?: and (?P<more>\d+) more)?\): they "
+     r"were changed and built together with it — if one of them is no longer used, remove its folder and run sbmig "
+     r"again$", _parent_linked_ko),
+    # 루트 pom.xml이 있는 프로젝트에서 그 pom이 나열하지 않은 pom
+    (r"^poms the root pom\.xml does not list \((?P<poms>.+?)(?: and (?P<more>\d+) more)?\): no <modules> entry leads to "
+     r"them, so they and the modules they list were not changed and not built in this run — if they belong to the "
+     r"application, add them to the <modules> of pom\.xml and run sbmig again"
+     r"(?P<tail>; a pom that inherits from a pom this run changed will not build as it is)?$", _unlisted_poms_ko),
     # pom 파일만 있어 이번 실행에서 뺀 최상위 pom(sbmig.analyze.pom_only.POM_ONLY_LINE, POM_ONLY_CONVERT_LINE)
     (POM_ONLY_LINE_RE.pattern, pom_only_ko),
     # 구조를 유지하는 실행이 결과에서 뺀 임시 루트 pom. 영어 문장은 엔진의 aggregator-removed 처리가 쓴다
@@ -4760,11 +4803,11 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     # 생성한 루트 pom에 넣지 않아 빌드하지 않은 pom
     (r"^poms left out of the generated root \((?P<poms>.+?)\): (?P<why>same coordinates as .+); they "
      r"were not built in this run$", _profile_skipped_ko),
-    (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<m>.+?) for this run and "
-     r"removed it again; the result keeps the project's own (?:structure|modules), build it from (?P<b>.+?) as "
+    (r"^no pom\.xml at the project root: sbmig used a temporary root pom listing (?P<mods>.+?) for this run and "
+     r"removed it again; the result keeps the project's own (?:structure|modules), build it from (?P<places>.+?) as "
      r"before$",
-     r"프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. "
-     r"빌드는 예전처럼 `\g<b>`에서 하시면 됩니다."),
+     lambda m: ("프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. "
+                f"빌드는 예전처럼 {_spans(m.group('places'))}에서 하시면 됩니다.")),
     (r"^'(?P<mvn>[^']*)' is not runnable(?: \((?P<d>.*)\))?: install Maven or set build\.mvn; every build below will fail$",
      lambda m: (f"Maven({m.group('mvn')})을 실행할 수 없습니다" + (f"({m.group('d')})" if m.group("d") else "")
                 + ". Maven을 설치하거나 build.mvn을 설정해 주세요. 이대로는 이후 모든 빌드가 실패합니다.")),

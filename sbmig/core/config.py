@@ -967,6 +967,9 @@ class IntakeConfig(BaseModel):
     # tools.jar의 좌표로 보는 groupId:artifactId. 다른 좌표여도 경로가 JDK 폴더를 가리키면 같은 것으로 본다
     jdk_tools_jar_coordinates: list[str] = Field(
         default_factory=lambda: ["jdk.tools:jdk.tools", "com.sun:tools", "sun.jdk:tools"])
+    # 루트 pom이 없는 프로젝트에서 어느 <modules>에도 없지만 부모 pom이 애플리케이션 안에 있는 pom의 처리
+    # join은 함께 바꾸고 빌드한다. leave는 빼고 보고서에 이름만 남긴다
+    parent_linked_poms: Literal["join", "leave"] = "join"
     # build.xml의 source / target이 이보다 낮으면 올린다. JDK 21은 1.8 미만을 컴파일하지 못한다
     min_java_source: str = "1.8"
     # pom.properties나 패키지를 찾으려고 열어 보는 jar 크기의 상한(바이트). 이보다 큰 jar는 열지 않는다

@@ -558,6 +558,7 @@ class Workspace:
         self.git_branch = f"sbmig/{run_id}"
         self._git_ready = False
         self.encoding_candidates: tuple[str, ...] = DEFAULT_ENCODING_CANDIDATES
+        self.parent_linked_poms = "join"               # intake.parent_linked_poms. 루트 집계 pom을 계획할 때 읽는다
         self._read_encodings: dict[str, str] = {}      # 절대 경로별로 마지막에 읽거나 쓴 인코딩
         # 접수에서 찾은 pom 복사본 폴더(IDE 출력이나 백업 폴더, boot/bin 등).
         # walk / glob이 target/처럼 건너뛴다

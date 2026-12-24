@@ -29,6 +29,9 @@ or notes.
   out of `top_poms` and of `plan_aggregator`'s tops when the tree is refused today and leaving it out makes a plan
   (v2.1z-ef rule 2); the plan names it in `pom_only`, and `pom_only_left_out(ws)` gives the same list to the
   conversion. Every other tree keeps today's tops and plan.
+* A top pom whose own `<parent>` is a pom file in another top's subtree is linked to that top like a dependency
+  link (`_parent_links`; docs/INTERFACES.md "v2.1z-fl"): the run changes the parent, so the child joins the
+  generated root (`AggregatorPlan.parent_linked`). `ws.parent_linked_poms = "leave"` switches the rule off.
 * `write_aggregator(ws, plan)` — writes `pom.xml` (packaging pom, `<modules>`, property `sbmig.project-name`).
 * `ear_without_modules(ws)` — the root pom is an EAR whose WAR / EJB / same-group modules are not in the tree:
   the reason to reject the run at intake, else None.
@@ -91,11 +94,21 @@ class AggregatorPlan:
     set_aside: list[str] = field(default_factory=list)
     # 프로필 모듈을 치울 수 없어 예전처럼 읽은 이유. 비어 있으면 치울 수 있었거나 프로필 모듈이 없다
     profile_not_set_aside: str = ""
+    # 부모 pom이 다른 최상위 pom 아래에 있어 함께 넣은 (pom, 부모 pom). 어느 <modules>에도 없는 pom이다
+    parent_linked: list[tuple[str, str]] = field(default_factory=list)
+    # <parent>로만 이어져 더 넣은 모듈 폴더. 의존성으로는 이어지지 않아 제 폴더에서 따로 빌드할 수 있다
+    parent_only: list[str] = field(default_factory=list)
+
+    @property
+    def main_module(self) -> str:
+        """애플리케이션을 대표하는 모듈 폴더를 반환한다. ``<parent>``로만 이어진 모듈은 건너뛴다."""
+        return next((m for m in self.modules if m not in self.parent_only), self.modules[0])
 
 
 PROFILE_TAIL = ("the root aggregator pom lists them too, and while sbmig runs those profile lists are set aside, so "
                 "each module is built once whatever profile is active")
 MAX_POM_BYTES = 8 * 1024 * 1024               # packaged._read_pom_root와 같은 한도. 더 큰 pom은 치우지 않는다
+PARENT_LINK = "{pom} (parent {parent})"         # <parent>로 이어진 pom 하나. 이유 문구와 인수인계 줄이 함께 쓴다
 SAME_COORDINATES = "same coordinates as {other}"
 NOT_FOLLOWED = "{pom}: the module entry {text} of profile {pid} cannot be followed"
 NOT_SAFE = "{pom}: the profile's <modules> element cannot be set aside safely"
@@ -477,6 +490,9 @@ def _plan(ws: Any, profiles: bool = True) -> Optional[AggregatorPlan]:
     extra, lst, not_set_aside, edit = _profile_reading(ws, poms, by_path) if profiles else ({}, None, "", [])
     tops, pom_only = _leave_out_pom_only(ws, poms, by_path, _sorted_tops(poms, extra), warnings, extra)
     plan = _plan_tops(poms, by_path, tops, pom_only, extra)
+    # 프로필 모듈을 치우지 못한 트리는 예전처럼 계획한다. 프로필이 나열한 pom을 더 넣으면 두 번 빌드될 수 있다
+    if profiles and not not_set_aside:
+        plan = _join_parent_linked(ws, poms, by_path, tops, extra, plan)
     if plan is not None and pom_only:
         plan.pom_only = pom_only
     if plan is not None and lst is not None:
@@ -486,12 +502,159 @@ def _plan(ws: Any, profiles: bool = True) -> Optional[AggregatorPlan]:
     return plan
 
 
+def in_tree_parent(p: PomInfo, by_path: dict[str, PomInfo]) -> PomInfo | None:
+    """``<parent>``의 경로가 가리키는 프로젝트 안의 pom을 반환한다. 좌표가 다르거나 확실하지 않으면 None이다.
+
+    The `<relativePath>` (or Maven's default `../pom.xml`) must name a parsed pom whose groupId and artifactId are
+    the `<parent>`'s and whose version does not contradict it (Maven then goes to the repository, so that file is
+    not the parent). An empty `<relativePath/>` or a `${` in it names none."""
+    from .pom_parser import _parent_target
+    if p.parent is None or "${" in (p.parent_relative_path or ""):
+        return None
+    par = by_path.get(_parent_target(p) or "")
+    if par is None or par is p or (par.group_id, par.artifact_id) != (p.parent.group_id, p.parent.artifact_id):
+        return None
+    said, own = p.parent.version or "", _plain_version(par)
+    return None if own is not None and "${" not in said and said != own else par
+
+
+_UP_SEGMENT = re.compile(r"(?<![\w.])\.\.(?![\w.])")      # 상위 폴더로 가는 경로 조각. 말줄임표 같은 점 세 개는 아니다
+
+
+def _without(project: ET.Element, *names: str) -> list[ET.Element]:
+    """``<project>``와 프로필의 바로 아래 요소 가운데 이름이 ``names``에 없는 것을 반환한다."""
+    from .pom_parser import _child, _children, _local
+    out = [c for c in project if _local(c.tag) not in (*names, "profiles")]
+    for prof in _children(_child(project, "profiles"), "profile"):
+        out += [c for c in prof if _local(c.tag) not in names]
+    return out
+
+
+def _values(el: ET.Element) -> list[str]:
+    """요소와 그 아래 모든 요소의 글과 속성값을 반환한다. 주석은 파서가 이미 뺐다."""
+    return [v for e in el.iter() for v in (e.text, e.tail if e is not el else None, *e.attrib.values()) if v]
+
+
+def _reads_outside(ws: Any, p: PomInfo, by_path: dict[str, PomInfo]) -> bool:
+    """pom의 빌드가 자기 폴더 밖을 읽으면 True를 반환한다. pom을 읽지 못해 알 수 없을 때도 True다.
+    Maven을 부르기 전이라 pom에 적힌 글로만 판단한다.
+
+    An outside property = one of the pom's or of an in-tree ancestor's `<properties>` (profiles included) whose
+    value has `..` as a path segment or references an outside property. The pom reads outside when it uses `..` or
+    such a property anywhere but in its `<parent>`, `<properties>` and `<modules>`, or when a `<build>` of an
+    in-tree ancestor does. A parent that only defines such a property is no reason."""
+    from .pom_parser import _children, _local
+    chain: list[PomInfo] = []
+    cur: PomInfo | None = p
+    while cur is not None and not any(cur is q for q in chain):
+        chain.append(cur)
+        cur = in_tree_parent(cur, by_path)
+    projects = []
+    for q in chain:
+        project = _read_project(ws, q.path)
+        if project is None:
+            return True
+        projects.append(project)
+    props: list[tuple[str, str]] = []
+    for project in projects:
+        for holder in (project, *(x for ps in _children(project, "profiles") for x in _children(ps, "profile"))):
+            for block in _children(holder, "properties"):
+                props += [(_local(c.tag), c.text or "") for c in block]
+    outside: set[str] = set()
+
+    def out(text: str) -> bool:
+        return bool(_UP_SEGMENT.search(text)) or any("${" + n + "}" in text for n in outside)
+    while True:
+        more = {n for n, v in props if n not in outside and out(v)}
+        if not more:
+            break
+        outside |= more
+    used = _without(projects[0], "parent", "properties", "modules")
+    used += [c for project in projects[1:] for c in _without(project) if _local(c.tag) == "build"]
+    return any(out(v) for el in used for v in _values(el))
+
+
+def _joins_outside_reader(ws: Any, link: tuple[str, str], by_path: dict[str, PomInfo], tops: list[PomInfo],
+                          extra: dict[str, list[str]] | None, today: AggregatorPlan | None) -> bool:
+    """연결이 새로 넣는 pom 가운데 자기 폴더 밖을 읽어 빌드하는 것이 있으면 True를 반환한다.
+    그런 모듈은 정규화 대상이 된다. 대상이 둘이면 정규화하지 못해 실행이 멈추므로 넣지 않는다.
+
+    Looked at: the child and the modules it lists that make an artifact. A side already in `today`'s plan is built
+    with or without the link; when the child is that side, the parent's top is what the link brings in."""
+    child, parent = link
+    known = set(today.modules) if today is not None else set()
+    new = [t for t in tops if t.path == child or (today is not None and any(
+        q.path == parent for q in _subtree(t, by_path, extra)))]
+    for t in new:
+        if posixpath.dirname(t.path) in known:
+            continue
+        for q in _subtree(t, by_path, extra):
+            if (q.path == child or q.packaging != "pom") and _reads_outside(ws, q, by_path):
+                log.debug("parent link not used: %s (parent %s): %s builds from outside its folder", child, parent,
+                          q.path)
+                return True
+    return False
+
+
+def _parent_links(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomInfo],
+                  extra: dict[str, list[str]] | None = None) -> list[tuple[str, str]]:
+    """``<parent>``가 다른 최상위 pom 아래에 있는 pom 파일인 최상위 pom을 (pom, 부모 pom)으로 반환한다.
+    확실하지 않으면 넣지 않는다. 폴더에 pom만 있는 pom도 빌드할 것이 없어 넣지 않는다.
+
+    The parent = `in_tree_parent`; one inside the pom's own reach is no link."""
+    out: list[tuple[str, str]] = []
+    for t in tops:
+        par = in_tree_parent(t, by_path)
+        if par is None or any(q is par for q in _subtree(t, by_path, extra)):
+            continue
+        out.append((t.path, par.path))
+    if out:
+        alone = set(pom_only_tops(ws, poms, tops))
+        out = [x for x in out if x[0] not in alone]
+    return out
+
+
+def _separate_services(ws: Any, poms: list[PomInfo]) -> bool:
+    """따로 배포하는 서비스가 둘 이상인 프로젝트면 True를 반환한다. 분석이 MSA로 보는 기준과 같다."""
+    from .classifier import msa_deployables, service_roots
+    from .source_scanner import scan_sources
+    found, _why = msa_deployables(poms, scan_sources(ws))
+    return len(service_roots(found, poms)) >= 2
+
+
+def _join_parent_linked(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomInfo],
+                        extra: dict[str, list[str]] | None, today: AggregatorPlan | None) -> AggregatorPlan | None:
+    """``<parent>``로 이어진 최상위 pom까지 넣은 계획을 반환한다. 그런 pom이 없으면 ``today``를 그대로 반환한다.
+    실행은 부모 pom을 바꾼다. 자식을 빼 두면 그 자식은 더 빌드되지 않는다.
+
+    `today` = the plan by dependency links alone. It stays when the switch is `leave`, when no link adds a pom, or
+    when there was none and the tree holds separate services (the MSA path builds each on its own)."""
+    if len(tops) < 2 or getattr(ws, "parent_linked_poms", "join") == "leave":
+        return today
+    try:
+        links = [x for x in _parent_links(ws, poms, by_path, tops, extra)
+                 if not _joins_outside_reader(ws, x, by_path, tops, extra, today)]
+        plan = _plan_tops(poms, by_path, tops, extra=extra, links=links, today=today) if links else None
+        if plan is None or (today is None and _separate_services(ws, poms)):
+            return today
+        return plan
+    except Exception as e:  # noqa: BLE001 - 부모 관계를 읽지 못하면 의존성만 본 계획을 쓴다
+        log.warning("poms linked by a <parent> not joined: %s: %s", type(e).__name__, e)
+        return today
+
+
 def _plan_tops(poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomInfo],
-               pom_only: list[str] | None = None, extra: dict[str, list[str]] | None = None
+               pom_only: list[str] | None = None, extra: dict[str, list[str]] | None = None,
+               links: list[tuple[str, str]] | None = None, today: AggregatorPlan | None = None
                ) -> AggregatorPlan | None:
     """정해진 최상위 pom ``tops``로 집계 pom을 계획한다. 계획할 수 없으면 None을 반환한다.
     ``pom_only``는 pom만 있어 뺀 최상위 pom이다. 최상위 pom이 하나만 남았을 때 이유 문구에 쓴다.
-    ``extra``는 프로필 ``<modules>``가 가리키는 pom이다. 최상위 pom이 닿는 범위에 넣는다."""
+    ``extra``는 프로필 ``<modules>``가 가리키는 pom이다. 최상위 pom이 닿는 범위에 넣는다.
+    ``links``는 ``<parent>``로 이어진 (pom, 부모 pom)이고 ``today``는 의존성만 보고 세운 계획이다.
+
+    A link is used only when it joins the group that holds the application (the lone aggregator, else `today`'s
+    group) and no pom of the two sides has the coordinates of one of the other. `today`'s name, groupId and
+    version stay. No link used and `today` given: None (the caller keeps `today`)."""
     if not tops:
         return None
     trees = {t.path: _subtree(t, by_path, extra) for t in tops}
@@ -506,7 +669,7 @@ def _plan_tops(poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomI
                     if b is not a and any(_links_to(d, pb) for pb in trees[b.path]):
                         deps[a.path].add(b.path)
     # 방향을 무시하고 연결된 그룹을 찾는다
-    parent = {t.path: t.path for t in tops}
+    parent: dict[str, str] = {}
 
     def find(x: str) -> str:
         while parent[x] != x:
@@ -514,17 +677,46 @@ def _plan_tops(poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomI
             x = parent[x]
         return x
 
-    for a, bs in deps.items():
-        for b in bs:
-            parent[find(a)] = find(b)
+    def unite(use: list[tuple[str, str]]) -> list[tuple[str, str, str]]:
+        """의존성과 ``use``의 부모 관계로 그룹을 새로 만든다. 새로 이은 (pom, 부모 pom, 부모가 속한 최상위 pom)을 반환한다."""
+        parent.clear()
+        parent.update({t.path: t.path for t in tops})
+        for a, bs in deps.items():
+            for b in bs:
+                parent[find(a)] = find(b)
+        done: list[tuple[str, str, str]] = []
+        for child, par in use:
+            top = next((t.path for t in tops if t.path != child and any(q.path == par for q in trees[t.path])), None)
+            if top is None or find(top) == find(child):
+                continue
+            mine, theirs = ([q for t in tops if find(t.path) == find(x) for q in trees[t.path]] for x in (child, top))
+            # 좌표가 같은 pom이 둘이면 Maven이 reactor 전체를 거부한다
+            if any(q is not r and _same_reactor_coordinates(q, r) for q in mine for r in theirs):
+                continue
+            parent[find(child)] = find(top)
+            done.append((child, par, top))
+        return done
+
+    aggregators = [t for t in tops if len(trees[t.path]) > 1]
+    before = {posixpath.join(m, "pom.xml") for m in today.modules} if today is not None else set()
+    unite([])
+    by_dep = {t.path for t in tops if len(aggregators) == 1 and find(t.path) == find(aggregators[0].path)}
+    joined = unite(links or [])
+    # 애플리케이션이 든 그룹에 닿지 않는 부모 관계는 쓰지 않는다. 따로 있는 pom 묶음 때문에 계획이 없어지지 않게 한다
+    anchor = aggregators[0].path if len(aggregators) == 1 else min(before) if before else None
+    if joined and anchor is not None:
+        near = [(c, p) for c, p, _t in joined if find(c) == find(anchor)]
+        if len(near) < len(joined):
+            joined = unite(near)
+    if links and not joined:
+        return None
     groups: dict[str, list[PomInfo]] = {}
     for t in tops:
         groups.setdefault(find(t.path), []).append(t)
     linked = [g for g in groups.values() if len(g) >= 2]
     # 최상위 pom 중 다른 pom을 묶는 집계 pom이 하나뿐이면 그것이 애플리케이션 루트다.
     # 연결된 pom은 함께 나열하고 나머지는 빼고 보고한다. 집계 pom이 둘 이상이면 서로 다른 앱으로 본다
-    aggregators = [t for t in tops if len(trees[t.path]) > 1]
-    if len(aggregators) == 1 and len(linked) <= 1:
+    if len(aggregators) == 1 and (len(linked) <= 1 or today is not None):
         agg = aggregators[0]
         members = next((g for g in groups.values() if agg in g), [agg])
         if len(linked) == 1 and agg not in linked[0]:
@@ -538,35 +730,53 @@ def _plan_tops(poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomI
     else:
         members = linked[0]
     excluded = sorted(t.path for t in tops if t not in members)
-    # 의존하는 모듈 뒤에 오도록 정렬한다. 순서가 같으면 경로순이다
+    # 의존하는 모듈과 부모 pom이 든 모듈 뒤에 오도록 정렬한다. 순서가 같으면 경로순이다
+    after = {p: set(bs) for p, bs in deps.items()}
+    for child, _par, top in joined:
+        after[child].add(top)
     order: list[PomInfo] = []
     pending = sorted(members, key=lambda p: p.path)
     while pending:
         ready = [p for p in pending if all(b in {o.path for o in order} or b not in {m.path for m in members}
-                                           for b in deps[p.path])]
+                                           for b in after[p.path])]
         nxt = ready[0] if ready else pending[0]          # 순환이 있으면 경로순을 따른다
         order.append(nxt)
         pending.remove(nxt)
-    edges = "; ".join(f"{_dir(a)} → {', '.join(posixpath.dirname(b) for b in sorted(deps[a.path]))}"
-                      for a in order if deps[a.path])
     agg_only = len(aggregators) == 1 and aggregators[0] in members
     if agg_only:
         agg = aggregators[0]
-        others = [_dir(p) for p in order if p is not agg]
+        others = [_dir(p) for p in order if p is not agg and p.path in by_dep]
+        edges = _edges_text([a for a in order if a.path in by_dep], deps)
+        through = ", ".join(PARENT_LINK.format(pom=c, parent=p) for c, p, _t in joined)
         reason = (f"no pom.xml at the project root; {agg.path} is the only aggregator pom ({len(trees[agg.path])} poms)"
                   + (f" and {', '.join(others)} depend on it ({edges})" if others else "")
                   + " — a root aggregator pom listing " + ", ".join(_dir(p) for p in order)
                   + " lets Maven run from the project root"
+                  + (f"; joined through a <parent>: {through}" if through else "")
                   + (f"; not listed by it and not linked: {', '.join(excluded)} (left out — add them to its <modules> "
                      "if they belong to the application)" if excluded else ""))
     else:
-        reason = (f"no pom.xml at the project root; {len(members)} poms depend on each other ({edges}) and were built "
+        how = "are linked by dependencies or a <parent>" if joined else "depend on each other"
+        reason = (f"no pom.xml at the project root; {len(members)} poms {how} ({_edges_text(order, after)}) and were built "
                   "one by one — a root aggregator pom builds them in one reactor")
     every: list[PomInfo] = []                            # 나열한 pom과 그 모듈 pom. PomInfo는 해시가 없어 목록으로 모은다
-    for q in (q for m in members for q in trees[m.path]):
+    # <parent>로 더 넣은 pom은 프로젝트의 이름과 좌표를 바꾸지 않는다
+    for q in (q for m in members if not before or m.path in before for q in trees[m.path]):
         if not any(q is e for e in every):
             every.append(q)
-    return _make_plan([_dir(p) for p in order], every, poms, reason, excluded)
+    plan = _make_plan([_dir(p) for p in order], every, poms, reason, excluded)
+    if joined:
+        plan.parent_linked = sorted((c, p) for c, p, _t in joined if c not in before)
+        ins = {p.path for p in members}
+        tied = {x for a in ins for b in deps[a] & ins for x in (a, b)}
+        plan.parent_only = [_dir(p) for p in order if before and p.path not in before and p.path not in tied]
+    return plan
+
+
+def _edges_text(tops: list[PomInfo], edges: dict[str, set[str]]) -> str:
+    """최상위 pom 사이의 연결을 ``A → B, C; D → B`` 형태로 적는다. 이유 문구에 쓴다."""
+    return "; ".join(f"{_dir(a)} → {', '.join(posixpath.dirname(b) for b in sorted(edges[a.path]))}"
+                     for a in tops if edges[a.path])
 
 
 def _single_top_plan(top: PomInfo, tree: list[PomInfo], poms: list[PomInfo],

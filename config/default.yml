@@ -97,6 +97,11 @@ intake:
   strip_deploy_extensions: true
   # 배포 전송용 확장의 목록(배포본에 포함). 경로는 sbmig 체크아웃 기준이다.
   build_extensions_file: knowledge/libraries/build_extensions.yml
+  # 루트 pom.xml이 없는 프로젝트에서, 어느 <modules>에도 없지만 <parent>가 애플리케이션 안의 pom 파일인 pom의 처리.
+  # 따로 빌드해서 돌리는 배치가 이런 모양이다. 부모 pom이 바뀌므로 그대로 두면 더는 빌드되지 않는다.
+  #   join: 애플리케이션과 함께 바꾸고 빌드한다. 보고서에 이름을 남긴다.
+  #   leave: 바꾸지 않고 빌드하지도 않는다. 보고서에 이름만 남긴다.
+  parent_linked_poms: join
   # JDK의 tools.jar를 system scope로 선언한 의존성을 첫 Maven 호출 전에 pom에서 지울지 여부.
   # JDK 9부터 tools.jar가 없고 그 안의 클래스는 JDK에 들어 있다. 개발자 PC의 경로(D:/...)가 적혀 있으면
   # Linux의 Maven은 pom을 읽지도 못한다. 프로젝트 폴더 안의 jar를 가리키는 선언은 지우지 않는다.

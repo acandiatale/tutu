@@ -582,3 +582,23 @@ def test_a_second_rung_without_the_line_records_nothing(cfg, tmp_path):
     ws = _ws(tmp_path, _layout())
     _orch, report, _calls = _run(cfg, ws, SecondRung(text=""))
     assert report.layout_normalization.state == "normalized"
+
+
+def test_a_module_joined_through_its_parent_is_no_candidate_but_keeps_its_files():
+    """v2.1z-fl: such a module beside the web module must not make two; its own files are never moved into another."""
+    from types import SimpleNamespace
+
+    from sbmig.loop.normalize_step import joined_modules
+    from sbmig.restructure.normalize import candidate_entries
+
+    def orch(**g):
+        return SimpleNamespace(_generated_root_record=lambda: g)
+    mods = {"APP/WEB", "APP/BATCH", "APP/OPS/A"}
+    assert joined_modules(orch(), mods) == set() == joined_modules(orch(modules=["APP"]), mods)
+    skip = joined_modules(orch(modules=["APP", "APP/BATCH", "APP/OPS"], parent_only=["APP/BATCH", "APP/OPS"]), mods)
+    assert skip == {"APP/BATCH", "APP/OPS/A"}
+    assert joined_modules(orch(modules=["X", "X/APP"], parent_only=["X"]), {"X/APP/WEB"}) == set()
+    entries = [{"kind": "class", "module": m, "source": s, "path": "A.class"} for m, s in (
+        ("APP/WEB", "DEV/src/A.java"), ("APP/WEB", "APP/BATCH/src/B.java"), ("APP/BATCH", "DEV/batch/C.java"))]
+    assert set(candidate_entries({"entries": entries}, mods)) == {"APP/WEB", "APP/BATCH"}
+    assert candidate_entries({"entries": entries}, mods, skip=skip) == {"APP/WEB": entries[:1]}

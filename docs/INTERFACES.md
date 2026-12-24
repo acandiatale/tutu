@@ -17268,3 +17268,69 @@ Tomcat; `name-generator`, `scope-resolver`, `scoped-proxy`, `custom` and `aspect
 Not in this step (named): `tx:annotation-driven` (the XML finds the manager by name, the annotation by type),
 `context:property-placeholder`, `aop:config` / `tx:advice`, `mvc:*`, `task:*`, `cache:*`, the framework's own
 elements, nested elements, the beans the upgrade pinned.
+
+## v2.1z-fl — a pom no `<modules>` lists: joined when its parent is in the application, named otherwise
+
+A company project holds a batch program beside its application: `APP/BATCH/pom.xml` has sources and names
+`APP/pom.xml` as its `<parent>`, but no `<modules>` lists it (it is built and run on its own). The run left it out and
+named it. The run changes `APP/pom.xml`, so the child left as uploaded would no longer build. The user: "parent로
+app/pom.xml의 아티팩트를 잡고있긴해! 얘도 별도로 마이그레이션을 해주긴 해야할거같은데!"
+
+**A tree without a top pom: the pom joins.** `sbmig/analyze/aggregator.py`: the plan by dependency links is made as
+before; then `_join_parent_linked` adds every top pom whose own `<parent>` is a pom file in another top's subtree
+(`_parent_links`, `in_tree_parent`). The generated root lists it after the top that holds its parent, and everything
+after that is the existing path: the run changes and builds it, the remediation takes its folder as a target, a run
+that keeps the project's structure removes the generated root at the end (its line then names every folder to build).
+
+A parent counts only when all of this holds; otherwise the pom is left out and named as before:
+
+| Condition | Why |
+|---|---|
+| the `<relativePath>` (or Maven's default `../pom.xml`) names a pom the analysis parsed; an empty `<relativePath/>` or a `${…}` in it names none | that is the file Maven itself reads |
+| that pom's groupId and artifactId are the `<parent>`'s, and its version does not contradict it | else Maven takes the parent from the repository |
+| the parent lies in the group that holds the application (the lone aggregator's, else the dependency plan's) | a separate bundle of poms must not undo a plan |
+| no pom of the two sides has the coordinates of one of the other | Maven refuses a reactor with two equal projects |
+| the child is not a pom-only top; the tree's profile module lists were set aside | nothing to build; a profile-listed pom must not be built twice |
+| the child's build reads no folder outside its own folder, as far as pom text says: no `..` path segment and no property defined with one, in the child or in the `<build>` it inherits from an in-tree parent (defining such a property is no reason, using it is) | the normalisation moves the outside files of ONE module; with a second one it refuses, and a framework run then stops where it passed before |
+
+A tree that had no plan and looks like separate services keeps that result. Two tops linked only by a `<parent>`, with
+no aggregator, are one application. The lone aggregator's own unlisted parent joins too (the reason names it). A
+joined pom never changes the project's name, groupId or version (`AggregatorPlan.main_module`).
+
+A joined folder is never a candidate of the normalisation (`sbmig/loop/normalize_step.py`): it cannot be the second module that makes the normalisation refuse.
+
+Setting `intake.parent_linked_poms`: `join` (default) or `leave` (the plan of before, byte for byte).
+
+Report: hand-over line `PARENT_LINKED_LINE` — "poms no <modules> lists whose parent is in the application
+(APP/BATCH/pom.xml (parent APP/pom.xml)): they were changed and built together with it — if one of them is no longer
+used, remove its folder and run sbmig again" (at most five pairs, then "and N more"), with its Korean pattern; the
+reason of the generated root says "joined through a <parent>: …". Not written for a run that ended before any plan
+step. Journal `aggregator_generated` gains `parent_linked: [[child, parent], …]` and `parent_only: [folders]` (the
+folders that joined only through a parent; each builds in its own folder), both absent when empty.
+
+**A tree with a top `pom.xml`: the pom is named.** `sbmig/analyze/unlisted.py` `unlisted_poms(ws)`: the poms the top
+pom does not reach through `<modules>` (main and every profile, matched ignoring case), minus the `<parent>` ancestors
+of reached poms, poms below a `src` folder, poms in build output and poms the intake left out as unreadable; only the
+tops of what remains. Nothing is named when a pom of the tree cannot be read or a reached pom has a `${…}` module
+entry (what the root reaches is then unknown). `Orchestrator._note_unlisted_poms` (after the hollow-reactor check)
+appends `UNLISTED_LINE` once — "poms the root pom.xml does not list (…): no <modules> entry leads to them, so they and
+the modules they list were not changed and not built in this run — if they belong to the application, add them to the
+<modules> of pom.xml and run sbmig again"; a pom whose parent this run reaches is written `batch/pom.xml (parent
+pom.xml)` and the line then ends "; a pom that inherits from a pom this run changed will not build as it is". Journal
+`unlisted_poms` {poms, count}. No flag. A failure of the check is a WARNING and the run goes on. A framework
+conversion does not get the line: its analysis sees the generated project, and the conversion carries such a folder's
+classes into the generated module (measured), so the sentence would be false.
+
+Fixture `rootless-parent-linked-module` (the `rootless-unlisted-module` tree whose `APP/TOOLS/pom.xml` inherits from
+`APP/pom.xml`, its class on `javax.servlet`): root generated with `APP` and `APP/TOOLS`, the class on
+`jakarta.servlet`, the new line in the hand-over, no left-out line. `rootless-unlisted-module` is unchanged.
+
+Verification. The plans of the 21 rootless fixtures that existed are identical between the code before, `join` and
+`leave`. Real Maven: the new fixture exit 0, build ok; `rootless-unlisted-module` unchanged; a framework upgrade of a
+rootless tree with a child of the aggregator ended with the root removed, the child on `jakarta.servlet`, and both
+folders building on their own on JDK 21; two trees with a top pom and an unlisted folder got the line and kept the
+folder byte for byte. A copy of `fw-upgrade-outside-sources` whose `APP/BATCH` inherits from `APP/pom.xml`: with its own sources it joined and the run passed with `APP/WEB` normalised; compiling from `../../DEV/batch` it stopped the run before the rule above existed, and with the rule it is left out and the run ends as before the step. Not verified: the real framework, a real company project, Windows.
+
+Not in this step (named): joining an unlisted pom in a tree WITH a top pom (it would mean editing the project's own
+module list); joining a pom that builds from folders outside itself; a file that both a joined pom and the
+normalised module package (the normalisation refuses as for any two modules); a flag; any change to the left-out lines; a sentence of its own for a conversion.

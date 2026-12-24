@@ -314,6 +314,23 @@ def generated_root_line(path: str, plan: Any) -> str:
 LEFT_OUT_LINE = ("poms left out of the generated root ({poms}): no aggregator lists them and no module depends on "
                  "them — if they belong to the application, add them to the <modules> of {module}/pom.xml (or the "
                  "generated root pom.xml) and run sbmig again; they were not migrated")
+# 어느 <modules>에도 없지만 부모 pom이 애플리케이션 안에 있어 함께 바꾸고 빌드한 pom의 인수인계 줄
+PARENT_LINKED_LINE = ("poms no <modules> lists whose parent is in the application ({pairs}): they were changed and "
+                      "built together with it — if one of them is no longer used, remove its folder and run sbmig again")
+# 루트 pom.xml이 있는 프로젝트에서 그 pom이 모듈로 이어지지 않는 pom의 인수인계 줄. 부모가 바뀐 pom이 있으면 뒷말을 붙인다
+UNLISTED_LINE = ("poms the root pom.xml does not list ({poms}): no <modules> entry leads to them, so they and the "
+                 "modules they list were not changed and not built in this run — if they belong to the application, "
+                 "add them to the <modules> of pom.xml and run sbmig again")
+UNLISTED_PARENT_TAIL = "; a pom that inherits from a pom this run changed will not build as it is"
+NAMED_POMS_CAP = 5                        # 인수인계 한 줄에 이름을 적는 pom 수. 나머지는 개수만 적는다
+
+
+def capped_names(names: list[str], cap: int = NAMED_POMS_CAP) -> str:
+    """이름을 ``cap``개까지 쉼표로 잇고 나머지는 ``and N more``로 줄인다. 인수인계 줄이 길어지지 않게 한다."""
+    more = len(names) - cap
+    return ", ".join(names[:cap]) + (f" and {more} more" if more > 0 else "")
+
+
 ROOT_MODULES_CHANGED = "the root pom's module list was changed during the run"
 # 실행 중에 모듈 목록이 바뀌어 남긴 임시 루트 pom의 인수인계 줄
 ROOT_POM_CHANGED_LINE = "the generated root pom.xml was changed during the run and now lists {modules}: it stays in the result"
@@ -908,6 +925,7 @@ class Orchestrator:
         self._generated_root = None
         self._root_removed = ""
         self._root_removal_checked = False
+        self._unlisted_noted = False              # 루트 pom이 나열하지 않은 pom을 저널에 남겼는지
         self._javax_prefetched = False
         self._javax_prefetch = None
         self._tidy_unconfirmed = False            # 빌드 뒤 버전 정리가 pom을 되돌리지 못했는지
@@ -1020,7 +1038,8 @@ class Orchestrator:
         if removed:
             g = getattr(self, "_generated_root", None) or {}
             # 프로필 안에서만 나열된 모듈은 최상위 pom만으로는 빌드되지 않는다. 지운 루트가 나열하던 폴더마다 빌드한다
-            folders = [str(m) for m in (g.get("modules") or [])] if g.get("profile_modules") else [removed]
+            folders = ([str(m) for m in (g.get("modules") or [])] if g.get("profile_modules")
+                       else [removed, *(str(m) for m in (g.get("parent_only") or []))])
             out = [c for s in out for c in ([s.model_copy(update={"target": f}) for f in folders]
                                             if (s.target or ".") in (".", "") else [s])]
         return out
@@ -1251,6 +1270,8 @@ class Orchestrator:
         setter = getattr(self.ws, "set_encoding_candidates", None)
         if callable(setter):
             setter(list(self.cfg.build.encoding_candidates))
+        # 루트 집계 pom을 계획하는 곳이 여러 군데라 작업 폴더에 정책을 적어 둔다. 모두 같은 계획을 본다
+        self.ws.parent_linked_poms = self.cfg.intake.parent_linked_poms
         self._preflight(report)
         if "settings-not-found" in report.flags:
             self._abort(report, self._settings_problem)
@@ -2924,10 +2945,18 @@ class Orchestrator:
             self._generated_root["profile_skipped"] = [list(x) for x in plan.profile_skipped]
         if plan.excluded:
             # 빠진 pom은 <modules>에 넣고 다시 실행하면 함께 이관된다. 그래서 인수인계에 따로 남긴다
-            left = LEFT_OUT_LINE.format(poms=", ".join(plan.excluded), module=plan.modules[0])
+            left = LEFT_OUT_LINE.format(poms=", ".join(plan.excluded), module=plan.main_module)
             report.manual_followups.append(left)
             self._generated_root["left_out_line"] = left
             self._generated_root["excluded"] = list(plan.excluded)
+        if plan.parent_only:
+            self._generated_root["parent_only"] = list(plan.parent_only)
+        if plan.parent_linked:
+            from sbmig.analyze.aggregator import PARENT_LINK
+            line = PARENT_LINKED_LINE.format(pairs=capped_names(
+                [PARENT_LINK.format(pom=c, parent=p) for c, p in plan.parent_linked]))
+            report.manual_followups.append(line)
+            self._generated_root["parent_linked_line"] = line
         if plan.pom_only:
             from sbmig.analyze.pom_only import POM_ONLY_LINE
             self._note_pom_only(report, plan.pom_only, POM_ONLY_LINE, "aggregator")
@@ -2938,9 +2967,20 @@ class Orchestrator:
             event["profile_modules"] = list(plan.profile_modules)
         if plan.profile_skipped:
             event["profile_skipped"] = [list(x) for x in plan.profile_skipped]
+        if plan.parent_linked:
+            event["parent_linked"] = [list(x) for x in plan.parent_linked]
+        if plan.parent_only:
+            event["parent_only"] = list(plan.parent_only)
         if records:
             event["set_aside"] = [{"pom": r["pom"], "profiles": list(r["profiles"])} for r in records]
         self.ws.journal(event)
+
+    @staticmethod
+    def _main_tops(g: dict[str, Any]) -> list[str]:
+        """생성한 루트 pom이 나열한 폴더 가운데 애플리케이션의 최상위 pom이 있는 폴더를 반환한다.
+        프로필 안에서만 나열된 모듈과 ``<parent>``로만 이어져 더 넣은 모듈은 뺀다."""
+        extra = {str(m) for k in ("profile_modules", "parent_only") for m in (g.get(k) or [])}
+        return [str(m) for m in (g.get("modules") or []) if str(m) not in extra]
 
     def _note_profile_not_set_aside(self, report: RunReport, why: str) -> None:
         """프로필 모듈 목록을 치울 수 없어 예전처럼 읽었으면 인수인계 한 줄과 저널을 남긴다. 이유가 없으면 아무것도 하지 않는다."""
@@ -2969,11 +3009,12 @@ class Orchestrator:
         파일이 남아 있는지와 부모로 쓰는 pom이 있는지는 지울 때 따로 확인한다.
 
         Conditions 1 and 2 of docs/INTERFACES.md "v2.1z-co": this run generated the root pom and its plan lists
-        exactly one top pom (`modules` minus `profile_modules`, docs/INTERFACES.md "v2.1z-em"); flow `full`, a plan exists, its scope is `jdk-jakarta`, not a dry run, mode not
+        exactly one top pom (`_main_tops`: `modules` minus `profile_modules`, docs/INTERFACES.md "v2.1z-em", and
+        `parent_only`, "v2.1z-fl": each of those builds in its own folder as before); flow `full`, a plan exists, its scope is `jdk-jakarta`, not a dry run, mode not
         `convert`. Read by the framework upgrade (`UpgradeOptions.generated_root`) and by `_remove_generated_root`."""
         g = getattr(self, "_generated_root", None)
-        # 최상위 pom의 수로 센다. 프로필 안에서만 나열돼 덧붙인 모듈은 최상위 pom이 아니다
-        if not g or len(g.get("modules") or []) - len(g.get("profile_modules") or []) != 1:
+        # 애플리케이션의 최상위 pom 수로 센다. 프로필이나 <parent> 때문에 덧붙인 모듈은 세지 않는다
+        if not g or len(self._main_tops(g)) != 1:
             return False
         if self._flow != FLOW_FULL or self._dry_run or self.plan is None:
             return False
@@ -3040,7 +3081,7 @@ class Orchestrator:
         rest = [p for p in (g.get("excluded") or []) if posixpath.normpath(posixpath.dirname(p) or ".") not in listed]
         i = fus.index(left)
         if rest:
-            fus[i] = LEFT_OUT_LINE.format(poms=", ".join(rest), module=g["modules"][0])
+            fus[i] = LEFT_OUT_LINE.format(poms=", ".join(rest), module=(self._main_tops(g) or g["modules"])[0])
         else:
             del fus[i]
 
@@ -3143,7 +3184,7 @@ class Orchestrator:
             if not self.generated_root_will_go():
                 return
             g = self._generated_root or {}
-            module = str(g["modules"][0])
+            module = self._main_tops(g)[0]
             why = self._root_keep_reason(module)
             if why:
                 log.info("마무리: 임시 루트 pom을 남김 (%s)", why)
@@ -3171,6 +3212,11 @@ class Orchestrator:
             new = (ROOT_POM_REMOVED_PROFILES_LINE.format(module=module, dirs=", ".join(dirs),
                                                          ids=", ".join(g.get("profile_ids") or []))
                    if dirs else ROOT_POM_REMOVED_LINE.format(module=module))
+            if g.get("parent_only") and not dirs:
+                # <parent>로 더 넣은 모듈도 루트가 나열했고, 받은 구조 그대로라 제 폴더에서 빌드한다
+                every = ", ".join([module, *(str(m) for m in g["parent_only"])])
+                new = new.replace(f"listing {module} for", f"listing {every} for") \
+                    .replace(f"build it from {module} as", f"build it from {every} as")
             if getattr(self._normalization, "state", "") == "normalized":
                 # 모듈 밖 폴더의 파일을 모듈로 옮긴 실행이다. 구조를 그대로 두었다고 쓰지 않는다
                 new = new.replace(ROOT_KEEPS_STRUCTURE, ROOT_KEEPS_MODULES)
@@ -3231,6 +3277,10 @@ class Orchestrator:
         if getattr(self, "_root_end_report", None) is report:
             return
         self._root_end_report = report
+        # 프로젝트를 바꾸기 전에 끝났으면 함께 바꾸고 빌드했다는 줄은 사실이 아니다
+        line = str((getattr(self, "_generated_root", None) or {}).get("parent_linked_line") or "")
+        if line in report.manual_followups and (self._dry_run or not self._plan_step_started()):
+            report.manual_followups.remove(line)
         self._remove_generated_root(report)
         self._end_profile_modules(report)
         self._profile_twice_lines(report)
@@ -3350,6 +3400,7 @@ class Orchestrator:
                 if e.get("event") == "aggregator_generated":
                     found = {"path": e.get("path"), "modules": list(e.get("modules") or []),
                              "profile_modules": list(e.get("profile_modules") or []),
+                             "parent_only": list(e.get("parent_only") or []),
                              "excluded": list(e.get("excluded") or [])}
                 elif e.get("event") == "aggregator_removed":
                     found = {}
@@ -3395,10 +3446,11 @@ class Orchestrator:
                 except Exception:  # noqa: BLE001 - 색인을 되돌리지 못해도 파일은 돌아왔다
                     log.debug("index of pom.xml not reset", exc_info=True)
                 raise
-            self._root_removed = tops[0]
-            if len(tops) == 1:
-                self._rename_after_removal(report, tops[0])
-                self._profile_without_root(report, tops[0])
+            main = self._main_tops(g) or tops
+            self._root_removed = main[0]
+            if len(main) == 1:
+                self._rename_after_removal(report, main[0])
+                self._profile_without_root(report, main[0])
             elif report.profile is not None:
                 try:
                     poms = [p for p in (report.profile.poms or []) if getattr(p, "path", "") != "pom.xml"]
@@ -3431,9 +3483,10 @@ class Orchestrator:
             elif new not in fus:
                 fus.append(new)
             lo = str(g.get("left_out_line") or "")
-            if lo and lo in fus and len(mods.split(", ")) == 1:
+            main = self._main_tops(g)
+            if lo and lo in fus and len(main) == 1:
                 fus[fus.index(lo)] = LEFT_OUT_AFTER_REMOVAL_LINE.format(
-                    poms=", ".join(g.get("excluded") or []), module=mods)
+                    poms=", ".join(g.get("excluded") or []), module=main[0])
         except Exception as e:  # noqa: BLE001 - 마무리는 실패하지 않는다
             log.warning("intake line not replaced after the early removal: %s: %s", type(e).__name__, e)
 
@@ -3541,6 +3594,7 @@ class Orchestrator:
             self._timed("analyze", t)
             return False
         self._check_hollow(report, profile)
+        self._note_unlisted_poms(report)
         self._note_bundled_jars(profile)
         # 지원하지 않는 프레임워크 버전이면 ADF처럼 여기서 거절한다. 판단은 프레임워크 검사 안에서 한다
         if self._check_framework(report, profile):
@@ -3771,6 +3825,36 @@ class Orchestrator:
                 report.manual_followups.append(line)
             log.info("sources outside the reactor: %s (%s)", res.counts_text(), res.by_dir_text())
             self.ws.journal({"event": "sources_outside_reactor", **res.as_journal()})
+
+    def _note_unlisted_poms(self, report: RunReport) -> None:
+        """루트 pom.xml이 모듈로 이어지지 않는 pom을 인수인계 한 줄과 저널로 알린다. 그 pom은 바꾸지도 빌드하지도 않는다.
+        접수가 루트 pom을 만든 프로젝트는 따로 알리므로 여기서는 보지 않는다. 예외를 던지지 않는다.
+
+        Contract v2.1z-fl part B: `sbmig.analyze.unlisted`, `UNLISTED_LINE`, journal `unlisted_poms` {poms, count}.
+        Runs at analyze like `_check_hollow`: after a conversion the tree is the generated project (the conversion
+        reads the whole upload), so nothing is named there. A second analysis after the normalisation starts from
+        the report before the first one: the line is written again, the journal event is not."""
+        try:
+            if self._generated_root_record():
+                return
+            from sbmig.analyze.aggregator import PARENT_LINK
+            from sbmig.analyze.unlisted import unlisted_tops
+            tops = unlisted_tops(self.ws)
+            if not tops:
+                return
+            names = [PARENT_LINK.format(pom=p, parent=par) if par else p for p, par in tops]
+            line = UNLISTED_LINE.format(poms=capped_names(names))
+            if any(par for _p, par in tops[:NAMED_POMS_CAP]):
+                line += UNLISTED_PARENT_TAIL
+            if line not in report.manual_followups:
+                report.manual_followups.append(line)
+            if getattr(self, "_unlisted_noted", False):
+                return
+            self._unlisted_noted = True
+            log.info("분석: 루트 pom.xml이 나열하지 않은 pom %d개는 바꾸거나 빌드하지 않음 - %s", len(tops), capped_names(names))
+            self.ws.journal({"event": "unlisted_poms", "poms": [p for p, _par in tops], "count": len(tops)})
+        except Exception as e:  # noqa: BLE001 - 알림 때문에 실행이 멈추지 않게 한다
+            log.warning("unlisted poms not checked: %s: %s", type(e).__name__, e)
 
     def _classify_bundled_jars(self, report: RunReport) -> None:
         """동봉 jar 가운데 목표 부모 체인이 이미 관리하는 g:a에 ``superseded: …`` 메모를 붙인다.

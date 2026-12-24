@@ -648,6 +648,8 @@ def _loop_followup_lines() -> list[str]:
          "again; the result keeps the project's own structure, build it from APP as before"),
         # the poms no root lists, while the generated root stays and after it was removed (v2.1z-co)
         LEFT_OUT_KEPT, LEFT_OUT_REMOVED,
+        # v2.1z-fl: poms joined through their <parent>, and the poms a root pom.xml does not list
+        *(en for en, _ in FL_LINES),
         # a generated root kept because its module list changed during the run (v2.1z-co)
         ROOT_KEPT_CHANGED,
         # v2.1z-em: the removed root that also listed profile modules, the final tree's profile hazard, skipped poms
@@ -971,6 +973,40 @@ def test_removed_root_pom_line_reads_in_korean():
     assert markdown_mod.flag_help("aggregator-removed", "ko").startswith("sbmig가 만든 루트 pom은 실행하는 동안에만")
 
 
+FL_LINKED = ("poms no <modules> lists whose parent is in the application ({}): they were changed and built together with it "
+             "— if one of them is no longer used, remove its folder and run sbmig again")
+FL_LINKED_KO = (" 어느 `<modules>`에도 없지만 부모 pom이 이 애플리케이션 안에 있어서 함께 바꾸고 빌드했습니다. 더 쓰지 않는 "
+                "모듈이면 그 폴더를 지운 뒤 다시 요청해 주세요.")
+FL_UNLISTED = ("poms the root pom.xml does not list ({}): no <modules> entry leads to them, so they and the modules they list "
+               "were not changed and not built in this run — if they belong to the application, add them to the <modules> "
+               "of pom.xml and run sbmig again")
+FL_UNLISTED_KO = (" 루트 `pom.xml`의 `<modules>`로 이어져 있지 않아서 바꾸지 않았고 빌드하지도 않았습니다. 그 폴더의 소스도 "
+                  "받은 그대로입니다. ")
+FL_ADVICE_KO = "애플리케이션에 필요한 모듈이면 루트 `pom.xml`의 `<modules>`에 추가한 뒤 다시 요청해 주세요."
+FL_LINES = [
+    (FL_LINKED.format("APP/BATCH/pom.xml (parent APP/pom.xml)"),
+     "`APP/BATCH/pom.xml`(부모 `APP/pom.xml`) 파일은" + FL_LINKED_KO),
+    (FL_LINKED.format("A/pom.xml (parent P/pom.xml), B/pom.xml (parent P/pom.xml) and 2 more"),
+     "`A/pom.xml`(부모 `P/pom.xml`), `B/pom.xml`(부모 `P/pom.xml`) 파일과 그 밖의 2개 pom은" + FL_LINKED_KO),
+    (FL_UNLISTED.format("A/pom.xml, B/pom.xml"), "`A/pom.xml`, `B/pom.xml` 파일은" + FL_UNLISTED_KO + FL_ADVICE_KO),
+    (FL_UNLISTED.format("A/pom.xml and 1 more"), "`A/pom.xml` 파일과 그 밖의 1개 pom은" + FL_UNLISTED_KO + FL_ADVICE_KO),
+    (FL_UNLISTED.format("batch/pom.xml (parent pom.xml)")
+     + "; a pom that inherits from a pom this run changed will not build as it is",
+     "`batch/pom.xml`(부모 `pom.xml`) 파일은" + FL_UNLISTED_KO
+     + "부모 pom이 이번에 바뀐 pom은 지금 상태로는 빌드되지 않습니다. " + FL_ADVICE_KO),
+    (("no pom.xml at the project root: sbmig used a temporary root pom listing APP, APP/BATCH for this run and removed it "
+      "again; the result keeps the project's own structure, build it from APP, APP/BATCH as before"),
+     ("프로젝트 루트에 pom.xml이 없어 실행하는 동안에만 임시 루트 pom을 만들어 썼고 결과에는 넣지 않았습니다. 빌드는 "
+      "예전처럼 `APP`, `APP/BATCH`에서 하시면 됩니다.")),
+]
+
+
+def test_poms_no_modules_list_reaches_read_in_korean():
+    for en, ko in FL_LINES:
+        assert tr_line("ko", en) == ko
+        assert not _wording_problems(ko), (ko, _wording_problems(ko))
+
+
 LEFT_OUT_KEPT = ("poms left out of the generated root (OLD/pom.xml, TOOLS/pom.xml): no aggregator lists them and no module "
                  "depends on them — if they belong to the application, add them to the <modules> of APP/pom.xml (or the "
                  "generated root pom.xml) and run sbmig again; they were not migrated")
@@ -1021,6 +1057,37 @@ AGG_KO = {
                 "이 pom이 있는 폴더에는 pom 파일만 있습니다). 루트 집계 pom에 `DEV` 모듈을 나열해 Maven을 프로젝트 루트에서 "
                 "실행할 수 있게 했습니다."),
 }
+
+
+# v2.1z-fl: the same head when a pom joined through its <parent>, beside a pom left out and between two plain poms
+AGG_PARENT_KO = {
+    "linked": ("프로젝트 루트에 pom.xml이 없고 집계 pom은 `APP/pom.xml` 하나입니다(pom 2개). 루트 집계 pom에 `APP`, "
+               "`APP/BATCH` 모듈을 나열해 Maven을 프로젝트 루트에서 실행할 수 있게 했습니다. `APP/BATCH/pom.xml`(부모 "
+               "`APP/pom.xml`) 파일은 다른 pom이 나열하지 않지만 `<parent>`로 이어져 있어 함께 넣었습니다. 이 pom이 "
+               "나열하지 않았고 연결되지도 않은 pom(`OLD/pom.xml`)은 넣지 않았습니다. 애플리케이션에 필요한 pom이면 "
+               "`<modules>`에 추가해 주세요."),
+    "pair": ("프로젝트 루트에 pom.xml이 없고 의존성이나 `<parent>`로 이어진 pom 2개(연결 관계: `APP/BATCH → APP`)를 하나씩 "
+             "따로 빌드하고 있었습니다. 루트 집계 pom으로 이 pom들을 한 reactor로 함께 빌드합니다."),
+}
+
+
+def test_the_reason_of_a_pom_joined_through_its_parent_reads_in_korean(tmp_path):
+    from sbmig.analyze.aggregator import plan_aggregator
+    from sbmig.analyze.analyzer import PathView
+    for name, why in AGG_PARENT_KO.items():
+        root = tmp_path / name
+        _agg_pom(root, "APP/pom.xml", "app", ["A"] if name == "linked" else [])
+        if name == "linked":
+            _agg_pom(root, "APP/A/pom.xml", "a")
+            _agg_pom(root, "OLD/pom.xml", "old")
+        _agg_pom(root, "APP/BATCH/pom.xml", "batch")
+        p = root / "APP/BATCH/pom.xml"
+        p.write_text(p.read_text(encoding="utf-8").replace("</modelVersion>", "</modelVersion><parent><groupId>g</groupId>"
+                     "<artifactId>app</artifactId><version>1</version></parent>"), encoding="utf-8")
+        (root / "APP/BATCH/Job.java").write_text("class Job {}\n", encoding="utf-8")
+        ko = tr_line("ko", _agg_line(plan_aggregator(PathView(root))))
+        assert f"). {why} 각 모듈의 기존 빌드 설정은 그대로 두었습니다." in ko, ko
+        assert not _wording_problems(ko), (ko, _wording_problems(ko))
 
 
 def _aggregator_lines(root: Path) -> list[tuple[str, str]]:

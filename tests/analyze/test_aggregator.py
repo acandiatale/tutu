@@ -245,3 +245,202 @@ def test_reasons_claim_no_restructure(tmp_path):
     text = aggregator_pom_text(single, restructure_follows=False)
     assert "The restructure merges them" not in text and "x." in text
     assert "The restructure merges them into the company layout." in aggregator_pom_text(single)
+
+
+# ---------------------------------------------------------------- v2.1z-fl: a top pom whose <parent> is in the application
+G = "com.acme.portal"
+
+
+def _child(aid: str, parent: str, rel: str | None = None, *, gid: str = G, pversion: str = "1.0.0",
+           own: str | None = None, packaging: str = "jar", deps: str = "", modules: str = "") -> str:
+    """A pom with a <parent>; `rel` None = no <relativePath> element, "" = the empty one."""
+    r = "" if rel is None else f"<relativePath>{rel}</relativePath>" if rel else "<relativePath/>"
+    head = f"<parent><groupId>{gid}</groupId><artifactId>{parent}</artifactId><version>{pversion}</version>{r}</parent>"
+    return _pom(own, aid, packaging, deps=deps, modules=modules).replace("<modelVersion>4.0.0</modelVersion>",
+                                                                         "<modelVersion>4.0.0</modelVersion>" + head)
+
+
+JOB = {"APP/BATCH/src/main/java/com/acme/Job.java": "package com.acme; class Job {}\n"}
+
+
+def _both(ws: PathView):
+    """(the plan with the rule, the plan with `intake.parent_linked_poms: leave`)."""
+    joined = plan_aggregator(ws)
+    ws.parent_linked_poms = "leave"
+    return joined, plan_aggregator(ws)
+
+
+def _is_todays(ws: PathView) -> None:
+    plan, today = _both(ws)
+    assert plan == today and (plan is None or (plan.parent_linked, plan.parent_only) == ([], []))
+
+
+def test_an_unlisted_pom_whose_parent_is_the_aggregator_joins_it(tmp_path):
+    for i, rel in enumerate((None, "../pom.xml", "..", "..\\pom.xml")):
+        ws = _rootless(tmp_path / str(i), {"APP/BATCH/pom.xml": _child("portal-batch", "portal-app", rel), **JOB})
+        plan, today = _both(ws)
+        assert plan.modules == ["APP", "APP/BATCH"] and plan.excluded == [], rel
+        assert plan.parent_linked == [("APP/BATCH/pom.xml", "APP/pom.xml")] and plan.parent_only == ["APP/BATCH"]
+        assert plan.main_module == "APP"
+        assert plan.reason.endswith("lets Maven run from the project root; joined through a <parent>: "
+                                    "APP/BATCH/pom.xml (parent APP/pom.xml)") and "not linked" not in plan.reason
+        assert "depend on it" not in plan.reason
+        assert today.modules == ["APP"] and today.excluded == ["APP/BATCH/pom.xml"] and today.parent_linked == []
+        assert (plan.name, plan.group_id, plan.artifact_id, plan.version) == \
+            (today.name, today.group_id, today.artifact_id, today.version)
+
+
+def test_a_joined_pom_does_not_rename_the_project(tmp_path):
+    files = {"APP/pom.xml": _pom(G, "portal-app", "pom", modules="<module>WEB</module>"),
+             "APP/WEB/pom.xml": _pom(G, "portal-web", "war"),
+             "APP/ADMIN/pom.xml": _child("other-admin", "portal-app", packaging="war")}
+    plan, today = _both(_tree(tmp_path, files | {"APP/ADMIN/a.txt": "x"}))
+    assert plan.modules == ["APP", "APP/ADMIN"] and plan.name == today.name == "portal-web"
+
+
+def test_doubt_about_the_parent_leaves_the_pom_out(tmp_path):
+    cases = {
+        "empty relativePath": _child("portal-batch", "portal-app", ""),
+        "other artifactId": _child("portal-batch", "someone-else"),
+        "other groupId": _child("portal-batch", "portal-app", gid="org.other"),
+        "other version": _child("portal-batch", "portal-app", pversion="0.9.0"),
+        "no such file": _child("portal-batch", "portal-app", "../../pom.xml"),
+        "expression": _child("portal-batch", "portal-app", "${up}/pom.xml"),
+        "the coordinates of the pom it would join": _child("portal-app", "portal-app"),
+    }
+    for i, (name, text) in enumerate(cases.items()):
+        ws = _rootless(tmp_path / str(i), {"APP/BATCH/pom.xml": text, **JOB})
+        _is_todays(ws)
+        assert plan_aggregator(ws).modules == ["APP"], name
+
+
+def test_a_child_with_the_coordinates_of_a_listed_module_is_left_out(tmp_path):
+    """The stray-copy rule takes the plain case; a module only a pom under the child's folder repeats reaches ours."""
+    ws = _rootless(tmp_path / "a", {"APP/BATCH/pom.xml": _child("portal-web", "portal-app"), **JOB})
+    _is_todays(ws)
+    assert plan_aggregator(ws).modules == ["APP"]
+    # two unlisted siblings with the same coordinates: Maven takes one, so one joins and the other stays out
+    twins = _rootless(tmp_path / "b", {"APP/B1/pom.xml": _child("portal-batch", "portal-app"), "APP/B1/a.txt": "x",
+                                       "APP/B2/pom.xml": _child("portal-batch", "portal-app"), "APP/B2/a.txt": "x"})
+    plan = plan_aggregator(twins)
+    assert plan.modules == ["APP", "APP/B1"] and plan.excluded == ["APP/B2/pom.xml"]
+
+
+def test_a_pom_only_child_stays_as_today(tmp_path):
+    _is_todays(_rootless(tmp_path / "a", {"APP/BATCH/pom.xml": _child("portal-batch", "portal-app")}))
+    ws = _tree(tmp_path / "b", {"DEV/pom.xml": _pom(G, "dev", "war"), "DEV/a.txt": "x",
+                                "APP/BATCH/pom.xml": _child("batch", "dev", "../../DEV/pom.xml")})
+    _is_todays(ws)
+
+
+def test_two_tops_linked_only_by_a_parent_are_one_application(tmp_path):
+    ws = _tree(tmp_path, {"PARENT/pom.xml": _pom(G, "base", "pom"), "PARENT/a.txt": "x",
+                          "A/pom.xml": _child("a", "base", "../PARENT/pom.xml"), "A/a.txt": "x"})
+    plan, today = _both(ws)
+    assert today is None and plan.modules == ["PARENT", "A"] and plan.excluded == []
+    assert plan.parent_linked == [("A/pom.xml", "PARENT/pom.xml")] and plan.parent_only == []
+    assert "2 poms are linked by dependencies or a <parent> (A → PARENT) and were built one by one" in plan.reason
+
+
+def test_separate_services_with_a_common_parent_stay_separate(tmp_path):
+    boot = ("<build><plugins><plugin><groupId>org.springframework.boot</groupId>"
+            "<artifactId>spring-boot-maven-plugin</artifactId></plugin></plugins></build></project>")
+    _is_todays(_tree(tmp_path, {
+        "PARENT/pom.xml": _pom(G, "base", "pom"), "PARENT/a.txt": "x",
+        **{f"{n}/pom.xml": _child(n, "base", "../PARENT/pom.xml").replace("</project>", boot) for n in ("s1", "s2")}}))
+
+
+def test_a_pair_elsewhere_does_not_cost_the_application_its_plan(tmp_path):
+    pair = {"X/pom.xml": _pom("org.other", "x", "pom"), "X/a.txt": "x",
+            "Y/pom.xml": _child("y", "x", "../X/pom.xml", gid="org.other"), "Y/a.txt": "x"}
+    ws = _rootless(tmp_path / "a", {**pair, **JOB, "APP/BATCH/pom.xml": _child("portal-batch", "portal-app")})
+    plan = plan_aggregator(ws)
+    assert plan.modules == ["APP", "APP/BATCH"] and plan.excluded == ["X/pom.xml", "Y/pom.xml"]
+    _is_todays(_rootless(tmp_path / "b", pair))
+    dep = {"X/pom.xml": _pom("org.other", "x"), "Y/pom.xml": _pom("org.other", "y", deps=_dep("org.other", "x"))}
+    ws = _rootless(tmp_path / "c", {**dep, **JOB, "APP/BATCH/pom.xml": _child("portal-batch", "portal-app")})
+    assert plan_aggregator(ws).modules == ["APP", "APP/BATCH"]
+
+
+def test_a_child_already_linked_by_a_dependency_keeps_todays_plan(tmp_path):
+    _is_todays(_rootless(tmp_path, {**JOB, "APP/BATCH/pom.xml": _child("portal-batch", "portal-app",
+                                                                       deps=_dep(G, "portal-web"))}))
+
+
+def test_a_pom_that_depends_on_the_joined_one_joins_and_is_a_top_of_its_own(tmp_path):
+    ws = _rootless(tmp_path, {**JOB, "APP/BATCH/pom.xml": _child("portal-batch", "portal-app"),
+                              "OPS/pom.xml": _pom(G, "ops", deps=_dep(G, "portal-batch")), "OPS/a.txt": "x"})
+    plan = plan_aggregator(ws)
+    assert plan.modules == ["APP", "APP/BATCH", "OPS"] and plan.parent_only == []
+    assert plan.parent_linked == [("APP/BATCH/pom.xml", "APP/pom.xml")]
+
+
+def test_the_parent_of_the_aggregator_joins_too(tmp_path):
+    ws = _tree(tmp_path, {"BASE/pom.xml": _pom(G, "base", "pom"), "BASE/a.txt": "x",
+                          "APP/pom.xml": _child("app", "base", "../BASE/pom.xml", packaging="pom",
+                                                modules="<module>WEB</module>"),
+                          "APP/WEB/pom.xml": _pom(G, "web", "war")})
+    plan, today = _both(ws)
+    assert today.modules == ["APP"] and today.excluded == ["BASE/pom.xml"]
+    assert plan.modules == ["BASE", "APP"] and plan.excluded == [] and plan.main_module == "APP"
+    assert plan.parent_only == ["BASE"] and plan.parent_linked == []       # APP itself is no pom that was added
+
+
+def test_a_tree_whose_profile_lists_stay_is_planned_as_before(tmp_path):
+    """v2.1z-em: a profile entry that cannot be followed keeps the profile lists, so a pom one of them lists would be
+    built twice when it joined through its parent."""
+    prof = ("<profiles><profile><id>all</id><modules><module>BATCH</module><module>${x}</module></modules></profile>"
+            "</profiles></project>")
+    app = _pom(G, "portal-app", "pom", modules="<module>WEB</module>").replace("</project>", prof)
+    ws = _tree(tmp_path, {"APP/pom.xml": app, "APP/WEB/pom.xml": _pom(G, "portal-web", "war"), **JOB,
+                          "APP/BATCH/pom.xml": _child("portal-batch", "portal-app")})
+    _is_todays(ws)
+    assert plan_aggregator(ws).excluded == ["APP/BATCH/pom.xml"] and plan_aggregator(ws).profile_not_set_aside
+
+
+def _outside(root: Path, build: str = "", *, props: str = "", app: str = "", more: dict[str, str] | None = None,
+             rel: str | None = None) -> PathView:
+    """APP lists WEB; APP/BATCH inherits from APP. `build` / `props` go into BATCH, `app` into APP/pom.xml."""
+    end = "</project>"
+    return _tree(root, {
+        "APP/pom.xml": _pom(G, "portal-app", "pom", modules="<module>WEB</module>").replace(end, app + end),
+        "APP/WEB/pom.xml": _pom(G, "portal-web", "war"), **JOB,
+        "APP/BATCH/pom.xml": _child("portal-batch", "portal-app", rel).replace(end, props + build + end), **(more or {})})
+
+
+SRC = "<build><sourceDirectory>{}</sourceDirectory></build>"
+UP = "<properties><P>${{basedir}}/../../DEV</P><Q>${{P}}/{}</Q></properties>".format("batch")
+
+
+def test_a_joined_pom_may_name_a_folder_above_it_without_reading_it(tmp_path):
+    for i, kw in enumerate((
+            {"rel": "../pom.xml"}, {"build": "<!-- was ../../DEV -->"}, {"app": UP}, {"props": UP},
+            {"build": "<description>nightly jobs ... and more</description>"},
+            {"build": SRC.format("src<!-- ../../DEV -->/main/java"), "app": UP})):
+        plan = plan_aggregator(_outside(tmp_path / str(i), **kw))
+        assert plan.parent_only == ["APP/BATCH"] and plan.excluded == [], kw
+
+
+def test_a_pom_that_builds_from_outside_its_folder_does_not_join(tmp_path):
+    """Two modules that build from outside cannot both be normalised, so the run would stop (v2.1z-da)."""
+    ant = '<build><plugins><plugin><configuration><copy><fileset dir="{}"/></copy></configuration></plugin></plugins></build>'
+    for i, kw in enumerate((
+            {"build": SRC.format("../../DEV/batch")}, {"build": SRC.format("..\\..\\DEV")},
+            {"build": SRC.format("${P}"), "app": UP}, {"build": SRC.format("${Q}/java"), "app": UP},
+            {"build": SRC.format("${Q}"), "props": UP}, {"build": ant.format("${basedir}/../DEV")},
+            {"build": "<profiles><profile><id>p</id>" + SRC.format("${D}")
+                      + "<properties><D>../x</D></properties></profile></profiles>"},
+            {"app": UP + SRC.format("${P}/src")}, {"app": SRC.format("../DEV")})):
+        ws = _outside(tmp_path / str(i), **kw)
+        plan, today = _both(ws)
+        assert plan == today and plan.modules == ["APP"] and plan.excluded == ["APP/BATCH/pom.xml"], kw
+
+
+def test_a_joined_aggregator_is_judged_by_the_modules_it_lists(tmp_path):
+    ops = {"APP/OPS/pom.xml": _child("portal-ops", "portal-app", packaging="pom", modules="<module>A</module>"),
+           "APP/OPS/A/src/main/java/A.java": "class A {}\n"}
+    for name, src, joined in (("in", "src/java", True), ("out", "../../../DEV", False)):
+        a = _pom(G, "portal-a").replace("</project>", SRC.format(src) + "</project>")
+        plan = plan_aggregator(_outside(tmp_path / name, SRC.format("../x"), more={**ops, "APP/OPS/A/pom.xml": a}))
+        # two aggregators have no plan without the link
+        assert (plan.modules == ["APP", "APP/OPS"] and plan.excluded == ["APP/BATCH/pom.xml"]) if joined else plan is None

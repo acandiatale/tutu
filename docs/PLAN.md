@@ -3346,3 +3346,15 @@ The user asked to remove `@ImportResource` as far as possible; a real run showed
 | docs (`docs/INTERFACES.md` "v2.1z-fj", `agent-doc/34`, `agent-doc/26`, `docs/workflow/03-migration-framework.md`) | done |
 | Fixture | `spring-xml-beanjava-scan` (new); `fw-upgrade-beanjava` expects one element by rule |
 | Known | registration order of scanned classes; the upgrade's alias case is pinned by a loop test, on real Maven only by a scratch run; `tx:annotation-driven` and the pinned beans are later steps |
+
+## Status — 2026-12-24, a pom no `<modules>` lists: joined through its parent, or named (v2.1z-fl)
+
+| Part | State |
+|---|---|
+| A tree without a top pom: an unlisted top whose `<parent>` is a pom file of the application joins the generated root (`intake.parent_linked_poms: join`) | done |
+| Hand-over line `PARENT_LINKED_LINE`, the generated root's reason, journal `parent_linked` / `parent_only` | done |
+| A tree with a top pom: `UNLISTED_LINE` names the poms the root does not reach; a child of a changed pom gets the closing clause | done |
+| Fixture `rootless-parent-linked-module` | done |
+| Joining an unlisted pom in a tree with a top pom | not in this step |
+
+Contract: docs/INTERFACES.md "v2.1z-fl".

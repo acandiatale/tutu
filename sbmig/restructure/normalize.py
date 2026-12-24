@@ -234,16 +234,19 @@ def java_candidates(files: Iterable[str], class_path: str) -> list[str]:
 # ------------------------------------------------------------------ 계획
 def candidate_entries(listing: dict[str, Any], artifact_modules: set[str], *,
                       is_outside_build: Callable[[str], bool] = lambda _p: False,
-                      exists: Callable[[str], bool] = lambda _p: True) -> dict[str, list[dict[str, Any]]]:
+                      exists: Callable[[str], bool] = lambda _p: True,
+                      skip: Iterable[str] = ()) -> dict[str, list[dict[str, Any]]]:
     """모듈마다 모듈 밖 프로젝트 파일에서 온 목록 항목을 모아 반환한다. 대상이 없으면 빈 dict다.
-    다른 산출물 모듈 안의 파일, 빌드 밖에 남겨 둔 파일, 지금 트리에 없는 파일은 넣지 않는다."""
+    다른 산출물 모듈 안의 파일, 빌드 밖에 남겨 둔 파일, 지금 트리에 없는 파일은 넣지 않는다.
+    ``skip``의 모듈은 정규화 대상이 아니다. 그래도 산출물 모듈이라 그 안의 파일은 다른 모듈로 옮기지 않는다."""
+    left = set(skip)
     out: dict[str, list[dict[str, Any]]] = {}
     for e in listing.get("entries") or []:
         if not isinstance(e, dict) or e.get("kind") not in KINDS:
             continue
         mod = str(e.get("module") or "")
         src = _safe_rel(str(e.get("source") or ""))
-        if src is None or not mod or mod not in artifact_modules or _inside(src, mod):
+        if src is None or not mod or mod in left or mod not in artifact_modules or _inside(src, mod):
             continue
         if any(_inside(src, other) for other in artifact_modules if other and other != mod
                and not _inside(mod, other)):
@@ -288,17 +291,19 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
                        ignored: Callable[[list[str]], set[str]] | None = None,
                        java_files: Iterable[str] | None = None,
                        class_roots: Callable[[str], list[str] | None] | None = None,
-                       uncompiled: Iterable[tuple[str, str]] | None = None) -> Plan | None:
+                       uncompiled: Iterable[tuple[str, str]] | None = None,
+                       skip: Iterable[str] = ()) -> Plan | None:
     """원래 산출물 목록에서 정규화 계획을 만든다. 대상 모듈이 없으면 None을 반환한다.
     하지 않을 이유가 있으면 그 한 줄로 Refused를 던진다.
     ``tracked``는 git이 추적하는 경로를, ``ignored``는 git이 무시하는 경로를 돌려준다.
     ``java_files``와 ``class_roots``(모듈 폴더를 받아 원래 빌드가 컴파일하는 소스 폴더를 돌려준다)가 있으면
     클래스의 원래 소스가 하나로 정해지는지도 본다.
     ``uncompiled``는 원래 빌드가 컴파일하지 못한 (java 파일, 소스 폴더)다. 소스 폴더 아래 경로 그대로 모듈의
-    ``src/main/java``로 옮기고, 다른 파일과 같은 검사를 거친다."""
+    ``src/main/java``로 옮기고, 다른 파일과 같은 검사를 거친다.
+    ``skip``은 대상에서 뺄 모듈이다."""
     root = Path(root)
     groups = candidate_entries(listing, artifact_modules, is_outside_build=is_outside_build,
-                               exists=lambda p: (root / p).is_file())
+                               exists=lambda p: (root / p).is_file(), skip=skip)
     if not groups:
         return None
     if len(groups) > 1:

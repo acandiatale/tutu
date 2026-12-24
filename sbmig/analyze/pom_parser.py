@@ -527,7 +527,7 @@ def _parse_all(ws: WorkspaceView) -> tuple[list[_RawPom], list[tuple[str, str]],
     return raws, failed, files
 
 
-def _parent_target(r: _RawPom) -> Optional[str]:
+def _parent_target(r: _RawPom | PomInfo) -> Optional[str]:
     """``r``의 ``<parent>``가 프로젝트 안에서 가리키는 pom 경로를 반환한다. 가리키지 않으면 None이다.
     ``relativePath``가 없으면 Maven 기본값 ``../pom.xml``이다. 빈 ``<relativePath/>``는 저장소에서만 찾는다."""
     rel = r.parent_relative_path
@@ -536,7 +536,7 @@ def _parent_target(r: _RawPom) -> Optional[str]:
     rel = rel.strip().replace("\\", "/")
     if not rel:
         return None
-    cand = posixpath.normpath(posixpath.join(r.dir or ".", rel))
+    cand = posixpath.normpath(posixpath.join(posixpath.dirname(r.path) or ".", rel))
     if not cand.endswith(".xml"):
         cand = posixpath.join(cand, "pom.xml")
     return posixpath.normpath(cand)

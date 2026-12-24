@@ -183,3 +183,29 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   (4) The message of such a failure names no file: "position 0" and a start within seconds point at a file read at
   the very start of a run; `script.md` check 16 prints the last frames of the traceback from the run's log.
   **Left.** Other strict UTF-8 reads were not swept; the ones found on the start path read sbmig's own files.
+
+### A pom the run changes the parent of is part of the run, and a pom the run does not touch is said so (2026-12-24, v2.1z-fl).
+- **A pom the run changes the parent of is part of the run, and a pom the run does not touch is said so (2026-12-24, v2.1z-fl).**
+  The user asked whether a batch folder with its own pom and sources, in no `<modules>` list, is skipped, then:
+  "parent로 app/pom.xml의 아티팩트를 잡고있긴해! 얘도 별도로 마이그레이션을 해주긴 해야할거같은데!" and "아마 별도로
+  도는 배치 어플리케이션이겠지!". The earlier decision to ignore an unlisted pom came from a batch pom that was
+  commented out; a child of the aggregator is another case: the run rewrites its parent.
+  **Rule.** (1) "Linked" between top poms is a dependency OR a `<parent>` that is a pom FILE of the tree (the
+  relativePath Maven reads, equal groupId and artifactId, no contradicting version); doubt = not linked. (2) The plan
+  by dependencies is made first and the parent links are added to it, so a tree without such a pom plans exactly as
+  before; `intake.parent_linked_poms: leave` is the way back. (3) A joined pom never names the project. (4) A run
+  that keeps the structure delivers no generated root, so its line must name every folder that builds on its own.
+  (5) A tree with a top pom is not edited to list a module: there the unlisted pom is only named, and a child of a
+  changed pom is told that it will not build as it is. (6) A report sentence is checked against the flow it appears
+  in: a conversion carries such a folder's classes, so "not changed" would be false there and the line is not written.
+  (7) Silence about a folder the run did not touch reads as "converted": measure what a run leaves untouched and say it.
+  (8) Adding a module to a run can take away what the run could do before: a joined pom that compiled from
+  `../../DEV/batch` became the second module building from outside folders, the normalisation takes one, and the
+  framework run stopped (exit 3) where it had passed. Found by running a copy of the outside-sources fixture before
+  the push, not by the tests. Such a pom is not joined (pom text: a `..` segment or a property defined with one,
+  used by the child or by an inherited `<build>`), and a joined folder is never a normalisation candidate. Before
+  widening what a run takes in, run the widest existing shape (outside sources, profiles) with the new module in it.
+  (9) Maven 3.9 does not take a parent from the reactor when the relativePath does not point at it (measured:
+  "Non-resolvable parent POM" offline), so a parent by coordinates alone is not the tree's file.
+  **Left.** Joining in a tree with a top pom; a parent-linked pom that builds from folders outside itself; a dead batch whose parent is the aggregator now shows its build errors
+  in the run (the line says to remove the folder, the setting switches the rule off).

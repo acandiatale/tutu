@@ -42,6 +42,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "sibling-aggregator-dup", "legacy-external-parent", "filtered-binary-resources",
              "spring5-legacy-startup",                   # v2.1x: the legacy Spring context at conversion time
              "rootless-unlisted-module",                 # 2026-11-02: a lone aggregator beside an unlisted, unlinked pom
+             "rootless-parent-linked-module",            # v2.1z-fl: the same tree, the unlisted pom inherits from APP: joined
              "rootless-profile-modules",                 # v2.1z-em: no root pom, APP lists its modules only inside profiles
              "rootless-profile-active",                  # v2.1z-em: `dev` activeByDefault, `always` active
              "hollow-reactor",                          # v2.1z-c: the poms' roots hold no sources (DEV/ + STATIC/ do)
@@ -146,6 +147,7 @@ BUILD_MATRIX = [
     ("filtered-binary-resources", ".", "21", ""),     # v2.1m: filtered resources with a webfont + an unknown .dmdb binary
     ("spring5-legacy-startup", ".", "8", "ms949"),    # v2.1x: Spring 5 XML web app — contextConfigLocation, EUC-KR XML, JNDI, *.do, MS949 sources
     ("rootless-unlisted-module", "APP", "8", ""),      # 2026-11-02: sibling-aggregator-dup + an unlisted APP/TOOLS pom (left out)
+    ("rootless-parent-linked-module", "APP", "8", ""),  # v2.1z-fl: APP/TOOLS inherits from APP/pom.xml: joined
     ("rootless-profile-modules", "APP", "8", "pdev"),  # v2.1z-em: APP lists its modules only in profiles: built with -Pdev
     ("rootless-profile-active", "APP", "8", "pdev"),   # v2.1z-em: `always` switches the default `dev` off
     ("hollow-reactor", ".", "8", ""),                  # v2.1z-c: a WAR pom with nothing to compile — the sources sit in DEV/
@@ -942,7 +944,8 @@ COMPANY_OVERRIDES = {name: {"layout": {"module_dir", "boot_module", "comp_module
                                   "company-servlet-jsp", "servlet-webxml-legacy", "servlet-nonstandard-dirs",
                                   "ear-sibling-poms", "servlet-war-overlay", "ant-webapp", "sibling-aggregator-dup",
                                   "legacy-external-parent", "filtered-binary-resources", "spring5-legacy-startup",
-                                  "rootless-unlisted-module", "rootless-profile-modules", "rootless-profile-active",
+                                  "rootless-unlisted-module", "rootless-parent-linked-module",
+                                  "rootless-profile-modules", "rootless-profile-active",
                                   "hollow-reactor", "adf-jdev",
                                   "servlet-javax-grid", "boot-stray-pom-copy", "webapp-bundled-jar",
                                   "boot-asis-parent-unpublished", "company-boot-wrap", "versions-tidy",
@@ -961,7 +964,8 @@ COMPANY_OVERRIDES["legacy-external-parent"]["artifacts"] = {"boot_parent", "comp
 COMPANY_NAMES = {"servlet-webxml-legacy": "legacy", "servlet-nonstandard-dirs": "ndirs", "ear-sibling-poms": "portal",
                  "servlet-war-overlay": "board", "ant-webapp": "ant-webapp",   # root artifactId (= `{name}`) when
                  "sibling-aggregator-dup": "dup", "legacy-external-parent": "extparent",      # it is not `shop`
-                 "filtered-binary-resources": "binres", "rootless-unlisted-module": "dup", "hollow-reactor": "hollow",
+                 "filtered-binary-resources": "binres", "rootless-unlisted-module": "dup",
+                 "rootless-parent-linked-module": "dup", "hollow-reactor": "hollow",
                  "rootless-profile-modules": "profmods-web",      # the generated aggregator takes the WAR's artifactId
                  "rootless-profile-active": "profmods-web",
                  "adf-jdev": "adf-web",       # the generated aggregator takes the WAR's artifactId

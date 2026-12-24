@@ -63,6 +63,22 @@ def _ignored(ws: Any):
     return lambda paths: _git_list(ws, ["check-ignore", "-z", "--stdin"], paths)
 
 
+def joined_modules(orch: Any, artifact_modules: set[str]) -> set[str]:
+    """``<parent>``로만 이어져 접수가 만든 루트 pom에 들어온 산출물 모듈을 반환한다. 정규화 대상으로 삼지 않는다.
+    이런 모듈까지 대상이 되면 대상이 둘이 되어, 들어오기 전에는 되던 정규화를 하지 못한다.
+
+    A module belongs to the deepest folder of the generated root's list that holds it (`parent_only`)."""
+    g = orch._generated_root_record()
+    joined = set(g.get("parent_only") or [])
+    listed = joined | set(g.get("modules") or [])
+    out: set[str] = set()
+    for m in artifact_modules if joined else ():
+        over = [d for d in listed if m == d or m.startswith(d + "/")]
+        if over and max(over, key=len) in joined:
+            out.add(m)
+    return out
+
+
 def wanted(orch: Any) -> bool:
     """이 실행에서 정규화를 해 볼 수 있으면 True를 반환한다.
     전체 이관이고 ``normalize.mode``가 auto이며 원래 산출물 목록이 있을 때다. 한 실행에 한 번만 한다.
@@ -111,8 +127,9 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         poms = find_pom_files(ws)
         infos = module_infos(ws.root, poms)
         artifact_modules = {m.dir for m in infos if m.packaging != "pom" and m.dir}
+        joined = joined_modules(orch, artifact_modules)
         groups = nz.candidate_entries(first_j, artifact_modules, is_outside_build=ws.is_outside_build,
-                                      exists=lambda p: (ws.root / p).is_file())
+                                      exists=lambda p: (ws.root / p).is_file(), skip=joined)
         if not groups:
             return _nothing(orch, "no-outside-entry",
                             "the as-is artifacts hold no file from outside a module; nothing to move")
@@ -128,7 +145,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             p = nz.plan_normalization(ws.root, listing, artifact_modules, is_outside_build=ws.is_outside_build,
                                       tracked=_tracked(ws), ignored=_ignored(ws), java_files=java_files,
                                       class_roots=lambda m: nz.compiled_source_roots(ws.root, m, effective),
-                                      uncompiled=extra)
+                                      uncompiled=extra, skip=joined)
             if p is None:
                 return None, None
             others = []

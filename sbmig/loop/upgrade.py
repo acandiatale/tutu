@@ -295,10 +295,12 @@ def generated_root_option(record: Any, will_go: bool) -> str:
     `record` is `Orchestrator._generated_root` ({path, modules, line} or None); `will_go` is
     `Orchestrator.generated_root_will_go()` (a single top pom, a run that keeps the project's structure). The
     value goes to `UpgradeOptions.generated_root` (docs/INTERFACES.md "v2.1z-co"). Top poms are counted:
-    `modules` minus `profile_modules` (the modules only profiles list, docs/INTERFACES.md "v2.1z-em")."""
+    `modules` minus `profile_modules` (the modules only profiles list, docs/INTERFACES.md "v2.1z-em") and
+    `parent_only` (the poms joined only through their `<parent>`, docs/INTERFACES.md "v2.1z-fl")."""
     if not will_go or not isinstance(record, dict):
         return ""
-    if len(record.get("modules") or []) - len(record.get("profile_modules") or []) != 1:
+    if len(record.get("modules") or []) - len(record.get("profile_modules") or []) \
+            - len(record.get("parent_only") or []) != 1:
         return ""
     return str(record.get("path") or "")
 
