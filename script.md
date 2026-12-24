@@ -128,3 +128,13 @@ python -m sbmig.cli repo-probe <groupId>:<artifactId>:<지금 버전>
 ```powershell
 python -c "import json; [print(e.get('event'),'|',e.get('key') or e.get('case') or '','|',str(e.get('javax') if e.get('event')=='webxml_javax' else e.get('plan') if e.get('event')=='jakarta_try' else e.get('jakarta_builds') if e.get('event')=='library_lookup' else e.get('out') if e.get('event')=='webxml_javax_out' else e.get('ok') if e.get('event')=='webxml_javax_build' else e.get('owner_class') or e.get('version') or '')[:600],'|',str(e.get('skipped') or e.get('stay') or e.get('stop') or e.get('errors') or e.get('how') or '')[:600],'|',str(e.get('searched') or e.get('notes') or e.get('why') or e.get('log') or '')[:900]) for e in (json.loads(l) for l in open(r'out\web\<실행 폴더>\journal.jsonl',encoding='utf-8') if l.strip()) if e.get('event') in ('webxml_javax','webxml_javax_build','webxml_javax_out','library_mapped','library_lookup','jakarta_try','script_reuse_skipped')]"
 ```
+
+## 15. XML 빈 설정이 Java로 얼마나 옮겨졌는지, XML에 무엇이 왜 남았는지
+
+결과의 애플리케이션 클래스에 `@ImportResource`가 남아 있을 때 실행한다. `<실행 폴더>`를 그 실행의 폴더로 바꾼다. 파일이 없다는 오류가 나오면 그 실행이 이 단계를 하지 않은 것이다.
+
+첫 줄은 단계의 결과, 이유, 개수다. 그다음은 XML 파일마다 한 줄이고 옮겼는지, 파일 전체가 남은 이유, XML의 상태, 파일 이름, 남은 요소를 이유별로 센 값 순서로 나온다. 빈 이름은 나오지 않는다. 이름 없는 요소만 태그가 같이 나온다. `namespace-element`는 `context:`, `tx:`, `aop:` 같은 요소라서 규칙상 남긴 것, `kept-by-run`은 앞 단계가 XML에 두겠다고 안내한 빈, `model-kept`는 모델이 옮기지 않기로 한 빈이다. 파일 이유 `nothing-offered`는 옮길 수 있는 빈이 하나도 없는 파일이다.
+
+```powershell
+python -c "import json,collections as c; d=json.load(open(r'out\web\<실행 폴더>\beanjava\record.json',encoding='utf-8')); print(d.get('status'),'|',d.get('reason') or '-','|',d.get('counts')); [print(f.get('state'),'|',f.get('why') or '-','|',f.get('xml_state'),'|',str(f.get('xml')).rsplit('/',1)[-1],'|',dict(c.Counter((b.get('why'),b.get('name') if ':' in str(b.get('name')) else '') for b in f.get('beans_xml') or []))) for f in d.get('files') or []]"
+```
