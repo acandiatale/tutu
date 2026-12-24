@@ -8,8 +8,10 @@ from sbmig.fwconvert.skeleton import _application_text
 from sbmig.fwupgrade.skeleton import application_source
 from sbmig.restructure.restructurer import render
 
+# the application class sits in ROOT_PKG; the upgrade's one scans PKG, the package of the generated classes
+ROOT_PKG = "com.example.shop"
 PKG = "com.example.shop.boot"
-APP = "src/main/java/com/example/shop/boot/ShopApplication.java"
+APP = "src/main/java/com/example/shop/ShopApplication.java"
 RES = "src/main/resources"
 NS = ('xmlns="http://www.springframework.org/schema/beans"\n'
       '       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"\n'
@@ -30,13 +32,13 @@ def beans(body: str, root_attrs: str = "") -> str:
 
 def app_text(imports: list[str], shape: str = "upgrade", cls: str = "ShopApplication") -> str:
     if shape == "upgrade":
-        return application_source(PKG, cls, list(imports), war=True)
+        return application_source(ROOT_PKG, cls, list(imports), war=True, scan_package=PKG)
     if shape == "restructure":
-        return render("Application.java.j2", package=PKG, class_name=cls, servlet_component_scan=False,
+        return render("Application.java.j2", package=ROOT_PKG, class_name=cls, servlet_component_scan=False,
                       servlet_initializer=True, servlet_component_scan_fqcn="", import_resources=list(imports),
                       case_type="spring_legacy")
     if shape == "convert":
-        return _application_text(PKG, cls, list(imports))
+        return _application_text(ROOT_PKG, cls, list(imports))
     raise ValueError(shape)
 
 

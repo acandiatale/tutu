@@ -15,6 +15,7 @@ from sbmig.fwupgrade.skeleton import (
     merge_properties,
     no_datasource_props,
     registrations_source,
+    root_package,
 )
 from sbmig.fwupgrade.webplan import plan_web
 
@@ -44,6 +45,29 @@ def test_application_names_illegal_group_and_artifact(rules):
     assert application_names("int.class", "x", set(), rules)[0] == "int_.class_.boot"
 
 
+@pytest.mark.parametrize("packages,want", [
+    ((), "com.example.shop"),                                                       # no packages
+    (("",), "com.example.shop"),                                                    # default-package classes only
+    (("com.example.shop",), "com.example.shop"),
+    (("com.example.shop.web", "com.example.shop.dao", ""), "com.example.shop"),     # the group id covers them
+    (("com.example.shop.web",), "com.example.shop"),
+    (("com.example.shop.web", "com.example.shopping.dao"), "com.example"),          # a segment, not a text prefix
+    (("org.sample.trade.web", "org.sample.trade.dao.impl"), "org.sample.trade"),
+    (("org.sample.trade", "org.sample.trade.dao"), "org.sample.trade"),
+    (("org.sample.trade.web",), "org.sample.trade.web"),
+    (("com.example.shop.web", "com.other.util"), "com.example.shop"),               # one common segment
+    (("com.example.shop.web", "legacy"), "com.example.shop"),                       # none
+    (("org.my-folder.a", "org.my-folder.b"), "com.example.shop"),                   # a folder name, no Java name
+])
+def test_root_package(packages, want):
+    assert root_package("com.example.shop", packages) == want
+
+
+def test_root_package_of_a_group_id_that_is_no_package():
+    assert root_package("com.my-co.shop", {"com.my_co.shop.web"}) == "com.my_co.shop"
+    assert root_package("", set()) == "app"
+
+
 @pytest.mark.parametrize("gid,pkg", [("..a..b..", "a.b"), ("-.-", "app"), ("a b.c", "a_b.c")])
 def test_legal_package(gid, pkg):
     assert legal_package(gid) == pkg
@@ -53,10 +77,11 @@ def test_legal_package(gid, pkg):
 
 
 def test_application_source_war_with_imports():
-    text = application_source("com.example.shop.boot", "ShopApplication",
+    text = application_source("com.example.shop", "ShopApplication",
                               ["classpath:applicationContext.xml", "classpath:action-servlet.xml",
-                               "classpath:applicationContext.xml"], war=True)
-    assert "package com.example.shop.boot;" in text
+                               "classpath:applicationContext.xml"], war=True, scan_package="com.example.shop.boot")
+    assert text.startswith("package com.example.shop;\n")
+    assert '\n@SpringBootApplication(scanBasePackages = "com.example.shop.boot")\n' in text
     assert "extends SpringBootServletInitializer" in text
     assert text.count('"classpath:applicationContext.xml"') == 1
     assert text.index("applicationContext.xml") < text.index("action-servlet.xml")
@@ -66,25 +91,42 @@ def test_application_source_war_with_imports():
 
 
 def test_application_source_jar_without_imports():
-    text = application_source("a.boot", "AApplication", [], war=False)
+    text = application_source("a", "AApplication", [], war=False, scan_package="a.boot")
     assert "ImportResource" not in text and "SpringBootServletInitializer" not in text
     assert "SpringApplication.run(AApplication.class, args);" in text
 
 
 def test_application_source_escapes_locations():
-    text = application_source("a.boot", "AApplication", ['classpath:a"b\\c.xml'], war=False)
+    text = application_source("a", "AApplication", ['classpath:a"b\\c.xml'], war=False, scan_package="a.boot")
     assert '"classpath:a\\"b\\\\c.xml"' in text
+
+
+def test_the_javadoc_of_the_application_class_says_where_it_sits_and_what_it_scans():
+    with_imports = application_source("a.b", "AApplication", ["classpath:x.xml"], war=True, scan_package="a.b.boot")
+    without = application_source("a.b", "AApplication", [], war=True, scan_package="a.b.boot")
+    for text in (with_imports, without):
+        assert "This package holds no class of the project" not in text
+        assert " * This class sits in the root package of the project." in text
+        assert "{@code scanBasePackages} keeps component scanning to the" in text
+    line = (" * The beans of the project are the XML files the classic web application loaded, imported below in their "
+            "order.\n")
+    assert line in with_imports and line not in without
+
+
+def test_application_source_refuses_a_bad_scanned_package():
+    with pytest.raises(ValueError):
+        application_source("a.b", "X", [], war=False, scan_package='a"b')
 
 
 @pytest.mark.parametrize("pkg,cls", [("a.b", "1X"), ("a.class", "X"), ("", "X"), ("a;b", "X")])
 def test_application_source_refuses_bad_names(pkg, cls):
     with pytest.raises(ValueError):
-        application_source(pkg, cls, [], war=False)
+        application_source(pkg, cls, [], war=False, scan_package="a.boot")
 
 
 def test_same_input_same_bytes():
-    a = application_source("a.boot", "AApplication", ["classpath:x.xml"], war=True)
-    assert a == application_source("a.boot", "AApplication", ["classpath:x.xml"], war=True)
+    a = application_source("a", "AApplication", ["classpath:x.xml"], war=True, scan_package="a.boot")
+    assert a == application_source("a", "AApplication", ["classpath:x.xml"], war=True, scan_package="a.boot")
 
 
 # ---- registrations class --------------------------------------------------------------------------------

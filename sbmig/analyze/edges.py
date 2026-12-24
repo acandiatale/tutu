@@ -17,10 +17,11 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 from sbmig.core.models import LibraryUsage, PomInfo
 
+from . import jdk_tools_jar
 from .pom_parser import (
     WorkspaceView,
     _child,
@@ -171,9 +172,13 @@ def system_dependencies(ws: WorkspaceView, poms: list[PomInfo]) -> list[SystemDe
     return out
 
 
-def system_dep_findings(deps: list[SystemDep]) -> tuple[list[str], Optional[LibraryUsage]]:
+def system_dep_findings(deps: list[SystemDep], cfg: Any = None) -> tuple[list[str], Optional[LibraryUsage]]:
     """system scope 의존성마다 사내 Nexus에 올려 일반 의존성으로 바꾸라는 경고를 한 줄씩 만든다.
+    JDK의 tools.jar는 올릴 jar가 아니므로 뺀다(``cfg``의 ``intake.drop_jdk_tools_jar``가 켜져 있을 때).
     경고와 ``system-scope-jars`` LibraryUsage를 함께 반환한다. 의존성이 없으면 ([], None)을 반환한다."""
+    if jdk_tools_jar.enabled(cfg):
+        coords = jdk_tools_jar.coordinates(cfg)
+        deps = [d for d in deps if d.inside or not jdk_tools_jar.form_of(d.key, "system", d.resolved or d.system_path, coords)]
     warnings: list[str] = []
     evidence: list[str] = []
     for d in deps:

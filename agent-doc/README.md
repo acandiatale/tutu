@@ -51,6 +51,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [30-framework-group-id-mvn-guard.md](30-framework-group-id-mvn-guard.md) | 프레임워크를 다른 groupId 로 선언한 프로젝트를 `upgrade.group_id` 로 올리는 규칙과 보고서 묶음, LLM 답이 `.mvn/` 아래를 쓰지 못하게 한 것 | 「… 이름으로 선언하고 있고 … 올릴 수 없습니다」 문장이 나오거나, 수정 시도가 프로젝트의 settings 파일만 고치다 끝났을 때 |
 | [31-removed-bundled-jars.md](31-removed-bundled-jars.md) | 최종 빌드 뒤에 저장소에서 받는 라이브러리의 jar 파일을 지우는 단계: 규칙, 지우지 않는 이유 코드, 확인 방법, 상태와 플래그, `layout.remove_bundled_jars` | 결과에서 jar 파일이 없어졌거나 플래그 `bundled-jars-removed`, `bundled-jars-unconfirmed`, `bundled-jars-not-restored` 가 보일 때 |
 | [32-javax-library-table.md](32-javax-library-table.md) | javax 용 라이브러리의 Jakarta 빌드 찾기: 차단(`external_javax_api`)의 뜻, 저장소를 찾아보는 순서와 확인 방법, 회사 표 `libraries.yml` 에 적는 법(`jakarta_key`, groupId 자리의 `*`), 저널 `library_lookup` | 빌드 오류에 javax 와 jakarta 타입이 맞지 않는다는 줄이 남고 수정 루프가 일찍 끝날 때, 같은 라이브러리가 여러 groupId 로 저장소에 있을 때 |
+| [33-jdk-tools-jar.md](33-jdk-tools-jar.md) | JDK 의 `tools.jar` 를 `system` scope 로 선언한 의존성을 접수가 지우는 규칙: 대상, 올린 그대로 빌드에 다시 넣는 조건, 플래그와 저널, `intake.drop_jdk_tools_jar`, 지운 뒤 남는 컴파일 오류 | 빌드 오류에 `systemPath` 가 `must specify an absolute path` 라는 줄이 있을 때, 플래그 `jdk-tools-jar-removed` 가 보일 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 

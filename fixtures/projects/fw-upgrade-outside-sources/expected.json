@@ -319,7 +319,7 @@
       },
       {
         "file_contains": {
-          "path": "APP/WEB/src/main/java/com/example/claims/boot/ClaimsWebApplication.java",
+          "path": "APP/WEB/src/main/java/com/example/claims/ClaimsWebApplication.java",
           "contains": "\"classpath:applicationContext.xml\""
         }
       },
@@ -346,7 +346,7 @@
           "present": [
             "WEB-INF/classes/com/example/claims/web/RequestLogFilter\\.class",
             "WEB-INF/classes/com/example/claims/common/ClaimsCodeFormatter\\.class",
-            "WEB-INF/classes/com/example/claims/boot/ClaimsWebApplication\\.class",
+            "WEB-INF/classes/com/example/claims/ClaimsWebApplication\\.class",
             "WEB-INF/classes/applicationContext\\.xml",
             "WEB-INF/classes/service/claims-service\\.xml",
             "WEB-INF/jsp/claims/list\\.jsp",

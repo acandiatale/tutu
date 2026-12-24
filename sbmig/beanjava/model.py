@@ -107,7 +107,10 @@ class AppClass:
 
     ``shape``: "convert" (one line, ``sbmig/fwconvert/skeleton.py``), "template" (the upgrade's and the restructure's
     multi-line list) or "" (not a generated shape: nothing is edited). ``locations``: the literals in order.
-    ``unresolved``: how many of them (or of the ``<import>`` locations below them) were not resolved."""
+    ``unresolved``: how many of them (or of the ``<import>`` locations below them) were not resolved.
+    ``scan_package`` / ``scan_folder``: the package the class scans and that package's folder under the source root
+    the class is in; the new configuration classes go there. ``placed`` false: the folder could not be derived, the
+    shape is "" and no file of the class is offered."""
     path: str
     module: str
     package: str
@@ -115,6 +118,9 @@ class AppClass:
     shape: str
     locations: tuple[str, ...] = ()
     unresolved: int = 0
+    scan_package: str = ""
+    scan_folder: str = ""
+    placed: bool = True
 
 
 @dataclass

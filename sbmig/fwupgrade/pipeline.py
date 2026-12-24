@@ -1237,12 +1237,13 @@ def _boot_style_module(st: _State, m: Module, budget: list[int]) -> None:
 
 
 def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_packages: set[str],
-                reg_facts: RegistrationFacts, source_dirs: list[str]) -> None:
+                reg_facts: RegistrationFacts, source_dirs: list[str], own_packages: frozenset[str]) -> None:
     """web.xml로 실행되던 웹 모듈 하나를 Boot 애플리케이션으로 바꾸는 편집을 ``st``에 모은다.
     1. web.xml, dispatcher XML, 루트 컨텍스트 XML을 읽는다
     2. Boot가 대신하는 빈을 뺀 컨텍스트 XML을 리소스 폴더에 두고, 서로 가져오는 위치를 고친다
     3. web.xml의 나머지 선언을 Java 등록 클래스와 속성으로 바꾸고, 옮길 dispatcher XML의 새 경로를 정한다
-    4. 애플리케이션 클래스와 ``application.properties``를 만든다
+    4. 애플리케이션 클래스와 ``application.properties``를 만든다. 애플리케이션 클래스는 프로젝트의 루트 패키지에 둔다
+    ``own_packages``는 프로젝트 자신의 패키지다. ``taken_packages``에는 이 실행이 만든 패키지도 쌓인다.
     web.xml을 읽지 못하면 ``st.errors``에 남기고 끝낸다. 이미 Boot 방식인 모듈에는 클래스를 만들지 않는다."""
     rules = st.rules
     roots = _resource_roots(rules, m)
@@ -1392,11 +1393,18 @@ def _web_module(st: _State, m: Module, tree: Any, root_group: str, taken_package
     tp = tree.poms.get(m.pom)
     src_dir = _join(m.dir, modules.source_dir(tp))
     pkg, cls = skeleton.application_names(root_group or m.group_id, m.artifact_id, taken_packages, rules)
-    app_path = _join(src_dir, "/".join([*pkg.split("."), f"{cls}.java"]))
+    # 애플리케이션 클래스는 루트 패키지에, 나머지 생성 클래스는 그 클래스가 스캔하는 pkg에 둔다
+    app_pkg = skeleton.root_package(root_group or m.group_id, own_packages)
+    app_dir = _join(src_dir, app_pkg.replace(".", "/"))
+    app_path = _join(app_dir, f"{cls}.java")
+    if st.taken(app_path):
+        cls = f"Boot{cls}"
+        app_path = _join(app_dir, f"{cls}.java")
     if st.taken(app_path):
         st.errors.append(f"{app_path}: the application class would overwrite an existing file")
         return
-    st.write(app_path, skeleton.application_source(pkg, cls, imports_of_app, war=True).encode("utf-8"))
+    st.write(app_path, skeleton.application_source(app_pkg, cls, imports_of_app, war=True,
+                                                   scan_package=pkg).encode("utf-8"))
     st.app_roots[app_path] = list(roots)           # 벽(check_result)은 가져오는 위치를 이 폴더들에서 찾는다
     reg = skeleton.registrations_source(pkg, wplan)
     if reg:
@@ -1938,6 +1946,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     root_tp = tree.poms.get(tree.top_pom)
     root_group = root_tp.group_id if root_tp is not None else ""
     taken_packages = {p for m in summary.modules for p in m.packages}
+    own_packages = frozenset(taken_packages)
     source_dirs = [_join(m.dir, modules.source_dir(tree.poms.get(m.pom))) for m in summary.modules]
     artifacts: set[str] = set()
     for rel, tp in tree.poms.items():
@@ -1951,7 +1960,7 @@ def upgrade_project(root: Path, rules: Any, options: UpgradeOptions) -> UpgradeR
     budget = [_MAX_ENTRIES]
     for m in summary.modules:
         if m.web_xml:
-            _web_module(st, m, tree, root_group, taken_packages, reg_facts, source_dirs)
+            _web_module(st, m, tree, root_group, taken_packages, reg_facts, source_dirs, own_packages)
     for m in summary.modules:
         if not m.web_xml and m.packaging != "pom":
             if m.boot_style:

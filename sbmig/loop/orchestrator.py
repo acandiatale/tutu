@@ -642,6 +642,7 @@ class Orchestrator:
         self._packaging_asis: Optional[dict[str, Any]] = None   # 변환 전 산출물 목록(asis-artifacts.json의 내용)
         # build.asis_java_home을 사전 점검에서 쓸 수 있다고 본 JDK(asis_jdk.AsisJdk). 쓸 수 없거나 설정이 없으면 None이다
         self._asis_jdk: Any = None
+        self._jdk_tools_removed: list[Any] = []          # 접수가 pom에서 지운 JDK tools.jar 선언(jdk_tools_jar.Removed)
         self._asis_listing_home: Optional[str] = None   # 변환 전 목록을 만든 JDK 폴더. 이관 JDK로 만들었으면 None이다
         self._asis_last_text = ""                        # 마지막 원래 빌드가 돌려준 Maven 출력(실패면 끝부분)
         self._asis_last_log: Optional[str] = None        # 마지막 원래 빌드의 로그 파일. 주입한 빌드에는 없다
@@ -1268,6 +1269,9 @@ class Orchestrator:
         if edits and self._check_struts1(report):
             self._timed("intake", t)
             return False
+        # JDK의 tools.jar 선언은 첫 Maven 호출 전에 지운다. 경로가 절대 경로가 아니면 Maven이 pom을 읽지 못한다
+        if edits:
+            self._intake_jdk_tools_jar(report)
         # 전환할 실행은 트리를 바꾸기 전에 프레임워크 버전을 본다. 지원하지 않는 버전이면 거절한다
         if edits and framework_floor_step.check_intake(self, report):
             self._timed("intake", t)
@@ -2646,6 +2650,43 @@ class Orchestrator:
         self._intake_reactor_dedupe(report)
         self._intake_build_extensions(report)     # 받을 수 없는 확장은 모든 Maven 호출을 막는다. 첫 호출 전에 정리한다
         return True
+
+    def _intake_jdk_tools_jar(self, report: RunReport) -> None:
+        """JDK의 ``tools.jar``를 system scope로 선언한 의존성을 첫 Maven 호출 전에 모든 pom에서 지우고 커밋한다.
+        JDK 9부터 이 파일이 없고, 개발자 PC의 경로가 적혀 있으면 다른 OS의 Maven은 pom을 읽지도 못한다.
+        올린 그대로 빌드하는 복사본에는 ``_jdk_tools_back``이 다시 넣는다. 예외를 던지지 않는다.
+
+        Contract v2.1z-fi: `sbmig.analyze.jdk_tools_jar`; switch `intake.drop_jdk_tools_jar`; flag
+        `jdk-tools-jar-removed`, journal `jdk_tools_jar`, one hand-over line."""
+        self._jdk_tools_removed = []
+        try:
+            from sbmig.analyze import jdk_tools_jar as jt
+            removed = jt.strip(self.ws, self.cfg)
+            if not removed:
+                return
+            self._jdk_tools_removed = removed
+            self.ws.commit(jt.commit_message(removed))
+            self._flag(jt.FLAG)
+            line = jt.followup(removed)
+            if line not in report.manual_followups:
+                report.manual_followups.append(line)
+            log.info("접수: JDK의 tools.jar 선언 %d개 제거: %s", len(removed),
+                     ", ".join(f"{r.key} in {r.pom}" for r in removed))
+            self.ws.journal(jt.journal(removed))
+        except Exception as e:  # noqa: BLE001 - 지우지 못하면 선언이 남고 Maven이 그 오류를 보고한다
+            log.warning("jdk tools.jar check failed: %s: %s", type(e).__name__, e)
+
+    def _jdk_tools_back(self, tree: Path, home: str) -> None:
+        """올린 그대로 빌드할 복사본에 접수가 지운 JDK tools.jar 선언을 다시 넣는다. 그 JDK에 파일이 있을 때만 한다.
+        예외를 던지지 않는다."""
+        if not self._jdk_tools_removed:
+            return
+        try:
+            from sbmig.analyze import jdk_tools_jar as jt
+            if jt.has_tools_jar(home):
+                jt.put_back(tree, self._jdk_tools_removed)
+        except Exception as e:  # noqa: BLE001 - 넣지 못하면 선언 없이 빌드한다
+            log.warning("jdk tools.jar not put into the as-is copy: %s: %s", type(e).__name__, e)
 
     def _intake_build_extensions(self, report: RunReport) -> None:
         """배포 전송에만 쓰는 build extension을 첫 Maven 호출 전에 모든 pom에서 지운다.
@@ -6070,6 +6111,7 @@ class Orchestrator:
                 home_taken = False                               # 이관 JDK 빌드 대신 그 목록을 썼다
                 if home is not None:
                     # 올린 그대로의 JDK로 먼저 한 번 빌드한다. 산출물이 나오고 소스를 컴파일했을 때만 그 목록을 쓴다
+                    self._jdk_tools_back(tree, home)
                     ok, line, builds = self._asis_jdk_build(tree, build_deadline, home)
                     if ok:
                         asis, read_error = self._asis_listing(tree, poms, project, deadline)

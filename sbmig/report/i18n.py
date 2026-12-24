@@ -756,6 +756,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "check whether they belong to the application":
         "모듈의 소스 루트 밖에 있는 java 파일이 안에 있는 파일보다 많습니다. 이 파일들은 빌드하지도 전환하지도 "
         "않았습니다. 애플리케이션에 속한 파일인지 확인해 주세요.",
+    # JDK의 tools.jar 선언을 지운 실행의 플래그 설명. sbmig/report/markdown.py를 바꾸면 함께 바꾼다
+    "the JDK's own `tools.jar` was declared as a system-scope dependency; JDK 9 and later have no such file, so the "
+    "declaration was removed at intake — see Manual follow-ups":
+        "JDK에 들어 있던 `tools.jar` 파일을 system scope 의존성으로 선언하고 있었습니다. JDK 9부터는 이 파일이 없어서 접수 "
+        "단계에서 선언을 지웠습니다. 「확인해 주세요」를 봐 주세요.",
     # pom 인코딩을 맞춘 실행과 자동 변환이 실패한 실행의 플래그 설명, 결과 칸, 프레임워크 절 문장
     "a pom's XML declaration named another encoding than the one its Korean text was saved in (OpenRewrite cannot read "
     "such a pom): sbmig made it consistent before the automatic conversion, the Korean text unchanged — see Manual "
@@ -3573,6 +3578,13 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      (r"pom 복사본을 무시했습니다. `\g<p>` 파일은 `\g<q>` 파일과 좌표가 같고(`\g<c>`), 모듈 `\g<q2>` 옆에 있으며, 어느 pom도 "
       r"모듈로 나열하지 않습니다. IDE 출력이나 백업 폴더에 남은 복사본으로 보고 빌드와 전환에서 제외했으며 파일은 그대로 "
       r"두었습니다. 소스에서 지우거나, 실제 모듈이면 좌표를 따로 정하고 <modules>에 추가해 주세요.")),
+    # JDK의 tools.jar 선언을 지웠다는 줄. sbmig/analyze/jdk_tools_jar.py의 followup을 바꾸면 함께 바꾼다
+    ((r"^the JDK's own `tools\.jar` was declared as a system-scope dependency: (?P<w>.+) — JDK 9 and later have no such "
+      r"file, its classes are part of the JDK; the declaration was removed; code that uses classes the JDK no longer has "
+      r"shows up as compile errors$"),
+     (r"JDK에 들어 있던 `tools.jar` 파일을 system scope 의존성으로 선언한 pom이 있어 그 선언을 지웠습니다: \g<w>. JDK 9부터는 "
+      r"이 파일이 없고, 그 안의 클래스는 JDK에 들어 있습니다. JDK에서 없어진 클래스를 쓰는 코드가 있으면 컴파일 오류로 "
+      r"나타납니다.")),
     # Maven의 HTTP 차단 미러 안내 줄. sbmig/build/env_errors.py의 http_blocked_followup을 바꾸면 함께 바꾼다
     ((r"^Maven \(3\.8\.1\+\) refuses the HTTP repositor(?:y|ies) (?P<r>.+?) via the blocked mirror `(?P<m>[^`]+)` — not a "
       r"project or sbmig problem\. Fix the Maven settings: \(a\) an https URL, or \(b\) in (?P<s>.+?) \((?P<o>[\w.]+)\) "

@@ -501,13 +501,13 @@
       },
       {
         "file_contains": {
-          "path": "src/main/java/com/example/shop/boot/OrderWebApplication.java",
+          "path": "src/main/java/com/example/shop/OrderWebApplication.java",
           "contains": "\"classpath:applicationContext.xml\""
         }
       },
       {
         "file_contains": {
-          "path": "src/main/java/com/example/shop/boot/OrderWebApplication.java",
+          "path": "src/main/java/com/example/shop/OrderWebApplication.java",
           "contains": "extends SpringBootServletInitializer"
         }
       },
@@ -553,7 +553,7 @@
         "archive_entries": {
           "path": "target/order-web.war",
           "present": [
-            "WEB-INF/classes/com/example/shop/boot/OrderWebApplication\\.class",
+            "WEB-INF/classes/com/example/shop/OrderWebApplication\\.class",
             "WEB-INF/classes/com/example/shop/boot/WebXmlRegistrations\\.class",
             "WEB-INF/classes/application\\.properties",
             "WEB-INF/classes/applicationContext\\.xml",

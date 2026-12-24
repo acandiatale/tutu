@@ -198,7 +198,7 @@ def apply(root: Path, res: UpgradeResult) -> None:
             (root / e.path).unlink()
 
 
-APP = "src/main/java/com/example/shop/boot/ShopWebApplication.java"
+APP = "src/main/java/com/example/shop/ShopWebApplication.java"
 
 
 # ---------------------------------------------------------------- section 3 decisions
@@ -449,7 +449,7 @@ def test_module_without_web_xml_gets_fixes_only(tmp_path, rules):
     assert any(i.code == "NOT_WEB" and i.file == "shop-batch/pom.xml" for i in res.items)
     assert "shop-batch/src/main/resources/batch-context.xml" not in by_path(res)   # nothing to fix there
     assert not any(e.path.startswith("shop-batch/src/main/java") for e in res.edits)
-    assert "shop-web/src/main/java/com/example/shop/boot/ShopWebApplication.java" in by_path(res)
+    assert "shop-web/src/main/java/com/example/shop/ShopWebApplication.java" in by_path(res)
     assert {m["path"]: m["web"] for m in res.modules} == {".": "false", "shop-web": "true", "shop-batch": "false"}
     assert check_result(tmp_path, res) == []
 
@@ -1986,3 +1986,56 @@ def test_a_module_whose_in_tree_parent_pom_is_edited_is_changed(tmp_path, rules,
     assert any(e.path == "pom.xml" for e in res.edits)
     assert not any(e.path.startswith("util/") for e in res.edits)
     assert {r["path"]: r for r in res.modules}["util"]["changed"] == "true"
+
+
+# ---------------------------------------------------------------- where the application class sits (section 9)
+
+ROOT_DIR = "src/main/java/com/example/shop"
+
+
+def _generated(res: UpgradeResult) -> list[str]:
+    return sorted(e.path for e in res.edits if e.kind == EDIT_WRITE and e.path.endswith(".java"))
+
+
+def test_the_application_class_sits_in_the_root_package_and_scans_the_generated_one(tmp_path, rules):
+    classic(tmp_path)
+    write(tmp_path, "src/main/java/Loose.java", "class Loose {}\n")          # a default-package class is ignored
+    res = run(tmp_path, rules)
+    assert res.upgraded and not res.errors and check_result(tmp_path, res) == []
+    text = data_of(res, APP).decode()
+    assert text.startswith("package com.example.shop;\n")
+    assert '@SpringBootApplication(scanBasePackages = "com.example.shop.boot")' in text
+    others = [p for p in _generated(res) if p != APP]
+    assert all(p.startswith(f"{ROOT_DIR}/boot/") for p in others)
+
+
+def test_packages_outside_the_group_id_give_their_common_prefix(tmp_path, rules):
+    write(tmp_path, "pom.xml", pom())
+    write(tmp_path, "src/main/webapp/WEB-INF/web.xml", web_xml(
+        "<filter><filter-name>z</filter-name><filter-class>org.sample.trade.web.Z</filter-class></filter>"
+        "<filter-mapping><filter-name>z</filter-name><url-pattern>/*</url-pattern></filter-mapping>"))
+    write(tmp_path, "src/main/java/org/sample/trade/web/Z.java", "package org.sample.trade.web;\npublic class Z {}\n")
+    write(tmp_path, "src/main/java/org/sample/trade/dao/D.java", "package org.sample.trade.dao;\npublic class D {}\n")
+    res = run(tmp_path, rules)
+    assert res.upgraded and not res.errors and check_result(tmp_path, res) == []
+    text = data_of(res, "src/main/java/org/sample/trade/ShopWebApplication.java").decode()
+    assert text.startswith("package org.sample.trade;\n")
+    assert 'scanBasePackages = "com.example.shop.boot"' in text              # the generated package is the old rule's
+    reg = data_of(res, f"{ROOT_DIR}/boot/WebXmlRegistrations.java").decode()
+    assert reg.startswith("package com.example.shop.boot;")
+
+
+def test_a_taken_class_name_gets_boot_in_front_and_two_taken_names_are_an_error(tmp_path, rules):
+    own = "package com.example.shop;\npublic class ShopWebApplication {}\n"
+    classic(tmp_path)
+    write(tmp_path, APP, own)
+    res = run(tmp_path, rules)
+    assert res.upgraded and not res.errors and check_result(tmp_path, res) == []
+    assert APP not in by_path(res)
+    text = data_of(res, f"{ROOT_DIR}/BootShopWebApplication.java").decode()
+    assert "public class BootShopWebApplication extends" in text
+    assert "SpringApplication.run(BootShopWebApplication.class, args);" in text
+    write(tmp_path, f"{ROOT_DIR}/BootShopWebApplication.java", own.replace("ShopWeb", "BootShopWeb"))
+    res = run(tmp_path, rules)
+    assert res.errors == [f"{ROOT_DIR}/BootShopWebApplication.java: the application class would overwrite an existing "
+                          "file"]

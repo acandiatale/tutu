@@ -13469,7 +13469,7 @@ the JNDI datasource beans the restructure told the owners to remove (`Restructur
 ["jndi_beans"]`, `layout_facts.bean_java_pinned`) in their `legacy-config/` copy. An element is pinned when one of its names is in its file's set, or when an `<alias>` (of any
 surveyed file) whose `alias` is pinned points at it; an `<alias>` that points at a pinned name is pinned too.
 
-**Target class** (`Target`): package = the application class's package, folder = its folder; name = CamelCase of the
+**Target class** (`Target`): package = the package the application class scans, folder = that package's folder under the class's own source root (v2.1z-fh; a class without `scanBasePackages`: its own package and folder); name = CamelCase of the
 XML file's stem + `BeanConfig` (`applicationContext-dao.xml` → `ApplicationContextDaoBeanConfig`; a stem starting
 with a digit gets `Xml` in front); a number is appended while a file of that name (case ignored) exists in the folder,
 another XML file of the run took it, or the decapitalised name equals a bean name the survey saw. An offered element
@@ -17095,3 +17095,105 @@ this section is the list, and holds the one contract that had no section.
   page; the report wording of a stopped and of a kept-with-differences run (order of items).
 - **Not verified**: a real Nexus (the 400 of a refused pattern is made up from its documented behaviour), the
   company's poms, a real cluster, SSO, Windows.
+
+## v2.1z-fh — the framework upgrade's start class sits in the root package
+
+Real users of the result asked for it: the `@SpringBootApplication` class the framework upgrade generates was in
+`<group id>.boot`; Spring Boot's convention puts it in the root package. Only the upgrade flow changes (the full
+migration and the conversion already use the project's base package).
+
+- **Two packages** (`sbmig/fwupgrade/skeleton.py`). The GENERATED package `G` is what it was: the root pom's group
+  id as a legal package + `.` + rules `boot.package_suffix` (`boot`), numbered while it is or contains a package of
+  the project (`application_names`). The registrations class, the Tomcat safeguard classes and the bean step's
+  configuration classes live there. The ROOT package `R` (`root_package`) holds the start class: the group id's
+  package `g` when the project has no main Java package or every one of them is `g` or under it; otherwise the
+  longest dotted prefix they share when it has two segments or more and is a legal Java package; otherwise `g`.
+  Packages this run generates never count.
+- **Class name** as before (`<artifact id in camel case>Application`); `Boot<Name>` when the project already has
+  `<R>/<Name>.java` in that source folder; when that exists too, the upgrade's error "the application class would
+  overwrite an existing file".
+- **The scan does not change**: `@SpringBootApplication(scanBasePackages = "<G>")`. No class of the project becomes
+  a bean through component scanning because the class sits above it; the project's beans are still the ones the
+  imported XML files (and, after the bean step, the configuration classes in `G`) declare and scan.
+- **The bean step** (`sbmig/beanjava/`): `AppClass.scan_package` / `scan_folder` = the ONE string literal of
+  `scanBasePackages` of a generated class (`appclass.scanned_package`) and that package's folder under the class's
+  own source root; a class without the attribute keeps its own package and folder. `Target` uses them. When the
+  attribute is not one literal (an array, a constant, `scanBasePackageClasses` beside it) or the class's path does
+  not end with its package path, the files of that class are not asked (`nothing-offered`) and nothing of them is
+  edited: a configuration class in a package nobody scans would build and load nothing.
+- A module that already has a start class (an earlier result, the old place) is treated as before.
+
+Known:
+- Boot's auto-configuration package moves with the class, from `G` to `R`. An auto-configuration that looks for the
+  project's classes under it finds them now: measured with `mybatis-spring-boot-starter` on the class path and one
+  `@Mapper` interface, one bean more (225 to 226). Spring Data repositories and JPA entities use the same package
+  (not measured). The upgrade adds no such starter. `@AutoConfigurationPackage` is not written: whether it replaces
+  that package or adds to it is not measured.
+- A `@SpringBootTest` in the project's packages finds the start class by itself now.
+- Two web modules with one artifact id get the same full class name (separate WARs; not tested).
+- `R` can be short: `com.example.a` and `com.example.b` under a group id that covers neither give `com.example`.
+- The Korean sentence of `nothing-offered` ("no bean definition could be moved") is loose for a class whose folder
+  could not be derived.
+
+Verified: the ten `fw-upgrade-*` fixtures on real Maven, all as expected; `fw-upgrade-basic` and
+`fw-upgrade-beanjava` built from the commit before and from this one and STARTED: 225 / 225 and 181 / 181 beans,
+names, aliases, references, values and handler mappings equal, only the start class's own package differs. Not
+verified: the real framework, a WAR in an external Tomcat.
+
+## v2.1z-fi — the JDK's own `tools.jar` as a system-scope dependency no longer blocks a migrating run
+
+A company run ended with Maven refusing a module's pom: `'dependencies.dependency.systemPath' for
+jdk.tools:jdk.tools:jar must specify an absolute path but is <a Windows path of a developer PC's JDK>/lib/tools.jar`.
+The pom declares the JDK's `tools.jar` with scope `system`; a drive path is absolute only on Windows, so on Linux
+every Maven call that reads the pom fails, the first one of the intake included. sbmig had no rule for it: the
+declaration stayed and the owners were told to install the jar into Nexus, which is wrong for a file of the JDK
+(JDK 9 and later have none; its classes are part of the JDK).
+
+- **Definition** (`sbmig/analyze/jdk_tools_jar.py form_of`). A `<dependency>` under `<dependencies>` or
+  `<dependencyManagement>`, or under a plugin's own `<dependencies>` (`<build><plugins>` and
+  `<build><pluginManagement><plugins>`), at the top level or in a `<profile>`, of any pom the run reads, with scope `system`,
+  whose `systemPath` (with `\` read as `/`) ends in `tools.jar` (case ignored), does NOT point into the project
+  (`${project.basedir}`, `${basedir}`, `${maven.multiModuleProjectDirectory}`, another `${project.…}` / `${pom.…}`,
+  `${user.dir}`, `${session.executionRootDirectory}`, a relative path, or a literal absolute path inside the project
+  folder), AND names the JDK: its `groupId:artifactId` is in `intake.jdk_tools_jar_coordinates`, or the path holds
+  `java.home` / `JAVA_HOME`, or a folder of the path starts with `jdk`, `jre` or `java`. Properties in the path are
+  resolved through the parent chain and the profiles; properties that mean the project folder are not expanded. A
+  dependency without a scope goes only when the nearest management entry (own pom, parents, then imported BOMs of the
+  tree) was removed; a project's `<dependencyManagement>` has no say over a plugin's dependencies. A plugin loses
+  only the declaration: its executions, configuration and other dependencies stay.
+- **Intake** (`Orchestrator._intake_jdk_tools_jar`, after the Struts 1 check and before the first Maven call that
+  reads a pom; runs that edit only). `strip` cuts each such element by its text span (every other byte of the pom
+  stays; a comment beside it and an emptied `<dependencies>` stay) and the run commits `intake: the JDK's own
+  tools.jar is no longer a dependency (<n>)`. Flag `jdk-tools-jar-removed` (in `attn=`), journal
+  `jdk_tools_jar {poms: [{pom, key, form: "fixed" | "portable", in: "dependencies" | "management" | "plugin"}],
+  removed}` (no path value), ONE hand-over line (English + Korean pattern; a plugin's declaration is named as
+  `<g:a> (plugin <artifactId>)`). The step never raises: when it fails the declaration stays and Maven reports it.
+- **The as-uploaded build** (`Orchestrator._jdk_tools_back`). The copy of the tree built on `build.asis_java_home`
+  gets the declaration back as `${java.home}/../lib/tools.jar`, only when that JDK has `lib/tools.jar`; a plugin's
+  declaration goes back into its plugin (found by place, artifactId and position). It is needed there: antrun's
+  `<javac>` fails on JDK 8 without the jar. The copy re-made for the JDK 21 retry stays without it.
+- **After that** no Maven call on the target JDK sees the declaration and no delivered pom holds it. The restructure
+  drops such a declaration instead of relocating it when it runs without the intake, and `system_dep_findings`
+  does not ask for an upload to Nexus.
+- **Settings**: `intake.drop_jdk_tools_jar` (default `true`; `false` = everything as before),
+  `intake.jdk_tools_jar_coordinates` (default `jdk.tools:jdk.tools`, `com.sun:tools`, `sun.jdk:tools`).
+- **Unchanged**: every other system-scope dependency; a project without such a declaration (the poms are not even
+  parsed for it when no pom holds the text `tools.jar`); a remediation-only run (it edits nothing at intake); poms
+  the run leaves out, stray copies, and a pom that does not round-trip byte for byte (log warning).
+
+Known:
+- A run refused later in the intake shows the flag and the line too, because the edit comes first.
+- `tools.jar` arriving from a library's own pom or from a parent outside the tree is not touched.
+- Code that uses classes JDK 21 no longer has (the old javadoc API, the JAXB / web-service generators, `sun.tools`
+  internals) fails to compile after the removal; those are ordinary compile errors of the run.
+- `sbmig analyze` alone says nothing about such a dependency.
+
+Fixture `jdk-tools-jar` (code using `com.sun.tools.attach`, the fixed path `D:/dev/jdk1.7.0_80/lib/tools.jar`).
+Verified on real Maven: five made-up projects (fixed / `${java.home}` path, with / without attach code, and the
+fixed path as a framework upgrade) went from `exit=2 build=FAIL` to `exit=0 build=ok` with the flag; the as-is side
+built on JDK 8 in all five; no JDK 21 call saw the declaration; two control fixtures (`pure-java`,
+`webapp-bundled-jar`) gave the same result tree, result line and report. A made-up project whose
+`maven-antrun-plugin` holds the declaration (fixed and `${java.home}` path, a `<javac>` target) went the same way,
+and the plugin kept its execution and its other dependency. Not verified: real Windows and Linux (all on macOS,
+where a drive path is refused the same way); the management, plugin-management, profile and BOM shapes on real
+Maven (unit tests only).

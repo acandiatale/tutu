@@ -149,6 +149,9 @@ FLAG_HELP = {
     "stray-pom-ignored": "a pom.xml with the same coordinates as a module that no pom lists (a stray copy in an IDE output / "
                          "backup folder such as `boot/bin/pom.xml`): ignored at intake — not built, not migrated, not shown "
                          "to the structure review; see Manual follow-ups",
+    # JDK의 tools.jar를 가리키던 system scope 선언을 접수에서 지운 경우. 후속 조치에 한 줄 남긴다
+    "jdk-tools-jar-removed": "the JDK's own `tools.jar` was declared as a system-scope dependency; JDK 9 and later have "
+                             "no such file, so the declaration was removed at intake — see Manual follow-ups",
     # 선언과 다른 인코딩으로 저장된 pom을 변환 전에 맞춘 경우. 후속 조치에 한 줄 남긴다
     "pom-encoding-corrected": "a pom's XML declaration named another encoding than the one its Korean text was saved in "
                               "(OpenRewrite cannot read such a pom): sbmig made it consistent before the automatic "

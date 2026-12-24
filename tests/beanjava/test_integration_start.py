@@ -17,8 +17,10 @@ from sbmig.fwupgrade.skeleton import application_source
 
 pytestmark = pytest.mark.integration
 
+ROOT_PKG = "com.example.shop"
 PKG = "com.example.shop.boot"
-APP = "src/main/java/com/example/shop/boot/ShopApplication.java"
+APP = "src/main/java/com/example/shop/ShopApplication.java"
+OLD_APP = "src/main/java/com/example/shop/boot/ShopApplication.java"      # what write_war_project writes
 NS = ('xmlns="http://www.springframework.org/schema/beans" '
       'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:p="http://www.springframework.org/schema/p" '
       'xmlns:util="http://www.springframework.org/schema/util" '
@@ -159,12 +161,20 @@ public class ShopDaoBeanConfig {{
 """
 
 
+def _app_source(imports: list[str]) -> str:
+    return application_source(ROOT_PKG, "ShopApplication", imports, war=True, scan_package=PKG)
+
+
+def _write_app(root: Path, imports: list[str]) -> None:
+    """The upgrade's application class in the root package, in place of the one ``write_war_project`` wrote."""
+    (root / OLD_APP).unlink()
+    (root / APP).write_text(_app_source(imports), encoding="utf-8")
+
+
 def _write_project(root: Path) -> None:
     from tests.fwupgrade.standin import write_war_project
     write_war_project(root, artifact_id="beanjava-shop", context_xml=CONTEXT, resources={"shop-dao.xml": DAO})
-    (root / APP).write_text(application_source(PKG, "ShopApplication",
-                                               ["classpath:applicationContext.xml", "classpath:shop-dao.xml"],
-                                               war=True), encoding="utf-8")
+    _write_app(root, ["classpath:applicationContext.xml", "classpath:shop-dao.xml"])
     for name, src in SOURCES.items():
         p = root / "src/main/java/com/example/shop" / f"{name}.java"
         p.write_text(src, encoding="utf-8")
@@ -206,8 +216,7 @@ def test_a_planned_result_starts_with_every_bean_of_the_original(tmp_path):
     assert not (after / dao.path).exists()
     kept = (after / ctx.path).read_text(encoding="utf-8")
     assert "inspector" in kept and "orderService" not in kept and "context:annotation-config" in kept
-    assert (after / APP).read_text(encoding="utf-8") == application_source(
-        PKG, "ShopApplication", ["classpath:applicationContext.xml"], war=True)
+    assert (after / APP).read_text(encoding="utf-8") == _app_source(["classpath:applicationContext.xml"])
 
     old = start(build(before, tools=tools))
     assert old.ok, old.error + old.log
@@ -251,8 +260,7 @@ def test_an_import_only_root_goes_with_the_files_it_imports_and_the_result_start
     before = tmp_path / "before"
     write_war_project(before, artifact_id="beanjava-root",
                       resources={"root.xml": ROOT, "services.xml": SERVICES, "shop-dao.xml": DAO})
-    (before / APP).write_text(application_source(PKG, "ShopApplication", ["classpath:root.xml"], war=True),
-                              encoding="utf-8")
+    _write_app(before, ["classpath:root.xml"])
     for name, src in SOURCES.items():
         (before / "src/main/java/com/example/shop" / f"{name}.java").write_text(src, encoding="utf-8")
     after = tmp_path / "after"
@@ -278,7 +286,7 @@ def test_an_import_only_root_goes_with_the_files_it_imports_and_the_result_start
     plan = plan_edits(s, answers)
     _apply(after, plan)
     assert not any((after / f.path).exists() for f in (root, services, dao))
-    assert (after / APP).read_text(encoding="utf-8") == application_source(PKG, "ShopApplication", [], war=True)
+    assert (after / APP).read_text(encoding="utf-8") == _app_source([])
 
     old = start(build(before, tools=tools))
     assert old.ok, old.error + old.log
@@ -425,8 +433,7 @@ def test_the_shutdown_rule_of_the_prompt_keeps_the_shutdown_calls(tmp_path):
     write_war_project(before, artifact_id="beanjava-shutdown", context_xml=LIFE_XML)
     for name, src in LIFE_SOURCES.items():
         (before / "src/main/java/com/example/shop" / f"{name}.java").write_text(src, encoding="utf-8")
-    (before / APP).write_text(application_source(PKG, "ShopApplication", ["classpath:applicationContext.xml"],
-                                                 war=True), encoding="utf-8")
+    _write_app(before, ["classpath:applicationContext.xml"])
     after = tmp_path / "after"
     shutil.copytree(before, after)
     s = survey(after, [APP], cfg=None)

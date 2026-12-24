@@ -146,3 +146,26 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   its configuration alone, with every class it calls in a library. And the review: a verdict that refuses a
   project must rest on the files the running thing reads, not on everything the tree holds (a backup `web.xml`,
   mappings in an unread file and a file behind a link had refused projects).
+
+### The JDK's own `tools.jar` declared as a system-scope dependency is removed before the first Maven call (2026-12-24, v2.1z-fi).
+- **The JDK's own `tools.jar` declared as a system-scope dependency is removed before the first Maven call (2026-12-24, v2.1z-fi).**
+  The user, from a company report: "…systemPath for jdk.tools:jdk.tools:jar must specify an absolute path but is
+  (a developer PC's JDK folder)/lib/tools.jar … 이거 버그인가?". Not a defect of sbmig's edits (the line is the
+  project's own), but sbmig had no rule and its advice ("install the jar into Nexus") was wrong for a file of the JDK.
+  Contract: `docs/INTERFACES.md` "v2.1z-fi"; hand-over `agent-doc/33-jdk-tools-jar.md`.
+  **What it is.** `sbmig/analyze/jdk_tools_jar.py`: at intake, before the first Maven call that reads a pom, every
+  system-scope `<dependency>` (the project's own or a plugin's) whose path ends in `tools.jar`, lies outside the project and names the JDK is cut from
+  its pom by text span and committed; the copy built on `build.asis_java_home` gets it back as
+  `${java.home}/../lib/tools.jar` when that JDK has the file; flag `jdk-tools-jar-removed`, journal `jdk_tools_jar`,
+  one hand-over line.
+  **Rules.** (1) **Measure which Maven call comes first and on which JDK before placing a pom fix**: the first call
+  of a migrating run (the effective-pom capture) already runs on JDK 21 and already refuses the pom, so "make the path
+  portable now, remove it before the transform" would have left that call broken. (2) **A path that is absolute on
+  one OS is a model error on another**: Windows shows a warning for a missing system file, Linux refuses the whole
+  pom; a reproduction on the Mac behaves like Linux. (3) **Edit a pom by text span when one element goes**:
+  `PomEditor` changed unrelated bytes in 784 of 4174 poms tried; a pom that does not round-trip is not touched. (4)
+  The as-uploaded build must still see what it was written for: the removal is undone only in that build's own copy.
+  (5) Nothing is said about installing a JDK file into Nexus; what the JDK no longer has shows up as compile errors.
+  (6) A plugin's own `<dependencies>` are a second place for the same declaration (antrun with `<javac>`): Maven
+  refuses the fixed path there too, and there the put-back is NEEDED, since `<javac>` fails on JDK 8 without the jar.
+  **Left.** Remediation-only runs (they edit nothing at intake); a declaration that arrives from a library's pom.

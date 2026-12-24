@@ -30,6 +30,7 @@ from sbmig.fwupgrade.skeleton import (
     merge_properties,
     no_datasource_props,
     registrations_source,
+    root_package,
 )
 from sbmig.fwupgrade.webplan import plan_web
 from sbmig.restructure.webxml_registrations import ClassInfo
@@ -393,7 +394,9 @@ def _generate(env, name: str, web_xml: str, dispatchers: list[DispatcherFile], e
         (src / rel).write_text(text, encoding="utf-8")
     pdir = gen / pkg.replace(".", "/")
     pdir.mkdir(parents=True)
-    (pdir / f"{cls}.java").write_text(application_source(pkg, cls, imports, war=True), encoding="utf-8")
+    app_pkg = root_package("com.example.shop", {"com.example.shop.service", "com.example.shop.web"})
+    (gen / app_pkg.replace(".", "/") / f"{cls}.java").write_text(
+        application_source(app_pkg, cls, imports, war=True, scan_package=pkg), encoding="utf-8")
     reg = registrations_source(pkg, plan)
     if reg:
         (pdir / "WebXmlRegistrations.java").write_text(reg, encoding="utf-8")
@@ -409,7 +412,7 @@ def _generate(env, name: str, web_xml: str, dispatchers: list[DispatcherFile], e
                          str(classes), "-cp", env["jdbc"], *files], capture_output=True, text=True, timeout=300,
                         check=False)
     assert cp.returncode == 0, cp.stdout + cp.stderr
-    return {"fqcn": f"{pkg}.{cls}", "classes": classes, "res": res, "gen": gen, "plan": plan, "props": props}
+    return {"fqcn": f"{app_pkg}.{cls}", "classes": classes, "res": res, "gen": gen, "plan": plan, "props": props}
 
 
 @pytest.fixture(scope="module")

@@ -131,9 +131,9 @@ def test_app_pom_is_the_root_the_upgrade_raises(run):
 def test_the_application_class_takes_the_group_of_app_pom(run):
     root, res, _asis, _plan, _gen = run
     apps = [e.path for e in res.edits if e.path.endswith("Application.java")]
-    assert apps == ["APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java"]
+    assert apps == ["APP/WEB/src/main/java/com/example/ledger/LedgerWebApplication.java"]
     src = (root / apps[0]).read_text(encoding="utf-8")
-    assert src.startswith("package com.example.ledger.boot;") and "deploy" not in src
+    assert src.startswith("package com.example.ledger;") and "deploy" not in src
     assert not list(root.rglob("deploy"))
 
 

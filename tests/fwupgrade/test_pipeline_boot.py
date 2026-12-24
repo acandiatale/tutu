@@ -177,7 +177,7 @@ def test_classic_war_builds_and_starts(tools, tmp_path):
     assert list((root / "target").glob("*.war")), "no war after the build"
     out = start(built, H2)
     assert out.ok, f"{out.error}\n{out.log[-4000:]}"
-    assert out.app_class == "com.example.shop.boot.ClassicShopApplication"
+    assert out.app_class == "com.example.shop.ClassicShopApplication"
     assert out.cls("cacheManager") == f"{FW}.cache.ExampleEhCacheManager"
     assert out.cls("serviceManager") == f"{FW}.service.ExampleServiceManagerImpl"
     assert out.cls("queryManager") == f"{FW}.query.ExampleQueryManagerImpl"      # a DataSource exists

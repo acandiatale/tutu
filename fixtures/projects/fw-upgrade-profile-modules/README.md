@@ -11,7 +11,7 @@ temporary root aggregator listing `APP` and the modules only the profiles list (
 `profile_modules`), both in the one intake commit, so every module is built once whatever profile is active. One top
 pom: the root is temporary, as in `fw-upgrade-rootless`. The upgrade takes its names from `APP/pom.xml` (the first pom
 the root lists): the starter parent 4.1.0, `example-fw.version` 2.0.0 and `java.version` 21 go into `APP/pom.xml`;
-`LedgerWebApplication` is generated in `com.example.ledger.boot` (the group of `APP/pom.xml`, not the EAR's
+`LedgerWebApplication` is generated in `com.example.ledger` (the group of `APP/pom.xml`, not the EAR's
 `com.example.ledger.deploy`). Neither the recipe run nor the upgrade changes the set-aside comments. One build passes;
 no LLM call. Then the root is removed (commit `finalize: generated root pom removed (APP)`, journal
 `aggregator_removed` with the whole list, flag `aggregator-removed`) and, the root being gone, the profile lists are

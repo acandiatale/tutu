@@ -77,7 +77,7 @@
 | §3, §6 EAI 수신 서블릿 | `{fw}.web.http-receiver.*` | `{Fw}HttpReceiverAdapter` 서블릿을 `enabled`, `url-pattern` 과 이름이 맞는 init-param 키로 바꾼다. 맞는 키가 없으면 `WEB_INIT_PARAM` | 일부 자동 + 확인 | FW 5.2절, `sbmig/fwupgrade/webplan.py`(`_servlet_props`) |
 | §3, §6 캐시 초기화 서블릿 | `{fw}.web.cache-clear.*` | `{Fw}CacheClearServlet` 을 같은 규칙으로 바꾼다 | 일부 자동 + 확인 | FW 5.2절, `sbmig/fwupgrade/webplan.py`(`_servlet_props`) |
 | §3, §5.7 MessageSource | `spring.messages.basename` 으로 대신한다 | 바꾸지 않는다. `messageSource` 빈은 컨텍스트 XML 에 남아 그대로 동작한다 | 다르게 적용 | FW 6절 |
-| §4 진입점 | `@SpringBootApplication` 클래스를 만든다 | 웹 모듈마다 `<Name>Application.java` 를 만든다. 패키지는 루트 groupId 에 `.boot`, `@ImportResource` 로 남긴 XML 을 불러오고 `SpringBootServletInitializer` 를 상속한다. 이미 Boot 애플리케이션 클래스가 있으면 만들지 않는다 | 자동 적용 | FW 9절, `sbmig/fwupgrade/skeleton.py`, `sbmig/fwupgrade/templates/Application.java.j2` |
+| §4 진입점 | `@SpringBootApplication` 클래스를 만든다 | 웹 모듈마다 `<Name>Application.java` 를 만든다. 패키지는 프로젝트의 루트 패키지, `@ImportResource` 로 남긴 XML 을 불러오고 `SpringBootServletInitializer` 를 상속한다. 이미 Boot 애플리케이션 클래스가 있으면 만들지 않는다 | 자동 적용 | FW 9절, `sbmig/fwupgrade/skeleton.py`, `sbmig/fwupgrade/templates/Application.java.j2` |
 | §5.0, §5.1 핵심 빈 | 자동 등록되는 기본 빈은 XML 에서 빼고, 캐시 설정 파일을 바꾸면 직접 정의한다 | 기본 모양이고 트리 어디에서도 부모로 쓰지 않는 기본 빈만 지우고 설정은 키(`{fw}.cache.type`, `{fw}.service.loader`, `{fw}.service.preloading`)로 남긴다. 속성을 더한 빈(캐시 설정 파일 지정 포함)은 남기고 `CORE_BEAN_KEPT` | 일부 자동 + 확인 | FW 6.1절, `knowledge/fwupgrade/rules.yml`(`core_beans`), `sbmig/fwupgrade/contextxml.py`(`_core_decision`) |
 | §5.2 설정 파일 치환 | placeholder 빈을 지우고 프레임워크가 설정 파일을 환경에 넣게 한다 | `${CONFIG_PATH}` 아래 `{fw}.properties` 하나만 읽는 빈만 지운다. 풀리지 않는 값을 무시하는 설정(가이드 예시의 모양)이 있거나 다른 위치를 읽으면 남기고 `PLACEHOLDER_KEPT`. `spring.config.additional-location` 은 쓰지 않는다 | 일부 자동 + 확인 | FW 6.2절, `sbmig/fwupgrade/contextxml.py`(`_placeholder_decision`) |
 | §5.3 라이선스 파일 | 라이선스 파일을 설정 폴더에 둔다 | `CONFIG_PATH` 항목이 알린다 | 확인 항목으로 안내 | FW 9절 |
@@ -109,7 +109,7 @@
 | `applicationContext.xml` | 지운다 | 남기고 불러온다. `spring.main.allow-bean-definition-overriding=true` 를 쓴다 | 예전 Spring 처럼 같은 이름의 정의가 겹쳐도 기동하게 한다 |
 | PathVariable | 소스에 이름을 적는다 | `-parameters` 컴파일 설정 | 소스를 고치지 않고 같은 결과를 낸다 |
 | 핵심 빈과 placeholder | 지운다 | 기본 모양일 때만 지운다 | 속성을 더한 정의는 프로젝트 것이다. 남긴 빈이 자동 설정을 이기므로 그 빈에는 `{fw}.*` 키가 듣지 않는다 |
-| 애플리케이션 클래스 패키지 | 정하지 않는다 | 루트 groupId 에 `.boot` | 예전 컨텍스트가 읽지 않던 클래스를 스캔하지 않게 한다 |
+| 애플리케이션 클래스 패키지 | 정하지 않는다 | 프로젝트의 루트 패키지. 등록 클래스와 설정 클래스는 루트 groupId 에 `.boot` 를 붙인 패키지에 두고, 시작 클래스는 `scanBasePackages` 로 그 패키지만 스캔한다 | 시작 클래스는 Boot 관례대로 루트에 두되, 예전 컨텍스트가 읽지 않던 클래스를 스캔하지 않게 한다 |
 
 ## 5. 가이드에 없지만 sbmig 가 하는 것
 

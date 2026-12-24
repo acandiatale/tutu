@@ -174,7 +174,7 @@
       },
       {
         "file_contains": {
-          "path": "src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "path": "src/main/java/com/example/ledger/LedgerWebApplication.java",
           "contains": "\"classpath:applicationContext.xml\""
         }
       },

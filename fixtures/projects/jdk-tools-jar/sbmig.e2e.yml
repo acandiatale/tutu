@@ -1,0 +1,7 @@
+# Per-fixture config override (jdk-tools-jar), appended by scripts/e2e.py after config/artifacts.local-e2e.yml.
+# v2 replayed LLM (llm.provider fake): llm-001 answers the structure review; the build needs no fix script.
+llm:
+  provider: fake
+  base_url: "replay:fixtures/projects/jdk-tools-jar/replay"
+kb:
+  dir: out/e2e/kb-jdk-tools-jar

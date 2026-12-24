@@ -157,10 +157,11 @@ def test_rows_owner_and_model_kept(tmp_path):
 
 
 def test_an_existing_target_is_never_overwritten(tmp_path):
-    root = project(tmp_path / "p", {"a.xml": beans('    <bean id="a" class="x.A"/>\n')})
+    taken = "src/main/java/com/example/shop/boot/WebXmlRegistrations.java"
+    root = project(tmp_path / "p", {"a.xml": beans('    <bean id="a" class="x.A"/>\n')}, java={taken: "class X {}\n"})
     s = survey(root, [APP], cfg=cfg())
     f = s.files[0]
-    helper = f.target.folder + "/ShopApplication.java"
+    helper = f.target.folder + "/WebXmlRegistrations.java"
     a = Answer(status="ok", files={f.target.java_path: java_for(f), helper: "class X {}\n"})
     plan = plan_edits(s, {f.path: a})
     assert plan.edits == [] and plan.rows[0]["why"] == "answer-rejected"

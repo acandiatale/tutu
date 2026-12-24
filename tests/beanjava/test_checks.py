@@ -70,7 +70,8 @@ public class CtxBeanConfig {{
 @pytest.fixture()
 def setup(tmp_path):
     root = project(tmp_path / "p", {"ctx.xml": XML},
-                   java={"src/main/java/com/example/shop/SequenceFactoryBean.java": FACTORY})
+                   java={"src/main/java/com/example/shop/SequenceFactoryBean.java": FACTORY,
+                         "src/main/java/com/example/shop/boot/WebXmlRegistrations.java": "class X {}\n"})
     s = survey(root, [APP], cfg=cfg())
     f = s.files[0]
     assert f.why == "" and f.target.class_name == "CtxBeanConfig"
@@ -110,8 +111,8 @@ def test_keeping_everything_without_java_is_fine(setup):
     ("not-one-type", lambda f, m: {f.target.java_path: m + "\nclass Second {}\n"}),
     ("wrong-package", lambda f, m: {f.target.java_path: m.replace(f"package {PKG};", "package com.example.x;")}),
     ("no-configuration", lambda f, m: {f.target.java_path: m.replace("@Configuration\n", "")}),
-    ("path-taken", lambda f, m: {f.target.java_path: m, f.target.folder + "/ShopApplication.java":
-                                 f"package {PKG};\nclass ShopApplication {{}}\n"}),
+    ("path-taken", lambda f, m: {f.target.java_path: m, f.target.folder + "/WebXmlRegistrations.java":
+                                 f"package {PKG};\nclass WebXmlRegistrations {{}}\n"}),
 ])
 def test_format(setup, sub, mutate):
     s, f = setup

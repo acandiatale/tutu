@@ -37,7 +37,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from sbmig.beanjava.appclass import read_locations, shape_of
+from sbmig.beanjava.appclass import read_locations, scanned_package, shape_of
 from sbmig.beanjava.model import AppClass, Element, Importer, Survey, Target, XmlFile
 from sbmig.fix.prompt_mask import WITHHELD, mask_file_text
 from sbmig.fwconvert import owncarry as oc
@@ -160,8 +160,25 @@ def _app_class(root: Path, rel: str) -> AppClass | None:
     locs, bad = read_locations(text)
     m = _PACKAGE.search(oc.strip_java(text))
     pkg = re.sub(r"\s+", "", m.group(1)) if m else ""
-    return AppClass(path=rel, module=_module_of(root, rel), package=pkg, text=text, shape=shape_of(text, locs),
-                    locations=tuple(locs), unresolved=bad)
+    scan = scanned_package(text, pkg)
+    folder = _package_folder(rel, pkg, scan) if scan is not None else None
+    # 설정 클래스를 스캔되는 곳에 둘 수 없으면 생성한 모양으로 보지 않는다. 아무것도 고치지 않는다
+    return AppClass(path=rel, module=_module_of(root, rel), package=pkg, text=text,
+                    shape=shape_of(text, locs) if folder is not None else "", locations=tuple(locs), unresolved=bad,
+                    scan_package=scan or "", scan_folder=folder or "", placed=folder is not None)
+
+
+def _package_folder(path: str, package: str, scan: str) -> str | None:
+    """애플리케이션 클래스와 같은 소스 폴더 아래에서 ``scan`` 패키지의 폴더를 반환한다.
+    스캔하는 패키지가 자기 패키지면 클래스가 있는 폴더다.
+    클래스의 경로가 패키지 경로로 끝나지 않으면 소스 폴더를 알 수 없어 None이다."""
+    folder = posixpath.dirname(path)
+    if scan == package:
+        return folder
+    tail = package.replace(".", "/")
+    if tail and folder != tail and not folder.endswith("/" + tail):
+        return None
+    return _join(folder[:len(folder) - len(tail)], scan.replace(".", "/"))
 
 
 class _Walker:
@@ -588,8 +605,7 @@ def _survey(root: Path, app_classes: list[str], cfg: Any,
                 continue
             imp = Importer(kind="app", path=rel, location=loc, editable=bool(app.shape))
             w.visit(app, hit[0], hit[1], imp, counts)
-        app = AppClass(path=app.path, module=app.module, package=app.package, text=app.text, shape=app.shape,
-                       locations=app.locations, unresolved=counts[0])
+        app = replace(app, unresolved=counts[0])
         apps[rel] = app
         unresolved += counts[0]
     files = [w.files[p] for p in w.order]
@@ -728,18 +744,18 @@ def _decide(w: _Walker, files: list[XmlFile], apps: dict[str, AppClass], max_fil
     factories: dict[tuple[str, str], tuple[bool, bool]] = {}
     for f in files:
         doc = w.docs.get(f.path)
+        app = apps.get(f.app)
         if not f.why:
             if len(w.apps_of.get(f.path, ())) > 1:
                 f.why = "shared"
             elif doc is not None and _root_defaults(doc):
                 f.why = "root-defaults"
-            elif not f.offered:
+            elif not f.offered or (app is not None and not app.placed):
                 f.why = "nothing-offered"
             elif asked >= max_files:
                 f.why = "over-limit"
             else:
                 asked += 1
-        app = apps.get(f.app)
         f.deletable = bool(app is not None and app.unresolved == 0 and f.importers
                            and all(i.editable for i in f.importers))
         if f.why or app is None:
@@ -810,10 +826,10 @@ def _class_flags(root: Path, src: str, cls: str) -> tuple[bool, bool]:
 
 
 def _target(root: Path, app: AppClass, xml_path: str, names: set[str], used: dict[str, set[str]]) -> Target:
-    """XML 파일의 빈을 옮겨 담을 Java 설정 클래스의 이름과 경로를 정한다. 애플리케이션 클래스와 같은 패키지에 둔다.
+    """XML 파일의 빈을 옮겨 담을 Java 설정 클래스의 이름과 경로를 정한다. 애플리케이션 클래스가 스캔하는 패키지에 둔다.
     폴더에 같은 이름의 파일이 있거나 기존 빈 이름과 겹치면 뒤에 번호를 붙인다.
     정한 이름은 ``used``에 넣는다. 다음 XML 파일이 같은 이름을 쓰지 않게 한다."""
-    folder = posixpath.dirname(app.path)
+    folder = app.scan_folder
     seen = used.setdefault(folder, set(_folder_names(root, folder)))
     stem = posixpath.basename(xml_path)
     stem = stem[:-4] if stem.lower().endswith(".xml") else stem
@@ -825,7 +841,7 @@ def _target(root: Path, app: AppClass, xml_path: str, names: set[str], used: dic
             break
         n += 1
     seen.add(f"{name.lower()}.java")
-    return Target(package=app.package, class_name=name, java_path=_join(folder, f"{name}.java"))
+    return Target(package=app.scan_package, class_name=name, java_path=_join(folder, f"{name}.java"))
 
 
 # ---- 프로젝트 클래스의 시그니처 -------------------------------------------------------------

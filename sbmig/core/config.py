@@ -962,6 +962,11 @@ class IntakeConfig(BaseModel):
     # Maven은 어떤 goal보다 먼저 확장을 받는다. 그래서 받지 못하는 확장 하나가 OpenRewrite까지 막는다
     strip_deploy_extensions: bool = True
     build_extensions_file: str = "knowledge/libraries/build_extensions.yml"   # 배포 전송용 확장 목록
+    # JDK의 tools.jar를 system scope로 선언한 의존성을 첫 Maven 호출 전에 pom에서 지운다. JDK 9부터 이 파일이 없다
+    drop_jdk_tools_jar: bool = True
+    # tools.jar의 좌표로 보는 groupId:artifactId. 다른 좌표여도 경로가 JDK 폴더를 가리키면 같은 것으로 본다
+    jdk_tools_jar_coordinates: list[str] = Field(
+        default_factory=lambda: ["jdk.tools:jdk.tools", "com.sun:tools", "sun.jdk:tools"])
     # build.xml의 source / target이 이보다 낮으면 올린다. JDK 21은 1.8 미만을 컴파일하지 못한다
     min_java_source: str = "1.8"
     # pom.properties나 패키지를 찾으려고 열어 보는 jar 크기의 상한(바이트). 이보다 큰 jar는 열지 않는다

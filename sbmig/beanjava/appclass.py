@@ -8,6 +8,8 @@ Contract: docs/INTERFACES.md "v2.1z-dv" parts 2 and 4. Three generated shapes:
   one literal per line indented by eight spaces with a comma after all but the last, and ``})``. An emptied list
   removes the annotation lines, the ``ImportResource`` import line and the one Javadoc line the template writes only
   when there are imports, so the result equals the template rendered without imports.
+The upgrade's class sits in the project's root package and names the package it scans (``scanBasePackages``); the
+other two scan their own package (``scanned_package``).
 Any other text has the shape "": its literals are still read (a run's own class that a later step reformatted) but
 nothing is removed from it, so no file it imports is deleted.
 """
@@ -29,6 +31,9 @@ _LITERAL = r'"(?:[^"\\\r\n]|\\(?:[\\"\'nrtbfs]|[0-7]{1,3}|u+[0-9a-fA-F]{4}))*"'
 _LITERAL_RX = re.compile(_LITERAL)
 _ANNOTATION = re.compile(r"@\s*(?:org\s*\.\s*springframework\s*\.\s*context\s*\.\s*annotation\s*\.\s*)?"
                          r"ImportResource\s*\(\s*(\{(?:[^{}\"]|" + _LITERAL + r"){0,20000}\}|" + _LITERAL + r")\s*\)")
+_SCAN_NAME = re.compile(r"\bscanBasePackage(?:s|Classes)\b")
+_SCAN = re.compile(r"\bscanBasePackages\s*=\s*(" + _LITERAL + r")\s*[,)]")
+_PACKAGE_NAME = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*")
 _ITEM_LINE = re.compile(r"        (" + _LITERAL + r")(,?)")
 _ESCAPES = {"\\": "\\", '"': '"', "'": "'", "n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "s": " "}
 
@@ -88,6 +93,20 @@ def read_locations(text: str) -> tuple[list[str], int]:
     locs = [unquote(x) for x in _LITERAL_RX.findall(body)]
     rest = _LITERAL_RX.sub("", body).replace(",", "").strip()
     return locs, (1 if rest else 0) + len(found) - 1
+
+
+def scanned_package(text: str, package: str) -> str | None:
+    """애플리케이션 클래스가 컴포넌트 스캔하는 패키지를 반환한다. 옮긴 설정 클래스를 둘 곳을 정할 때 쓴다.
+    ``scanBasePackages``가 문자열 하나면 그 패키지다. 스캔 위치를 쓰지 않은 클래스는 자기 패키지(``package``)를 스캔한다.
+    다른 모양으로 쓴 스캔 위치는 None이다. 그때는 어디에 두어야 스캔되는지 모른다."""
+    named = _SCAN_NAME.findall(oc.strip_java(text))
+    if not named:
+        return package
+    found = _SCAN.findall(oc.strip_java(text, keep_literals=True))
+    if len(named) != 1 or len(found) != 1:
+        return None
+    name = unquote(found[0])
+    return name if _PACKAGE_NAME.fullmatch(name) else None
 
 
 def _mentions_annotation(code: str) -> bool:

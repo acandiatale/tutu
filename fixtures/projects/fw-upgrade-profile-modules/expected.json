@@ -266,7 +266,7 @@
       },
       {
         "file_exists": {
-          "path": "APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java"
+          "path": "APP/WEB/src/main/java/com/example/ledger/LedgerWebApplication.java"
         }
       },
       {
@@ -475,20 +475,20 @@
       },
       {
         "file_contains": {
-          "path": "APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
-          "contains": "package com.example.ledger.boot;",
+          "path": "APP/WEB/src/main/java/com/example/ledger/LedgerWebApplication.java",
+          "contains": "package com.example.ledger;",
           "not_contains": "deploy"
         }
       },
       {
         "file_contains": {
-          "path": "APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "path": "APP/WEB/src/main/java/com/example/ledger/LedgerWebApplication.java",
           "contains": "\"classpath:applicationContext.xml\""
         }
       },
       {
         "file_contains": {
-          "path": "APP/WEB/src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "path": "APP/WEB/src/main/java/com/example/ledger/LedgerWebApplication.java",
           "contains": "extends SpringBootServletInitializer"
         }
       },
@@ -541,7 +541,7 @@
         "archive_entries": {
           "path": "APP/WEB/target/ledger-web.war",
           "present": [
-            "WEB-INF/classes/com/example/ledger/boot/LedgerWebApplication\\.class",
+            "WEB-INF/classes/com/example/ledger/LedgerWebApplication\\.class",
             "WEB-INF/classes/com/example/ledger/boot/WebXmlRegistrations\\.class",
             "WEB-INF/classes/applicationContext\\.xml",
             "WEB-INF/jsp/ledger/list\\.jsp",

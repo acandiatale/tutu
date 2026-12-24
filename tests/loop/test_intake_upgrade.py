@@ -37,7 +37,7 @@ from .fakes import FakeBuildRunner, journal_events, make_profile, ok_build
 from .test_orchestrator import make_orch
 
 TARGET = "2.0.0"
-APP = "src/main/java/com/example/shop/boot/ShopWebApplication.java"
+APP = "src/main/java/com/example/shop/ShopWebApplication.java"
 
 
 class Lookup:

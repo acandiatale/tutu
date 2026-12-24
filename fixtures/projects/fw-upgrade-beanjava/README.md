@@ -23,7 +23,7 @@ As-is tree:
 The upgrade runs as in `fw-upgrade-basic`: it removes `web.xml`, the dispatcher file, the placeholder configurer and
 the core beans `cacheManager`, `serviceLoader`, `serviceManager`; the pool stays because a project class takes it
 (item `DATASOURCE_KEPT`, reason "referenced by name elsewhere"), so `queryLoader` / `queryManager` stay too (items
-`CORE_BEAN_KEPT`). The generated `com.example.ledger.boot.LedgerWebApplication` imports
+`CORE_BEAN_KEPT`). The generated `com.example.ledger.LedgerWebApplication` imports
 `classpath:applicationContext.xml`; the build passes (no LLM call so far: no structure review, no fix).
 
 Then the step surveys that file: `context:annotation-config` stays (`namespace-element`); `queryLoader`,

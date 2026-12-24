@@ -15,7 +15,7 @@ from sbmig.fwupgrade.modules import TreePom, parse_pom_bytes, pom_source_dir, so
 from tests.beanjava._project import app_text, beans, cfg, element
 
 MOD = "DEV"
-SRC_APP = "DEV/src/com/example/shop/boot/ShopApplication.java"
+SRC_APP = "DEV/src/com/example/shop/ShopApplication.java"
 XML = "DEV/src/main/resources/ctx.xml"
 BODY = ('    <bean id="cache" class="com.example.shop.Cache"/>\n'
         '    <bean id="seq" class="com.example.shop.SeqFactory"/>\n'
@@ -49,7 +49,7 @@ def layout(root: Path, source_directory: str | None, class_folder: str, app_fold
     application class under ``DEV/<app_folder>`` and the XML under `DEV/src/main/resources` (where the survey
     looks for it, unchanged)."""
     write(root, f"{MOD}/pom.xml", pom(source_directory))
-    write(root, f"{MOD}/{app_folder}/com/example/shop/boot/ShopApplication.java", app_text(["classpath:ctx.xml"]))
+    write(root, f"{MOD}/{app_folder}/com/example/shop/ShopApplication.java", app_text(["classpath:ctx.xml"]))
     write(root, XML, beans(BODY))
     for rel, text in CLASSES.items():
         write(root, f"{MOD}/{class_folder}/{rel}", text)
@@ -116,7 +116,7 @@ def test_the_old_literal_folder_is_not_looked_at_when_the_pom_names_another(tmp_
 
 def test_the_default_layout_finds_its_classes_as_before(tmp_path):
     root = layout(tmp_path / "p", None, "src/main/java", app_folder="src/main/java")
-    app = "DEV/src/main/java/com/example/shop/boot/ShopApplication.java"
+    app = "DEV/src/main/java/com/example/shop/ShopApplication.java"
     assert module_source(root, MOD) == "DEV/src/main/java"
     _s, f = the_file(root, app)
     assert element(f, "cache").closeable and element(f, "seq").factory
@@ -179,7 +179,7 @@ def test_unresolved_locations_are_recorded_as_written_once_each(tmp_path):
 def test_the_recorded_names_are_capped(tmp_path):
     root = tmp_path / "p"
     write(root, f"{MOD}/pom.xml", pom(None))
-    app = "DEV/src/main/java/com/example/shop/boot/ShopApplication.java"
+    app = "DEV/src/main/java/com/example/shop/ShopApplication.java"
     write(root, app, app_text([f"classpath:gone-{i}.xml" for i in range(MAX_UNRESOLVED_NAMES + 7)]))
     s = survey(root, [app], cfg=cfg())
     assert s.unresolved == MAX_UNRESOLVED_NAMES + 7

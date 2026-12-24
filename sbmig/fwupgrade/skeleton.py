@@ -2,9 +2,11 @@
 
 Contract: docs/FW-UPGRADE.md section 9 (and 6.3, last sentence, for ``no_datasource_props``).
 
-- The application class lives in ``<group id>.boot`` (rules ``boot.package_suffix``), a package that neither is
-  nor contains a package of the project, so ``@SpringBootApplication`` scans only what is generated there; the
-  project's beans arrive through ``@ImportResource``.
+- Two packages. The generated classes (registrations, Tomcat safeguards, the bean step's configuration classes) live in
+  ``<group id>.boot`` (rules ``boot.package_suffix``, ``application_names``), a package that neither is nor contains a
+  package of the project. The application class lives in the root package of the project (``root_package``) and scans
+  only the package of the generated classes (``scanBasePackages``); the project's beans arrive through
+  ``@ImportResource``.
 - The registrations class has its own template (``templates/WebXmlRegistrations.java.j2``, a copy of the
   restructure's one without date, notes or class names in the comment): a bean whose ``env`` is set takes an
   ``Environment`` and reads the withheld init-params from it (``webplan._withhold_secrets``).
@@ -19,6 +21,7 @@ Contract: docs/FW-UPGRADE.md section 9 (and 6.3, last sentence, for ``no_datasou
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -82,12 +85,13 @@ def _camel(artifact_id: str) -> str:
 
 def _clashes(pkg: str, taken: set[str]) -> bool:
     """프로젝트가 이미 쓰는 패키지이거나 그 상위 패키지면 True를 반환한다.
-    그런 패키지에 애플리케이션 클래스를 두면 컴포넌트 스캔이 프로젝트의 클래스까지 읽는다."""
+    그런 패키지를 스캔하면 컴포넌트 스캔이 프로젝트의 클래스까지 읽는다."""
     return any(t == pkg or t.startswith(pkg + ".") for t in taken)
 
 
 def application_names(group_id: str, artifact_id: str, taken: set[str], rules) -> tuple[str, str]:
-    """애플리케이션 클래스의 패키지와 클래스 이름을 ``(패키지, 클래스)``로 반환한다.
+    """생성한 클래스를 두는 패키지와 애플리케이션 클래스의 이름을 ``(패키지, 클래스)``로 반환한다.
+    애플리케이션 클래스 자신의 패키지는 ``root_package``가 정한다. 여기서 정한 패키지는 그 클래스가 스캔하는 곳이다.
     패키지는 groupId 뒤에 ``boot``를 붙인 이름이다. 클래스는 artifactId를 낙타 표기로 바꾸고 ``Application``을 붙인다.
     프로젝트에 이미 있는 패키지이거나 그 상위 패키지면 ``boot2``, ``boot3``처럼 번호를 붙인다.
     groupId를 패키지로 쓸 수 없으면 쓸 수 있게 고친다."""
@@ -100,28 +104,55 @@ def application_names(group_id: str, artifact_id: str, taken: set[str], rules) -
     return pkg, cls
 
 
+def _legal(package: str) -> bool:
+    """Java 패키지 이름으로 쓸 수 있으면 True를 반환한다. 빈 이름은 False다."""
+    return bool(package) and all(_IDENT.match(p) and p not in _JAVA_KEYWORDS for p in package.split("."))
+
+
+def root_package(group_id: str, packages: Iterable[str]) -> str:
+    """애플리케이션 클래스를 둘 프로젝트의 루트 패키지를 반환한다. ``packages``는 프로젝트 자신의 패키지다.
+    - 패키지가 없거나 모두 groupId의 패키지이거나 그 아래면 groupId의 패키지다
+    - 아니면 패키지들이 함께 쓰는 가장 긴 앞부분이다. 두 조각보다 짧거나 Java 이름이 아니면 groupId의 패키지다
+
+    ``packages`` holds no package this run generates. Contract: docs/FW-UPGRADE.md section 9."""
+    base = legal_package(group_id)
+    own = sorted({p for p in packages if p})
+    if all(p == base or p.startswith(base + ".") for p in own):
+        return base
+    common: list[str] = []
+    for part in zip(*(p.split(".") for p in own)):
+        if len(set(part)) > 1:
+            break
+        common.append(part[0])
+    found = ".".join(common)
+    return found if len(common) >= 2 and _legal(found) else base
+
+
 def _check_names(package: str, class_name: str) -> None:
     """소스를 만들기 전에 패키지와 클래스 이름이 올바른 Java 이름인지 확인한다. 아니면 ``ValueError``를 던진다."""
     if not _IDENT.match(class_name or "") or class_name in _JAVA_KEYWORDS:
         raise ValueError(f"not a Java class name: {class_name!r}")
-    if not package or any(not _IDENT.match(p) or p in _JAVA_KEYWORDS for p in package.split(".")):
+    if not _legal(package):
         raise ValueError(f"not a Java package name: {package!r}")
 
 
 # ---- 생성 Java -----------------------------------------------------------------------------------------
 
 
-def application_source(package: str, class_name: str, imports: list[str], war: bool) -> str:
+def application_source(package: str, class_name: str, imports: list[str], war: bool, *, scan_package: str) -> str:
     """``@SpringBootApplication`` 애플리케이션 클래스의 소스를 반환한다.
+    컴포넌트 스캔은 ``scan_package``만 읽는다. 생성한 클래스가 있는 패키지다.
     ``imports``의 위치를 쓰인 순서대로 ``@ImportResource``로 가져온다. 비어 있으면 어노테이션을 넣지 않는다.
     ``war``면 ``SpringBootServletInitializer``를 상속한다. 이름이 Java 이름이 아니면 ``ValueError``를 던진다."""
     _check_names(package, class_name)
+    _check_names(scan_package, class_name)
     seen: list[str] = []
     for r in imports or []:
         if r and r not in seen:
             seen.append(r)
     return _TEMPLATES.get_template("Application.java.j2").render(
-        package=package, class_name=class_name, imports=[java_string(r) for r in seen], war=bool(war))
+        package=package, class_name=class_name, scan_package=scan_package,
+        imports=[java_string(r) for r in seen], war=bool(war))
 
 
 def registrations_source(package: str, plan: Any) -> str:

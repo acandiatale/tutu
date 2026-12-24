@@ -206,7 +206,7 @@
       },
       {
         "file_contains": {
-          "path": "src/main/java/com/example/ledger/boot/LedgerWebApplication.java",
+          "path": "src/main/java/com/example/ledger/LedgerWebApplication.java",
           "contains": "\"classpath:applicationContext.xml\""
         }
       },
@@ -225,7 +225,7 @@
           "path": "target/ledger-web.war",
           "present": [
             "WEB-INF/classes/com/example/ledger/boot/ApplicationContextBeanConfig\\.class",
-            "WEB-INF/classes/com/example/ledger/boot/LedgerWebApplication\\.class",
+            "WEB-INF/classes/com/example/ledger/LedgerWebApplication\\.class",
             "WEB-INF/classes/applicationContext\\.xml"
           ]
         }

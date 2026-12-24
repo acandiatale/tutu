@@ -228,6 +228,7 @@
   "thing-2.0.jar": ["thing", "2.0"],
   "tool-2.0.jar": ["tool", "2.0"],
   "tool.jar": ["tool", ""],
+  "tools.jar": ["tools", ""],
   "unscanned.jar": ["unscanned", ""],
   "unused-tool-1.0.jar": ["unused-tool", "1.0"],
   "vendor-1.0.jar": ["vendor", "1.0"],

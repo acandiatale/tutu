@@ -69,7 +69,7 @@ LISTENER = ("  <context-param><param-name>contextConfigLocation</param-name>"
             "</listener>\n")
 DISPATCHER = MVC.replace("</beans>", '  <bean id="authInterceptor" class="com.example.ledger.web.AuthInterceptor"/>\n'
                                      "</beans>")
-APP_CLASS = "DEV/src/com/example/ledger/boot/LedgerWebApplication.java"
+APP_CLASS = "DEV/src/com/example/ledger/LedgerWebApplication.java"
 MOVED = ("applicationContext.xml", "common-context.xml", "dispatcher-servlet.xml")
 
 
@@ -248,7 +248,7 @@ def test_the_record_and_the_fallback_agree_on_the_pipeline_s_results(tmp_path, r
         pairs = _both_derivations(res, rules)
         assert pairs and all(rec == derived for rec, derived in pairs.values()), pairs
     assert _both_derivations(default, rules) == {
-        "src/main/java/com/example/shop/boot/ShopWebApplication.java": (["src/main/resources"], ["src/main/resources"])}
+        "src/main/java/com/example/shop/ShopWebApplication.java": (["src/main/resources"], ["src/main/resources"])}
 
 # ---------------------------------------------------------------------------------------------------- integration
 def _serve_and_get(war: Path, java: str, properties: dict[str, str], paths: list[str],
@@ -318,7 +318,7 @@ def test_the_upgraded_eclipse_layout_builds_and_serves_with_java_jar(tmp_path, m
     (root / "pom.xml").unlink()                                          # what the run removes before delivery
 
     build(root / "APP", module="../DEV", tools=tools)
-    assert (root / "DEV/target/classes/com/example/ledger/boot/LedgerWebApplication.class").is_file()
+    assert (root / "DEV/target/classes/com/example/ledger/LedgerWebApplication.class").is_file()
     wars = list((root / "DEV/target").glob("*.war"))
     assert len(wars) == 1, wars
     with zipfile.ZipFile(wars[0]) as z:

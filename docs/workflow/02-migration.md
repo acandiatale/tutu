@@ -88,6 +88,8 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 | 3.5 | `active_http_blockers` | `sbmig/build/env_errors.py` | settings에 있는 HTTP 차단 미러가 `http://` 저장소를 가로막는지 봅니다. 가로막아도 경고와 저널 `maven_http_blocker_active`만 남깁니다. |
 | 4 | `Orchestrator._check_struts1` | `sbmig/loop/orchestrator.py` | 올린 프로젝트가 Struts 1 프로젝트인지 확인합니다. Struts 1 프로젝트로 판정되면 기본 설정인 `intake.struts1_policy: stop`에서는 거절합니다. |
 | 4.1 | `detect_struts1` | `sbmig/analyze/struts1.py` | 프로젝트에서 Struts 1을 쓴 근거를 찾습니다. 소스, 설정, web.xml의 내용을 보고, 이름만으로는 판정하지 않습니다. |
+| 4.2 | `Orchestrator._intake_jdk_tools_jar` | `sbmig/loop/orchestrator.py` | Struts 1 확인을 지난 실행에서 이어서 부릅니다. pom이 JDK의 `tools.jar`를 `system` scope 의존성으로 선언하고 있으면 Maven을 처음 부르기 전에 그 선언을 지우고 커밋합니다. 지웠으면 플래그 `jdk-tools-jar-removed`와 인수인계 줄을 남깁니다. |
+| 4.3 | `strip` | `sbmig/analyze/jdk_tools_jar.py` | 모든 pom에서 JDK의 `tools.jar`를 가리키는 선언을 찾아 그 요소만 잘라 냅니다. 프로젝트 폴더 안의 jar를 가리키는 선언은 건드리지 않습니다. 올린 그대로 빌드할 때는 `put_back`이 그 빌드의 복사본에만 선언을 다시 넣습니다. |
 | 5 | `check_intake` | `sbmig/loop/framework_floor_step.py` | 사내 프레임워크 버전이 지원하는 하한보다 낮은지 봅니다. 일반 프로젝트는 그냥 지나갑니다. 자세한 내용은 03 문서에 있습니다. |
 | 6 | `Orchestrator._intake_convert` | `sbmig/loop/orchestrator.py` | 처리 방법이 `convert`인 실행에서만 사내 프레임워크 프로젝트를 Spring Boot 프로젝트로 전환합니다. 일반 프로젝트는 바꿀 것이 없어 그대로 지나갑니다. 03 문서에서 설명합니다. |
 | 7 | `Orchestrator._check_build_tool` | `sbmig/loop/orchestrator.py` | Maven 프로젝트인지 확인하고, 아니면 받지 않습니다. Gradle이거나 빌드 파일이 없으면 중단합니다. Ant 프로젝트는 아래 두 줄에서 처리합니다. |
@@ -112,8 +114,8 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 
 읽는 것 / 쓰는 것:
 - 설정 `build.settings_file`, `build.mvn`, `build.java_home`, `build.asis_java_home`, `build.require_java_major`, `artifacts.parent`,
-  `intake.ant_to_maven`, `intake.ant_message`, `intake.struts1_policy`, `intake.strip_deploy_extensions`, `layout.generate_aggregator`.
-- 저널 `build_hook`, `preflight`, `struts1_project` / `struts1_traces` / `struts1_check_incomplete`, `build_tool`, `pom_synthesized`,
+  `intake.ant_to_maven`, `intake.ant_message`, `intake.struts1_policy`, `intake.drop_jdk_tools_jar`, `intake.strip_deploy_extensions`, `layout.generate_aggregator`.
+- 저널 `build_hook`, `preflight`, `struts1_project` / `struts1_traces` / `struts1_check_incomplete`, `jdk_tools_jar`, `build_tool`, `pom_synthesized`,
   `stray_pom_ignored`, `ear_without_modules`, `aggregator_generated`, `reactor_dedupe`, `build_extensions`, `parent_build_extensions`,
   `project_mvn` / `project_maven_settings`, `effective_depmgmt`.
 - 상태 필드는 `_generated_root`(임시 루트 pom을 나중에 지울지 판단할 때 씁니다), `_asis_jdk`, `_migration_java_major`입니다.

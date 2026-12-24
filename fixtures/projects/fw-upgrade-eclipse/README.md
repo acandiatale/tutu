@@ -30,7 +30,7 @@ As-is tree (no `pom.xml` at the project root):
 scope=jdk-jakarta`, about 40 s.
 
 * Intake generates a root pom listing `APP`; the recipes run; the upgrade writes
-  `DEV/src/com/example/ledger/boot/LedgerWebApplication.java` (the pom's source folder), `WebXmlRegistrations`,
+  `DEV/src/com/example/ledger/LedgerWebApplication.java` (the pom's source folder), `WebXmlRegistrations`,
   `KeepResponseOpenAfterForward`, `DEV/WebContent/META-INF/context.xml`; moves `applicationContext.xml` and
   `action-servlet.xml` to `DEV/src/main/resources` (recorded as pairs in `report.upgrade.moves`); removes
   `web.xml`; the class imports `classpath:applicationContext.xml`, `classpath:context-extra.xml`,

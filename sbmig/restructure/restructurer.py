@@ -2845,6 +2845,7 @@ class Restructurer(LegacyContextMixin):
         """``system`` scope jar를 이 의존성을 선언한 모듈의 ``lib/``로 복사한다.
         systemPath는 ``${project.basedir}/lib/<name>``로 바꾼다. 모듈이 지금 위치에서 jar를 찾게 하기 위해서다.
         jar가 없거나 프로젝트 밖에 있으면 선언을 그대로 둔다. 어느 경우든 Nexus에 올리라는 후속 작업을 남긴다."""
+        from sbmig.analyze import jdk_tools_jar
         from sbmig.analyze.edges import resolve_system_path
 
         g = ed.gav_of(el)
@@ -2854,6 +2855,12 @@ class Restructurer(LegacyContextMixin):
         install = (f"mvn install:install-file -Dfile=<jar> -DgroupId={g.group_id} -DartifactId={g.artifact_id} "
                    f"-Dversion={g.version or '<version>'} -Dpackaging=jar")
         resolved, inside = resolve_system_path(raw, asis_dir, {**ed.properties(), **(props or {})}, c.ws.root)
+        if not inside and jdk_tools_jar.enabled(c.cfg) and jdk_tools_jar.form_of(
+                g.key, g.scope, resolved or raw, jdk_tools_jar.coordinates(c.cfg)):
+            # 접수가 먼저 지우므로 재구성만 따로 실행할 때 온다. JDK 9부터 없는 파일이라 옮기지 않는다
+            ed.remove_node(el)
+            c.note(f"system-scoped dependency {g.key} in {module_dir}/pom.xml dropped: the JDK's own tools.jar")
+            return
         if resolved is None or not inside:
             c.followup(f"system-scoped dependency {g.key} ({raw}) points outside the project or cannot be resolved; "
                        f"declaration kept — install the jar into Nexus ({install}) and use a normal dependency")

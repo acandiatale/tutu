@@ -3302,3 +3302,33 @@ project; the rest is named as a limit.
 | Documents | RUNBOOK had no `layout-differs` row; workflow 02 said planning never stops | Done |
 | Left as limits | Listed in `docs/INTERFACES.md` "v2.1z-fg" | Named, not ordered |
 | Not verified | A real Nexus, the company's poms, cluster, SSO, Windows | Open |
+
+## Status — 2026-12-24, the framework upgrade's start class sits in the root package (v2.1z-fh)
+
+Feedback of real users of the result (2026-12-24): the `@SpringBootApplication` class belongs in the root package,
+not in `<group id>.boot`.
+
+| part | state |
+|---|---|
+| the start class in the root package (`skeleton.root_package`), the generated classes where they were | done |
+| the scan unchanged (`scanBasePackages` names the generated package) | done; started before / after, bean sets equal |
+| the bean step writes its configuration classes into the scanned package | done |
+| docs (`docs/FW-UPGRADE.md` 9, `docs/INTERFACES.md` "v2.1z-fh", `agent-doc/16`, `agent-doc/23`) | done |
+| Fixture | none new: the ten `fw-upgrade-*` fixtures pin the new place |
+| Known | Boot's auto-configuration package moves to the root package (`docs/INTERFACES.md` "v2.1z-fh") |
+
+## Status — 2026-12-24, the JDK's own `tools.jar` as a system-scope dependency (v2.1z-fi)
+
+A company run could not read a module's pom: a `system`-scope dependency on the JDK's `tools.jar` at a fixed path
+of a developer PC.
+
+| part | state |
+|---|---|
+| the declaration is removed at intake, before the first Maven call (`sbmig/analyze/jdk_tools_jar.py`) | done |
+| the as-uploaded build on `build.asis_java_home` gets it back in its own copy, in the portable form | done |
+| flag `jdk-tools-jar-removed`, journal `jdk_tools_jar`, one hand-over line (EN + KO) | done |
+| the same declaration inside a plugin's own `<dependencies>` (removed, and put back into the as-uploaded build's copy) | done |
+| no "install into Nexus" advice for it; the restructure does not relocate it | done |
+| docs (`docs/INTERFACES.md` "v2.1z-fi", `agent-doc/33`, `docs/workflow/02-migration.md`) | done |
+| Fixture | `jdk-tools-jar` |
+| Known | remediation-only runs; a declaration arriving from a library's pom (`docs/INTERFACES.md` "v2.1z-fi") |

@@ -77,7 +77,7 @@ def test_only_the_application_class_own_module_is_searched(tmp_path):
 
 def test_a_file_reached_from_two_application_classes_is_shared(tmp_path):
     root = project(tmp_path / "p", {"ctx.xml": beans(PLAIN)}, ["classpath:ctx.xml"])
-    other = "src/main/java/com/example/shop/boot/OtherApplication.java"
+    other = "src/main/java/com/example/shop/OtherApplication.java"
     project(root, {}, ["classpath:ctx.xml"], app=other)
     s = survey(root, [APP, other], cfg=cfg())
     assert [f.why for f in s.files] == ["shared"]

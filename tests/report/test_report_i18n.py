@@ -428,6 +428,13 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     lines.append(stray_pom_followup(StrayPom("boot/bin/pom.xml", "boot/pom.xml", "com.x:xxx-boot", True)))
     lines.append(stray_pom_followup(StrayPom("backup/boot/pom.xml", "boot/pom.xml", "com.x:xxx-boot", False)))
 
+    # v2.1z-fi: the JDK's own tools.jar was a dependency (one pom, two poms with two coordinates, a plugin)
+    from sbmig.analyze import jdk_tools_jar as jt
+    one = jt.Removed("pom.xml", "jdk.tools:jdk.tools", "fixed")
+    lines.append(jt.followup([one]))
+    lines.append(jt.followup([one, jt.Removed("web/pom.xml", "com.sun:tools", "portable")]))
+    lines.append(jt.followup([one, jt.Removed("web/pom.xml", "com.sun:tools", "fixed", plugin="maven-antrun-plugin")]))
+
     # v2.1z-i: the bundled-jar wiring lines (system placeholder / system with pom.properties coordinates / compile, with
     # the loop's ⚠) and the webapp-move follow-up for files left under WEB-INF (jars + classes, jars only, no jars)
     from sbmig.core.models import JarCoordinate

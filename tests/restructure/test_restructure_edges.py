@@ -367,3 +367,20 @@ def test_no_test_jar_without_helper_references(tmp_path: Path, cfg_rm: Config) -
     assert not [d for d in all_(b, "dependencies/dependency") if t(d, "type") == "test-jar"]
     c = xml(ws.root / "module/comp-jar/pom.xml")
     assert not [p for p in all_(c, "build/plugins/plugin") if t(p, "artifactId") == "maven-jar-plugin"]
+
+
+# ------------------------------------------------------------------------------------------------- v2.1z-fi
+def test_the_jdks_tools_jar_is_dropped_without_a_nexus_line(tmp_path: Path, cfg: Config) -> None:
+    pom = (HEAD + "    <groupId>com.acme</groupId>\n    <artifactId>app</artifactId>\n    <version>1</version>\n"
+           "    <dependencies>\n" + _sys("x", "${basedir}/lib/x.jar")
+           + _sys("tools", "D:/dev/jdk1.7.0_80/lib/tools.jar") + "    </dependencies>\n</project>\n")
+    for on in (True, False):
+        c = cfg.model_copy(deep=True)
+        c.intake.drop_jdk_tools_jar = on
+        ws = make_ws(tmp_path, {"pom.xml": pom, "src/main/java/a/A.java": java("a", "A"), "lib/x.jar": "PK-x"}, f"t{on}")
+        res = Restructurer().apply(ws, profile(ws, CaseType.PURE_JAVA, artifact_id="app", version="1",
+                                               base_package="a"), c, mode="layout")
+        assert res.ok, res.error
+        ids = {t(d, "artifactId") for d in all_(xml(ws.root / "module/comp-jar/pom.xml"), "dependencies/dependency")}
+        assert ids == ({"x"} if on else {"x", "tools"})
+        assert any("com.vendor:tools" in f for f in res.manual_followups) is (not on)

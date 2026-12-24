@@ -312,3 +312,29 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   a `framework.artifacts` pattern that names group ids. **Rule: a
   version looked up for an artifact is only as good as the coordinates it was looked up under; say them in the
   sentence that refuses.** The group ids are company data: tests use `com.example.sys` and `com.example.fw`.
+
+### The upgrade's start class sits in the root package and scans only the generated package (2026-12-24, v2.1z-fh).
+- **The upgrade's start class sits in the root package and scans only the generated package (2026-12-24, v2.1z-fh).**
+  Real users of the result, relayed by the user: "@SpringBootApplication이 src/main/java/com/xxx/아래로 만들어졌으면
+  좋겠대 … 스프링부트 시작 클래스는 루트에 위치하는게 맞지". The class was in `<group id>.boot` on purpose (a package
+  that neither is nor contains a package of the project, so that component scanning reads nothing the classic context
+  did not load). Contract: `docs/INTERFACES.md` "v2.1z-fh", `docs/FW-UPGRADE.md` section 9.
+  **What it is.** Two packages where there was one: the start class goes to the root package
+  (`skeleton.root_package`: the group id's package when the project's packages are under it, else the longest package
+  they share, else the group id's package), the generated classes (registrations, Tomcat safeguards, the bean step's
+  configuration classes) stay in `<group id>.boot`, and the start class says
+  `@SpringBootApplication(scanBasePackages = "<that package>")`. The bean step reads the scanned package from that
+  literal and writes there.
+  **Rules.** (1) **Where a generated class sits and what it scans are two decisions**: the first is for the reader
+  (convention), the second is behaviour; a request about the first is met without touching the second, and the proof is
+  the started application before and after (bean names, aliases, references, values, mappings), not the build. (2) **A
+  configuration class in a package nobody scans builds and loads nothing**: whoever writes a class for the start class
+  to find asks the start class where it looks (`AppClass.scan_package`), and does not write when that cannot be read.
+  (3) Boot's auto-configuration package follows the class, not `scanBasePackages`: with a Boot starter that looks for
+  the project's classes under it (measured: `mybatis-spring-boot-starter`, one `@Mapper` bean more) the bean set
+  grows. It is named, not prevented: `@AutoConfigurationPackage` would be one more unusual line on a class the users
+  want to look usual, and whether it replaces or adds is not measured. (4) The full migration and the conversion
+  already used the project's base package: only the upgrade changed.
+  **Verification.** Ten `fw-upgrade-*` fixtures on real Maven as expected; `fw-upgrade-basic` and
+  `fw-upgrade-beanjava` built before and after and started: 225 / 225 and 181 / 181 beans, equal apart from the start
+  class's own package.

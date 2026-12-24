@@ -149,7 +149,7 @@ def analyze_project(ws: WorkspaceView, cfg: Config) -> ProjectProfile:
                             "planned, only pom edits and the final verify")
     lang_warn, lang_libs = language_findings(ws, poms)
     warnings += lang_warn
-    sys_warn, sys_lib = system_dep_findings(system_dependencies(ws, poms)) if poms else ([], None)
+    sys_warn, sys_lib = system_dep_findings(system_dependencies(ws, poms), cfg) if poms else ([], None)
     warnings += sys_warn
     enc_warn, enc_lib = encoding_findings(ws, poms, [j.path for j in scan.files]) if scan.files else ([], None)
     warnings += enc_warn

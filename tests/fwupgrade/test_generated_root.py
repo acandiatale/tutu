@@ -212,8 +212,9 @@ def test_with_the_option_the_generated_root_is_left_out(tmp_path, rules):
     assert all(e.path.startswith("APP/") and (not e.dest or e.dest.startswith("APP/")) for e in res.edits)
     # the application package follows APP/pom.xml, not the generated root's group
     path, data = app_class(res)
-    assert path == "APP/stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java"
-    assert b"package com.example.stock.boot;" in data
+    assert path == "APP/stock-web/src/main/java/com/example/StockWebApplication.java"
+    # the packages of the tree share com.example, more than the group id covers; the generated ones follow the group id
+    assert b"package com.example;" in data and b'scanBasePackages = "com.example.stock.boot"' in data
     # APP/pom.xml gets what a root pom gets: the Boot parent and the Java version
     top = by_path(res)["APP/pom.xml"].data.decode("utf-8")
     assert "<artifactId>spring-boot-starter-parent</artifactId>" in top and "<java.version>21</java.version>" in top
@@ -228,8 +229,8 @@ def test_without_the_option_the_generated_root_is_a_root_as_before(tmp_path, rul
     assert "spring-boot-starter-parent" in by_path(res)["pom.xml"].data.decode("utf-8")
     assert [r["path"] for r in res.modules] == [".", "APP", "APP/stock-core", "APP/stock-web"]
     path, data = app_class(res)
-    assert path == "APP/stock-web/src/main/java/com/example/generated/boot/StockWebApplication.java"
-    assert b"package com.example.generated.boot;" in data
+    assert path == "APP/stock-web/src/main/java/com/example/StockWebApplication.java"
+    assert b"package com.example;" in data and b'scanBasePackages = "com.example.generated.boot"' in data
     # APP/pom.xml does not name the generated root as its parent: a chain top, it got the Boot parent before too
     assert "spring-boot-starter-parent" in by_path(res)["APP/pom.xml"].data.decode("utf-8")
 
@@ -353,7 +354,7 @@ def test_the_upgraded_app_builds_and_starts_from_its_own_folder(tmp_path, monkey
     assert list((app / "stock-web/target").glob("*.war")), "no war after the build"
     out = start(built, H2)
     assert out.ok, f"{out.error}\n{out.log[-4000:]}"
-    assert out.app_class == "com.example.stock.boot.StockWebApplication"
+    assert out.app_class == "com.example.stock.StockWebApplication"
     assert out.cls("serviceManager") == f"{FW}.service.ExampleServiceManagerImpl"
     assert out.ref("shopDao", "queryManager") == "queryManager"
 

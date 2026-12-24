@@ -453,19 +453,19 @@
       },
       {
         "file_contains": {
-          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "path": "stock-web/src/main/java/com/example/stock/StockWebApplication.java",
           "contains": "\"classpath:applicationContext.xml\""
         }
       },
       {
         "file_contains": {
-          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "path": "stock-web/src/main/java/com/example/stock/StockWebApplication.java",
           "contains": "\"classpath:report-servlet.xml\""
         }
       },
       {
         "file_contains": {
-          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "path": "stock-web/src/main/java/com/example/stock/StockWebApplication.java",
           "contains": "extends SpringBootServletInitializer",
           "not_contains": "Stk-Lit-9Q2w7x"
         }
@@ -516,7 +516,7 @@
         "archive_entries": {
           "path": "stock-web/target/stock-web.war",
           "present": [
-            "WEB-INF/classes/com/example/stock/boot/StockWebApplication\\.class",
+            "WEB-INF/classes/com/example/stock/StockWebApplication\\.class",
             "WEB-INF/classes/com/example/stock/boot/WebXmlRegistrations\\.class",
             "WEB-INF/classes/report-servlet\\.xml",
             "WEB-INF/classes/stock-dao\\.xml",
@@ -593,7 +593,7 @@
       },
       {
         "file_contains": {
-          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "path": "stock-web/src/main/java/com/example/stock/StockWebApplication.java",
           "contains": "\"classpath*:context/stock-*.xml\""
         }
       },
@@ -671,7 +671,7 @@
       },
       {
         "file_contains": {
-          "path": "stock-web/src/main/java/com/example/stock/boot/StockWebApplication.java",
+          "path": "stock-web/src/main/java/com/example/stock/StockWebApplication.java",
           "contains": "\"classpath:context/profile/stock-${stock.profile}.xml\""
         }
       },

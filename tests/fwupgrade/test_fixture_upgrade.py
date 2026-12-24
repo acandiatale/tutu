@@ -182,7 +182,8 @@ def test_u1_the_properties_have_the_datasource_both_url_patterns_and_the_view(ba
 def test_basic_generated_classes_import_the_context_and_register_the_filter_and_listener(basic):
     root, _res, _asis, _s = basic
     boot = root / "src/main/java/com/example/shop/boot"
-    app = (boot / "OrderWebApplication.java").read_text(encoding="utf-8")
+    app = (boot.parent / "OrderWebApplication.java").read_text(encoding="utf-8")
+    assert '@SpringBootApplication(scanBasePackages = "com.example.shop.boot")' in app
     assert "@SpringBootApplication" in app and '"classpath:applicationContext.xml"' in app
     assert "extends SpringBootServletInitializer" in app and "com.example.fw" not in app
     reg = (boot / "WebXmlRegistrations.java").read_text(encoding="utf-8")
@@ -366,7 +367,7 @@ def test_u5_the_report_dispatcher_is_carried_with_an_order_and_imported(reactor)
     assert res.kept_xml == ["classpath:applicationContext.xml", "classpath*:context/stock-*.xml",
                             "classpath:context/profile/stock-${stock.profile}.xml", "classpath:report-servlet.xml"]
     assert res.counts["dispatcher_carried"] == 1 and res.counts["mapping_orders"] == 1
-    app = (root / WEB / "src/main/java/com/example/stock/boot/StockWebApplication.java").read_text(encoding="utf-8")
+    app = (root / WEB / "src/main/java/com/example/stock/StockWebApplication.java").read_text(encoding="utf-8")
     assert app.index('"classpath:applicationContext.xml"') < app.index('"classpath*:context/stock-*.xml"') \
         < app.index('"classpath:context/profile/stock-${stock.profile}.xml"') < app.index('"classpath:report-servlet.xml"')
     p = props(root / WRES / "application.properties")

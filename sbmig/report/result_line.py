@@ -78,6 +78,7 @@ ATTENTION_FLAGS = ("rewrite-failed",                   # 자동 변환(OpenRewri
                    "convert-port-unconfirmed",       # 옮겨 쓴 클래스를 되돌린 뒤 프로젝트를 되돌리지 못했다
                    "bean-java-unconfirmed",          # Java 설정으로 옮긴 빈을 되돌린 뒤 프로젝트를 되돌리지 못했다
                    "bundled-jars-not-restored",      # 지운 jar 파일이나 고친 pom을 되돌리지 못했다
+                   "jdk-tools-jar-removed",          # JDK의 tools.jar를 가리키던 system scope 선언을 지웠다
                    "files-left-in-place",            # 올린 파일 일부가 이관한 빌드 밖에 그대로 남았다
                    "packaged-content-missing",       # 원래 산출물에 들던 파일 일부가 이관한 산출물에 없다
                    "legacy-context-not-found",       # web.xml이 선언한 컨텍스트 파일을 찾지 못해 가져오지 않았다

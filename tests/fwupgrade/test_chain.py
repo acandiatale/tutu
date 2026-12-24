@@ -187,9 +187,12 @@ def test_two_web_modules_get_their_own_files(tmp_path, rules):
     res = upgrade_project(tmp_path, rules, options())
     assert res.upgraded and check_result(tmp_path, res) == []
     paths = {e.path for e in res.edits}
-    assert "front/src/main/java/com/example/shop/boot/FrontApplication.java" in paths
-    assert "admin/src/main/java/com/example/shop/boot2/AdminApplication.java" in paths \
-        or "admin/src/main/java/com/example/shop/boot/AdminApplication.java" in paths
+    assert "front/src/main/java/com/example/shop/FrontApplication.java" in paths
+    assert "admin/src/main/java/com/example/shop/AdminApplication.java" in paths
+    # one root package, but each application scans its own generated package
+    scans = [e.data.decode().split('scanBasePackages = "', 1)[1].split('"', 1)[0] for e in res.edits
+             if e.path.endswith("Application.java")]
+    assert sorted(scans) == ["com.example.shop.boot", "com.example.shop.boot2"]
     apply(tmp_path, res)
     admin = (tmp_path / "admin/src/main/resources/application.properties").read_text()
     front = (tmp_path / "front/src/main/resources/application.properties").read_text()

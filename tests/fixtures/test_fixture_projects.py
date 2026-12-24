@@ -76,6 +76,7 @@ SCENARIOS = ["boot2-javax-lib", "boot2-javax-lib-optional", "euckr-legacy", "enf
              "company-outside-exploded",                 # v2.1z-es: the same build through an exploded web folder
              "company-outside-uncompiled",               # v2.1z-eu: the same shape, the sources do not compile here
              "company-jar-exploded",                     # v2.1z-ew: a jar module, its source folder written as text
+             "jdk-tools-jar",                            # v2.1z-fi: the JDK's tools.jar by the path of a developer PC
              "servlet-sitemesh",                         # v2.1z-dd: a web.xml filter's javax library, found from the line
              "servlet-forward-pages",                    # v2.1z-dg: a servlet builds its JSP paths from "/WEB-INF/pages"
              "servlet-jsp-mapping",                      # v2.1z-dh: the project's own servlet is mapped to *.jsp
@@ -182,6 +183,7 @@ BUILD_MATRIX = [
     ("company-outside-sources-undone", "APP", "8", ""),   # v2.1z-da: the same plus a second jar beside the WAR
     ("company-outside-exploded", "APP", "8", ""),      # v2.1z-es: antrun fills an exploded folder, own war execution
     ("company-jar-exploded", "APP", "8", "fails"),    # v2.1z-ew: DEV/lib/example-stamp-1.0.jar, as in the next one
+    ("jdk-tools-jar", ".", "8", "fails"),              # v2.1z-fi: Maven refuses the D:/ systemPath (missing on Windows)
     ("company-outside-uncompiled", "APP", "8", "fails"),   # v2.1z-eu: DEV/lib/example-stamp-1.0.jar is declared by no
                                                       # pom → the as-is build fails by design (`package com.example.stamp`)
     ("servlet-sitemesh", ".", "8", ""),                # v2.1z-dd: opensymphony:sitemesh 2.4.2 from Maven Central
@@ -252,30 +254,30 @@ UPGRADE_OVERRIDES = {n: {"framework": {"artifacts", "mode"}, "upgrade": {"min_ve
                                "fw-upgrade-txmanagers", "fw-upgrade-beanjava", "fw-upgrade-eclipse",
                                "fw-upgrade-profile-modules", "fw-upgrade-outside-sources",
                                "fw-upgrade-bundled-libs")}
-UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/boot/\w+\.java"),
-                     "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/boot/\w+\.java|"
+UPGRADE_GENERATED = {"fw-upgrade-beanjava": re.compile(r"src/main/java/com/example/ledger/(?:boot/\w+|\w+Application)\.java"),
+                     "fw-upgrade-eclipse": re.compile(r"DEV/(?:src/com/example/ledger/(?:boot/\w+|\w+Application)\.java|"
                                                       r"src/main/resources/(?:applicationContext|action-servlet)\.xml|"
                                                       r"WebContent/META-INF/context\.xml)"),
                      "fw-upgrade-basic": re.compile(r"src/main/(?:resources/application\.properties|"
-                                                    r"java/com/example/shop/boot/\w+\.java)"),
+                                                    r"java/com/example/shop/(?:boot/\w+|\w+Application)\.java)"),
                      "fw-upgrade-reactor": re.compile(r"stock-web/src/main/(?:resources/(?:application\.properties|"
-                                                      r"report-servlet\.xml)|java/com/example/stock/boot/\w+\.java)"),
+                                                      r"report-servlet\.xml)|java/com/example/stock/(?:boot/\w+|\w+Application)\.java)"),
                      "fw-upgrade-rootless": re.compile(r"APP/WEB/src/main/(?:resources/application\.properties|"
-                                                       r"java/com/example/ledger/boot/\w+\.java)"),
+                                                       r"java/com/example/ledger/(?:boot/\w+|\w+Application)\.java)"),
                      "fw-upgrade-profile-modules": re.compile(r"APP/WEB/src/main/(?:resources/application\.properties|"
-                                                              r"java/com/example/ledger/boot/\w+\.java)"),
+                                                              r"java/com/example/ledger/(?:boot/\w+|\w+Application)\.java)"),
                      # v2.1z-di: the Tomcat safeguards and the WAR's context.xml
                      "fw-upgrade-decorated": re.compile(r"src/main/(?:resources/application\.properties|"
-                                                        r"java/com/example/shop/boot/\w+\.java|"
+                                                        r"java/com/example/shop/(?:boot/\w+|\w+Application)\.java|"
                                                         r"webapp/META-INF/context\.xml)"),
                      # v2.1z-es: the application class, and the files the layout normalisation moved from DEV/
-                     "fw-upgrade-outside-sources": re.compile(r"APP/WEB/src/main/(?:java/com/example/claims/(?:boot|web)/"
+                     "fw-upgrade-outside-sources": re.compile(r"APP/WEB/src/main/(?:java/com/example/claims/(?:(?:boot|web)/)?"
                                                               r"\w+\.java|resources/applicationContext\.xml)"),
                      # v2.1z-ex: the copy of example-stamp-1.0.jar that `sbmig-bundled` declares
                      "fw-upgrade-bundled-libs": re.compile(r"lib/example-stamp-1\.0\.jar"),
                      # v2.1z-dt: the application class and the properties with the exclusion line
                      "fw-upgrade-txmanagers": re.compile(r"src/main/(?:resources/application\.properties|"
-                                                         r"java/com/example/ledger/boot/\w+\.java)")}
+                                                         r"java/com/example/ledger/(?:boot/\w+|\w+Application)\.java)")}
 REQUIRED_KEYS = {
     "case_type": str, "java_version": (str, type(None)), "spring_boot_version": (str, type(None)),
     "spring_version": (str, type(None)), "packaging": str, "libraries": list,

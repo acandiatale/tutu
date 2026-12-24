@@ -66,7 +66,7 @@
       {"file_same_as": {"path": "DB/01-schema.sql", "source": "DB/01-schema.sql"}},
       {"file_same_as": {"path": "STATIC/index.html", "source": "STATIC/index.html"}},
       {"file_same_as": {"path": "DEV/src/context-extra.xml", "source": "DEV/src/context-extra.xml"}},
-      {"file_contains": {"path": "DEV/src/com/example/ledger/boot/LedgerWebApplication.java",
+      {"file_contains": {"path": "DEV/src/com/example/ledger/LedgerWebApplication.java",
                          "contains": "\"classpath:context-extra.xml\""}},
       {"file_contains": {"path": "DEV/src/com/example/ledger/boot/ApplicationContextBeanConfig.java",
                          "contains": "@Bean(name = \"entryFormatter\", initMethod = \"init\")"}},
@@ -77,7 +77,7 @@
       {"file_exists": {"path": "DEV/WebContent/META-INF/context.xml"}},
       {"archive_entries": {"path": "DEV/target/ledger-web.war",
         "present": [
-          "WEB-INF/classes/com/example/ledger/boot/LedgerWebApplication\\.class",
+          "WEB-INF/classes/com/example/ledger/LedgerWebApplication\\.class",
           "WEB-INF/classes/com/example/ledger/boot/ApplicationContextBeanConfig\\.class",
           "WEB-INF/classes/applicationContext\\.xml",
           "WEB-INF/classes/action-servlet\\.xml",
