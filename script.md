@@ -158,3 +158,16 @@ python -c "import pathlib; t=pathlib.Path(r'out\web\<실행 폴더>\sbmig.log').
 ```powershell
 python -c "import pathlib; L=[x for x in pathlib.Path(r'out\web\<실행 폴더>\sbmig.log').read_text(encoding='utf-8',errors='replace').splitlines() if 'rewrite' in x]; H=[x for x in L if 'still running' in x]; print(len(H),'still running'); [print(x[11:19], (lambda m: m if len(m)<200 else m[:70]+' ... '+m[-120:])(x.split('] ',1)[-1])) for x in L if x not in H]"
 ```
+
+## 18. 빌드 파드가 「파드를 띄울 노드가 없습니다 … Insufficient cpu」로 기다릴 때 누가 CPU를 잡고 있는지
+
+화면에 「빌드 파드가 아직 시작되지 못했습니다」와 `Insufficient cpu`가 보일 때 실행한다. 빌드 파드 하나는 CPU 2와 메모리 8Gi를 요청한다. 워커 노드 가운데 하나에, 다른 파드들이 이미 요청한 양을 빼고 CPU 2가 남아 있어야 뜬다. 실제로 쓰는 양이 아니라 요청한 양으로 계산한다. 자리가 나면 파드는 저절로 뜬다.
+
+첫 명령은 `agent` 네임스페이스의 파드와 그 파드가 있는 노드다. `Running`인 빌드 파드 하나가 CPU 2씩 잡고 있다. `Completed`는 잡지 않는다. 둘째 명령은 노드마다 파드에 내줄 수 있는 CPU와 메모리다. 셋째 명령은 지금 돌고 있는 모든 파드와 그 노드, 요청한 CPU다. 다른 네임스페이스를 볼 권한이 없으면 `-A`를 `-n agent`로 바꾼다. 넷째 명령은 노드 하나를 자세히 본다. 출력 끝의 `Allocated resources`에 그 노드에서 이미 요청된 CPU의 합과 비율이 나온다. `<워커 노드 이름>`을 둘째 명령에 나온 워커 노드 이름으로 바꾼다.
+
+```powershell
+kubectl -n agent get pods -o wide
+kubectl get nodes -o custom-columns="NODE:.metadata.name,CPU:.status.allocatable.cpu,MEM:.status.allocatable.memory"
+kubectl get pods -A --field-selector=status.phase=Running -o custom-columns="NS:.metadata.namespace,POD:.metadata.name,NODE:.spec.nodeName,CPU:.spec.containers[*].resources.requests.cpu"
+kubectl describe node <워커 노드 이름>
+```
