@@ -374,14 +374,16 @@ h2,h3{break-after:avoid}.flow>li,tr,.callout,.intro{break-inside:avoid}thead{dis
 <div class="tw" tabindex="0"><table><thead><tr><th>키</th><th>무엇을 정하나</th></tr></thead><tbody>
 <tr><td><code>artifacts.parent</code>, <code>artifacts.mandatory</code>, <code>artifacts.optional</code></td><td>회사 부모 pom과 사내 라이브러리</td></tr>
 <tr><td><code>layout</code> 섹션</td><td>모듈 이름과 나누는 방식</td></tr>
-<tr><td><code>framework.artifacts</code>, <code>framework.mode</code></td><td>사내 프레임워크를 알아보는 좌표와 기본 처리 방법</td></tr>
-<tr><td><code>upgrade.min_version</code>, <code>upgrade.group_id</code></td><td>업그레이드할 수 있는 최소 버전과 공식 groupId</td></tr>
+<tr><td><code>framework.artifacts</code>, <code>framework.name</code>, <code>framework.mode</code></td><td>사내 프레임워크를 알아보는 아티팩트 아이디, 화면에 보일 이름, 기본 처리 방법</td></tr>
+<tr><td><code>upgrade.version</code>, <code>upgrade.min_version</code>, <code>upgrade.group_id</code></td><td>올릴 프레임워크 버전(비우면 저장소의 최신 릴리스), Spring Boot를 지원하기 시작한 첫 버전, 공식 groupId</td></tr>
+<tr><td><code>framework.min_supported_version</code></td><td>이보다 낮은 프레임워크 버전의 프로젝트는 받지 않습니다</td></tr>
 <tr><td><code>build.java_home</code>, <code>build.asis_java_home</code>, <code>build.settings_file</code></td><td>JDK와 Maven 설정</td></tr>
 <tr><td><code>llm</code> 섹션</td><td>LLM 종류, 시간 한도, 기록 폴더</td></tr>
 <tr><td><code>loop.max_total_minutes</code>, <code>script.max_llm_tries_per_case</code></td><td>수정 루프의 한도</td></tr>
 <tr><td><code>remediation</code> 섹션</td><td>조치를 켤지, 몇 번 반복할지, 저장소 경계</td></tr>
 <tr><td><code>kb.dir</code></td><td>KB 폴더</td></tr>
 </tbody></table></div>
+<aside class="callout note"><b class="kind">참고</b><div><p>사내 프레임워크의 실제 아티팩트 아이디, 이름, 버전 값은 저장소 어디에도 없습니다. 문서와 테스트에는 <code>example-fw-core</code> 같은 자리표시자만 씁니다. 실제 값은 회사 설정 파일 <code>artifacts.yml</code>의 <code>framework</code> 절과 <code>upgrade</code> 절에만 있습니다.</p></div></aside>
 <p>키 전체 설명은 <code>config/default.yml</code>의 주석과 <a href="../../agent-doc/07-config-and-knowledge.md">07-config-and-knowledge.md</a>에 있습니다.</p>
 </section>
 <section class="sec" id="12-개발하는-법"><h2>12. 개발하는 법</h2>

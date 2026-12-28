@@ -369,13 +369,16 @@ PC의 웹 실행은 `out/web/<실행 id>/`, 명령으로 돌린 실행은 `out/<
 |---|---|
 | `artifacts.parent`, `artifacts.mandatory`, `artifacts.optional` | 회사 부모 pom과 사내 라이브러리 |
 | `layout` 섹션 | 모듈 이름과 나누는 방식 |
-| `framework.artifacts`, `framework.mode` | 사내 프레임워크를 알아보는 좌표와 기본 처리 방법 |
-| `upgrade.min_version`, `upgrade.group_id` | 업그레이드할 수 있는 최소 버전과 공식 groupId |
+| `framework.artifacts`, `framework.name`, `framework.mode` | 사내 프레임워크를 알아보는 아티팩트 아이디, 화면에 보일 이름, 기본 처리 방법 |
+| `upgrade.version`, `upgrade.min_version`, `upgrade.group_id` | 올릴 프레임워크 버전(비우면 저장소의 최신 릴리스), Spring Boot를 지원하기 시작한 첫 버전, 공식 groupId |
+| `framework.min_supported_version` | 이보다 낮은 프레임워크 버전의 프로젝트는 받지 않습니다 |
 | `build.java_home`, `build.asis_java_home`, `build.settings_file` | JDK와 Maven 설정 |
 | `llm` 섹션 | LLM 종류, 시간 한도, 기록 폴더 |
 | `loop.max_total_minutes`, `script.max_llm_tries_per_case` | 수정 루프의 한도 |
 | `remediation` 섹션 | 조치를 켤지, 몇 번 반복할지, 저장소 경계 |
 | `kb.dir` | KB 폴더 |
+
+> **참고** 사내 프레임워크의 실제 아티팩트 아이디, 이름, 버전 값은 저장소 어디에도 없습니다. 문서와 테스트에는 `example-fw-core` 같은 자리표시자만 씁니다. 실제 값은 회사 설정 파일 `artifacts.yml`의 `framework` 절과 `upgrade` 절에만 있습니다.
 
 키 전체 설명은 `config/default.yml`의 주석과 [07-config-and-knowledge.md](../../agent-doc/07-config-and-knowledge.md)에 있습니다.
 
