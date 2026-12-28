@@ -28,7 +28,16 @@ def test_the_code_map_is_one_offline_file_and_its_links_have_targets():
     ids = re.findall(r' id="([^"]+)"', page)
     assert len(ids) == len(set(ids))
     assert set(re.findall(r'href="#([^"]+)"', page)) <= set(ids)
-    assert not re.findall(r'href="(?!#)', page)
+    # the one link that leaves the page: the hand-over page beside it
+    assert re.findall(r'href="(?!#)([^"]*)"', page) == ["../handover/handover.html"]
+
+
+def test_the_page_starts_with_a_guide_and_shows_what_its_shapes_mean():
+    b = _builder()
+    page = b.render(ROOT)
+    assert page.index('id="start"') < page.index('id="paths"') < page.index('class="keys"') < page.index('<svg class="flow"')
+    assert {n[3] for f in b.FLOWS for n in f[3][0]} == {"start", "step", "dec", "bad", "ok"}      # each has a key above
+    assert page.count('id="colors"') == 1 and page.index('id="colors"') < page.index('<h2 class="ch"')
 
 
 def test_the_search_can_hide_a_row_and_reads_no_markup():

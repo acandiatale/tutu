@@ -35,7 +35,7 @@ Orchestrator.run                         (sbmig/loop/orchestrator.py)
  6  step_phase(verify)       verify.build: mvn clean package
                              실패 → 수정 루프(02b) → 최종 빌드 한 번 더
  7  step_finish          [framework: port, XML 빈] → 라이브러리 마무리 → 버전 정리
-                         → 산출물 비교 → 임시 루트 pom 제거
+                         → 저장소에서 받는 jar 파일 지우기 → 산출물 비교 → 임시 루트 pom 제거
  8  _finalize            성공 판단, 차단 목록, 인수인계, 오류 목록과 KB,
                          report.json / report.md, changes.patch, result.zip
 ```
@@ -96,15 +96,21 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 | 7.1 | `detect_build_tool` | `sbmig/analyze/build_tool.py` | 프로젝트의 파일을 보고 빌드 도구가 무엇인지(maven, ant, gradle, none) 정하고, 그 이유를 함께 돌려줍니다. |
 | 7.2 | `Orchestrator._refuse_ant` | `sbmig/loop/orchestrator.py` | Ant 프로젝트를 거절합니다. 기본 설정에서는 이쪽으로 옵니다. 중단 사유로 `intake.ant_message`의 문구를 그대로 쓰고, 플래그 `unsupported-build-tool:ant`를 붙입니다. |
 | 7.3 | `synthesize_pom` | `sbmig/analyze/ant.py` | Ant의 build.xml을 읽어 pom.xml을 만들어 줍니다. `intake.ant_to_maven: true`일 때만 쓰고, 결과는 `intake: pom.xml synthesized from build.xml`로 커밋합니다. |
-| 8 | `Orchestrator._intake_layout` | `sbmig/loop/orchestrator.py` | Maven을 처음 부르기 전에 프로젝트의 pom 구성을 정리합니다. 아래 8.1부터 8.6까지를 이 순서로 부릅니다. |
+| 8 | `Orchestrator._intake_layout` | `sbmig/loop/orchestrator.py` | Maven을 처음 부르기 전에 프로젝트의 pom 구성을 정리합니다. 아래 8.1부터 8.5까지를 이 순서로 부릅니다. |
 | 8.1 | `find_stray_pom_copies` | `sbmig/analyze/pom_parser.py` | IDE 출력 폴더나 백업 폴더에 복사된 pom을 찾아 이후 검사에서 빠지게 합니다. 자기 폴더 아래에 있는 pom과 좌표가 같다고 해서 그 복사본으로 보지는 않습니다. 프로필 안의 `<module>`에 적힌 pom도 모듈로 나열된 것으로 셉니다. 폴더 안의 pom이 모두 그 복사본에 속할 때만 폴더를 `Workspace.ignored_dirs`에 넣습니다. |
 | 8.1.1 | `Orchestrator._intake_unreadable_poms` | `sbmig/loop/orchestrator.py` | XML로 읽을 수 없는 pom을 이번 실행에서 뺍니다. 읽을 수 있는 pom 가운데 어느 것도 그 pom을 모듈이나 부모로 가리키지 않을 때만 뺍니다. pom마다 인수인계 줄 하나를 쓰고, 플래그 `pom-unreadable-left-out`과 저널 `pom_unreadable_left_out`을 남깁니다. 파일 자체는 건드리지 않습니다. |
 | 8.2 | `ear_without_modules` | `sbmig/analyze/aggregator.py` | 루트가 EAR인데 EAR이 묶는 모듈이 프로젝트 안에 없으면 그 사유를 돌려줍니다. 그러면 플래그 `ear-without-modules`를 붙이고 중단합니다. |
-| 8.3 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 루트 pom 없이 형제 pom만 있는 프로젝트에서, 새로 만들 루트 pom이 어떤 모듈을 묶을지 정합니다. 프로필 안에서만 나열된 모듈도 묶습니다. 서로 연결되지 않은 pom은 빼고 그 이름을 남깁니다. |
-| 8.3.1 | `set_aside_profile_modules` | `sbmig/analyze/aggregator.py` | 프로필 안에 있는 `<modules>` 요소를 실행하는 동안 주석으로 바꿔 치워 둡니다. 하나라도 안전하게 치울 수 없으면 아무것도 치우지 않고, 프로필 안의 모듈은 따라가지 않은 채 계획합니다. |
-| 8.4 | `write_aggregator` | `sbmig/analyze/aggregator.py` | 앞에서 정한 모듈을 묶는 루트 pom(aggregator)을 만들어 씁니다. `intake: generated root aggregator pom (…)`으로 커밋하고 플래그 `aggregator-generated`를 붙입니다. |
-| 8.5 | `dedupe_reactor` | `sbmig/analyze/aggregator.py` | Maven이 함께 빌드하는 모듈 묶음(reactor)에 같은 모듈이 두 번 들어가면 중복된 `<module>` 줄을 지웁니다. 지웠으면 플래그 `reactor-duplicate-removed`를 붙입니다. |
-| 8.6 | `strip_deploy_extensions` | `sbmig/analyze/build_extensions.py` | 배포 파일을 전송할 때만 필요한 build extension을 pom에서 지웁니다. 지울 대상은 `knowledge/libraries/build_extensions.yml`에 적혀 있고, 지웠으면 플래그 `deploy-extensions-removed`를 붙입니다. |
+| 8.3 | `Orchestrator._intake_aggregator` | `sbmig/loop/orchestrator.py` | 루트 pom이 없는 프로젝트에 이번 실행이 쓸 루트 pom을 만들고 커밋합니다. 무엇을 묶었고 무엇을 뺐는지 인수인계 줄과 저널 `aggregator_generated`에 남깁니다. 만들 수 없으면 아무것도 바꾸지 않고, 분석이 루트 pom이 있는지 다시 봅니다. |
+| 8.3.1 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 새로 만들 루트 pom이 어떤 모듈을 묶을지 정합니다. 최상위 pom이 하나면 그것을, 여럿이면 서로 의존하는 한 묶음을 고릅니다. 프로필 안에서만 나열된 모듈도 묶습니다. 서로 연결되지 않은 pom은 빼고 그 이름을 남깁니다. |
+| 8.3.1.1 | `_leave_out_pom_only` | `sbmig/analyze/aggregator.py` | 폴더에 pom만 있는 최상위 pom 때문에 루트 pom을 계획하지 못하면 그 pom을 뺍니다. 빼고 나서 계획이 나올 때만 뺍니다. 뺀 pom은 파일을 건드리지 않고 플래그 `pom-only-left-out`과 인수인계 줄로 알립니다. |
+| 8.3.1.1.1 | `pom_only_tops` | `sbmig/analyze/pom_only.py` | 최상위 pom 가운데 폴더에 pom 말고는 빌드할 것이 없는 pom을 골라냅니다. 최상위 pom이 모두 그런 pom이면 아무것도 고르지 않습니다. |
+| 8.3.1.1.1.1 | `is_pom_only` | `sbmig/analyze/pom_only.py` | pom 하나가 정말 pom만 있는 폴더의 것인지 판단합니다. IDE 설정 파일, 빌드 산출물, 빈 폴더는 세지 않습니다. 모듈을 나열하거나, 다른 pom이 가리키거나, 확실하지 않으면 아니라고 답합니다. |
+| 8.3.1.2 | `_join_parent_linked` | `sbmig/analyze/aggregator.py` | 어느 `<modules>`에도 없지만 `<parent>`가 애플리케이션 안의 pom을 가리키는 pom을 계획에 더합니다. 이관이 부모 pom을 바꾸기 때문에, 자식을 빼 두면 그 자식은 더 빌드되지 않습니다. `intake.parent_linked_poms`가 `join`(기본)일 때만 하고, `leave`면 빼고 이름만 남깁니다. |
+| 8.3.1.2.1 | `_parent_links` | `sbmig/analyze/aggregator.py` | `<parent>`로 이어진 최상위 pom과 그 부모 pom의 쌍을 찾습니다. 경로가 가리키는 pom의 좌표가 `<parent>`에 적힌 값과 맞아야 합니다. 폴더에 pom만 있으면 넣지 않습니다. |
+| 8.3.2 | `set_aside_profile_modules` | `sbmig/analyze/aggregator.py` | 프로필 안에 있는 `<modules>` 요소를 실행하는 동안 주석으로 바꿔 치워 둡니다. 하나라도 안전하게 치울 수 없으면 아무것도 치우지 않고, 프로필 안의 모듈은 따라가지 않은 채 계획합니다. |
+| 8.3.3 | `write_aggregator` | `sbmig/analyze/aggregator.py` | 앞에서 정한 모듈을 묶는 루트 pom(aggregator)을 만들어 씁니다. `intake: generated root aggregator pom (…)`으로 커밋하고 플래그 `aggregator-generated`를 붙입니다. |
+| 8.4 | `dedupe_reactor` | `sbmig/analyze/aggregator.py` | Maven이 함께 빌드하는 모듈 묶음(reactor)에 같은 모듈이 두 번 들어가면 중복된 `<module>` 줄을 지웁니다. 지웠으면 플래그 `reactor-duplicate-removed`를 붙입니다. |
+| 8.5 | `strip_deploy_extensions` | `sbmig/analyze/build_extensions.py` | 배포 파일을 전송할 때만 필요한 build extension을 pom에서 지웁니다. 지울 대상은 `knowledge/libraries/build_extensions.yml`에 적혀 있고, 지웠으면 플래그 `deploy-extensions-removed`를 붙입니다. |
 | 9 | `Orchestrator._intake_upgrade` | `sbmig/loop/orchestrator.py` | 사내 프레임워크를 업그레이드할지 정합니다. 일반 프로젝트는 그냥 지나갑니다. 03 문서에서 설명합니다. |
 | 10 | `check_parent_build_extensions` | `sbmig/build/parent_extensions.py` | 사내 부모 pom들이 선언한 build extension을 저장소에서 받을 수 있는지 미리 확인합니다. `Orchestrator._intake_parent_extensions`가 부릅니다. 전에 받지 못했다고 남은 `*.lastUpdated` 표식은 지웁니다. 받을 수 없으면 플래그 `parent-extension-unresolvable`과 인수인계 한 줄을 남기고 계속합니다. |
 | 11 | `Orchestrator._intake_project_settings` | `sbmig/loop/orchestrator.py` | 프로젝트에 `.mvn` 폴더나 자기만의 settings 지정이 있으면 안내 한 줄을 남깁니다. 파일은 바꾸지 않습니다. |
@@ -114,7 +120,7 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 
 읽는 것 / 쓰는 것:
 - 설정 `build.settings_file`, `build.mvn`, `build.java_home`, `build.asis_java_home`, `build.require_java_major`, `artifacts.parent`,
-  `intake.ant_to_maven`, `intake.ant_message`, `intake.struts1_policy`, `intake.drop_jdk_tools_jar`, `intake.strip_deploy_extensions`, `layout.generate_aggregator`.
+  `intake.ant_to_maven`, `intake.ant_message`, `intake.struts1_policy`, `intake.drop_jdk_tools_jar`, `intake.strip_deploy_extensions`, `intake.parent_linked_poms`, `layout.generate_aggregator`.
 - 저널 `build_hook`, `preflight`, `struts1_project` / `struts1_traces` / `struts1_check_incomplete`, `jdk_tools_jar`, `build_tool`, `pom_synthesized`,
   `stray_pom_ignored`, `ear_without_modules`, `aggregator_generated`, `reactor_dedupe`, `build_extensions`, `parent_build_extensions`,
   `project_mvn` / `project_maven_settings`, `effective_depmgmt`.
@@ -150,15 +156,17 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 | 4 | `Orchestrator._check_adf` | `sbmig/loop/orchestrator.py` | Oracle ADF 프로젝트인지 판정합니다. 근거 계열이 둘 이상이면 플래그 `adf-project`와 인수인계 첫 줄을 남기고, `intake.adf_policy: stop`이면 중단합니다. 하나뿐이면 `adf-traces` 메모만 남기고 계속합니다. |
 | 5 | `Orchestrator._check_hollow` | `sbmig/loop/orchestrator.py` | 모듈은 아무 소스도 컴파일하지 않는데 소스는 다른 폴더에 따로 있는 프로젝트인지 확인합니다. |
 | 5.1 | `detect_hollow` | `sbmig/analyze/hollow.py` | 소스 파일이 모듈 안과 밖에 각각 얼마나 있는지 세어 판정합니다. 모듈이 비어 있으면 플래그 `hollow-reactor`가 붙고, 실행은 계속하지만 성공으로 치지 않습니다. 바깥에 소스가 더 많기만 하면 `sources-outside-reactor`가 붙습니다. |
-| 6 | `Orchestrator._note_bundled_jars` | `sbmig/loop/orchestrator.py` | 찾은 동봉 jar(프로젝트 안에 직접 넣어 둔 jar)를 기록합니다. 플래그 `bundled-jars`, 저널, `logs/bundled-jars.json`이 남습니다. pom에 연결하는 일은 재구성과 수정 루프가 합니다. |
-| 7 | `Orchestrator._check_framework` | `sbmig/loop/orchestrator.py` | 프레임워크 검사 결과를 기록합니다. 일반 프로젝트는 저널 `framework_check`만 남습니다. 03 문서에서 설명합니다. |
-| 8 | `Orchestrator._evaluate_advisories` | `sbmig/loop/orchestrator.py` | 지원이 끝난 라이브러리를 쓰고 있으면 그 권고를 찾아 `report.advisories`에 넣습니다. 권고 때문에 실행을 막지는 않습니다. |
-| 8.1 | `evaluate_advisories` | `sbmig/advisory/evaluate.py` | `knowledge/libraries/advisories.yml`에 적힌 권고 가운데 이 프로젝트의 라이브러리 좌표와 버전에 맞는 것을 고릅니다. |
-| 9 | `Orchestrator._root_pom_present` | `sbmig/loop/orchestrator.py` | 프로젝트 루트에 pom.xml이 있는지 확인합니다. 없으면 중단하고, 서비스마다 따로 빌드하는 MSA만 예외로 둡니다. |
-| 9.1 | `no_root_pom_reason` | `sbmig/analyze/aggregator.py` | 루트 pom을 왜 만들지 못했는지 설명하는 사유 문장을 만듭니다. |
+| 6 | `Orchestrator._note_unlisted_poms` | `sbmig/loop/orchestrator.py` | 루트 pom.xml이 모듈로 나열하지 않은 pom을 인수인계 한 줄로 알립니다. 그 pom은 이번 실행이 바꾸지도 빌드하지도 않습니다. 접수가 루트 pom을 만든 프로젝트는 접수가 이미 알렸으므로 여기서는 보지 않습니다. 저널은 `unlisted_poms`입니다. |
+| 6.1 | `unlisted_tops` | `sbmig/analyze/unlisted.py` | 루트 pom에서 `<modules>`를 따라가도 닿지 않는 최상위 pom을 찾습니다. 프로필 안의 모듈까지 따라갑니다. 읽지 못한 pom이 있거나 모듈 이름에 `${…}`가 있어 범위를 알 수 없으면 아무 이름도 대지 않습니다. |
+| 7 | `Orchestrator._note_bundled_jars` | `sbmig/loop/orchestrator.py` | 찾은 동봉 jar(프로젝트 안에 직접 넣어 둔 jar)를 기록합니다. 플래그 `bundled-jars`, 저널, `logs/bundled-jars.json`이 남습니다. pom에 연결하는 일은 재구성과 수정 루프가 합니다. |
+| 8 | `Orchestrator._check_framework` | `sbmig/loop/orchestrator.py` | 프레임워크 검사 결과를 기록합니다. 일반 프로젝트는 저널 `framework_check`만 남습니다. 03 문서에서 설명합니다. |
+| 9 | `Orchestrator._evaluate_advisories` | `sbmig/loop/orchestrator.py` | 지원이 끝난 라이브러리를 쓰고 있으면 그 권고를 찾아 `report.advisories`에 넣습니다. 권고 때문에 실행을 막지는 않습니다. |
+| 9.1 | `evaluate_advisories` | `sbmig/advisory/evaluate.py` | `knowledge/libraries/advisories.yml`에 적힌 권고 가운데 이 프로젝트의 라이브러리 좌표와 버전에 맞는 것을 고릅니다. |
+| 10 | `Orchestrator._root_pom_present` | `sbmig/loop/orchestrator.py` | 프로젝트 루트에 pom.xml이 있는지 확인합니다. 없으면 중단하고, 서비스마다 따로 빌드하는 MSA만 예외로 둡니다. |
+| 10.1 | `no_root_pom_reason` | `sbmig/analyze/aggregator.py` | 루트 pom을 왜 만들지 못했는지 설명하는 사유 문장을 만듭니다. |
 
 읽는 것 / 쓰는 것: 파일은 `profile.json`과 `logs/bundled-jars.json`입니다. 저널은 `analyze`, `adf_project` / `adf_traces`, `hollow_reactor` /
-`sources_outside_reactor`, `bundled_jars`, `framework_check` / `framework_project`, `advisories`, `no_root_pom`이 남습니다.
+`sources_outside_reactor`, `unlisted_poms`, `bundled_jars`, `framework_check` / `framework_project`, `advisories`, `no_root_pom`이 남습니다.
 `report.case_type`과 `report.project_name`(루트 pom의 artifactId)도 여기서 정해집니다.
 
 멈추거나 실패하는 경우:
@@ -194,8 +202,9 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 | 7 | `Orchestrator._start_error_list` | `sbmig/loop/orchestrator.py` | 이번 실행의 오류 목록을 엽니다. 이후에 나오는 빌드 오류, pom 수정, 검토 결과, 수정 시도가 모두 이 목록에 쌓입니다. |
 | 7.1 | `RunErrors.create` | `sbmig/loop/entries.py` | 오류 목록 `ErrorList`(`sbmig/errors/entries.py`)를 감싼 객체를 만듭니다. 오류 목록에 문제가 생겨도 실행은 멈추지 않습니다. |
 | 8 | `BuildFixLoop.__init__` | `sbmig/loop/fixloop.py` | 빌드가 실패했을 때 쓸 수정 루프 객체를 미리 만들어 둡니다. 빌드 실행기, 오류를 분류하는 triage, LLM에 수정을 묻는 fixer, KB, 스크립트 실행기, 차단 목록을 받습니다. |
-| 9 | `Orchestrator._packaging_observe` | `sbmig/loop/orchestrator.py` | 변환하기 전의 프로젝트를 빌드해 산출물에 무엇이 들어 있는지 기록합니다. 프로젝트를 바꾸는 첫 단계보다 먼저 돕니다. 4절에서 따로 설명합니다. |
-| 10 | `Orchestrator._normalize_layout` | `sbmig/loop/orchestrator.py` | 모듈 밖 폴더의 파일로 산출물을 만드는 프로젝트를 표준 폴더 구조로 옮겨 봅니다. 옮긴 뒤에도 산출물이 같거나 클래스가 아닌 파일만 조금 다르면 분석과 계획을 한 번 더 합니다(`_after_normalize`). 옮기지 못했으면 실행을 여기서 멈춥니다(`_stop_not_normalized`). 폴더 구조를 그대로 두는 일반 실행은 멈추지 않고 계속합니다. 보통 프로젝트의 전체 범위 실행에서 돌고, 처리 방법이 `upgrade`나 `reduced`인 프레임워크 실행에서도 `normalize.framework`가 켜져 있으면 돕니다. 어느 쪽이든 `normalize.mode: auto`이고 4절의 변환 전 목록이 있어야 합니다. 처리 방법이 `convert`인 실행은 하지 않습니다. 자세한 내용은 [03 문서 7절](03-migration-framework.md#7-정규화-모듈-밖-폴더에서-빌드하는-모듈)에 있습니다. |
+| 9 | `Orchestrator._wall_left_out_poms` | `sbmig/loop/orchestrator.py` | 접수가 읽을 수 없어 이번 실행에서 뺀 pom을 수정 루프에 알려 줍니다. 수정 루프는 그 pom을 바꾸려는 시도를 거부하고, LLM 요청에도 그 사실을 한 줄로 적습니다. |
+| 10 | `Orchestrator._packaging_observe` | `sbmig/loop/orchestrator.py` | 변환하기 전의 프로젝트를 빌드해 산출물에 무엇이 들어 있는지 기록합니다. 프로젝트를 바꾸는 첫 단계보다 먼저 돕니다. 4절에서 따로 설명합니다. |
+| 11 | `Orchestrator._normalize_layout` | `sbmig/loop/orchestrator.py` | 모듈 밖 폴더의 파일로 산출물을 만드는 프로젝트를 표준 폴더 구조로 옮겨 봅니다. 옮긴 뒤에도 산출물이 같거나 클래스가 아닌 파일만 조금 다르면 분석과 계획을 한 번 더 합니다(`_after_normalize`). 옮기지 못했으면 실행을 여기서 멈춥니다(`_stop_not_normalized`). 폴더 구조를 그대로 두는 일반 실행은 멈추지 않고 계속합니다. 보통 프로젝트의 전체 범위 실행에서 돌고, 처리 방법이 `upgrade`나 `reduced`인 프레임워크 실행에서도 `normalize.framework`가 켜져 있으면 돕니다. 어느 쪽이든 `normalize.mode: auto`이고 4절의 변환 전 목록이 있어야 합니다. 처리 방법이 `convert`인 실행은 하지 않습니다. 자세한 내용은 [03 문서 7절](03-migration-framework.md#7-정규화-모듈-밖-폴더에서-빌드하는-모듈)에 있습니다. |
 
 계획에 들어가는 단계의 id는 다음과 같습니다(MSA가 아닐 때).
 
@@ -277,9 +286,7 @@ Job 모드의 자식 프로세스는 `Orchestrator.run`으로 들어옵니다. �
 | 7 | `Orchestrator._report_parse_problems` | `sbmig/loop/orchestrator.py` | OpenRewrite가 읽지 못한 소스 파일을 메모와 오류 목록에 남깁니다. |
 | 8 | `BuildFixLoop.http_blocked_abort` | `sbmig/loop/fixloop.py` | Maven이 HTTP 차단 미러에 실제로 막혔는지 보고, 막혔으면 실행을 중단합니다(`aborted:http-blocked`). |
 | 9 | `Orchestrator._note_rewrite_failed` | `sbmig/loop/orchestrator.py` | 그 밖의 이유로 변환이 실패했다는 기록을 남깁니다. 플래그 `rewrite-failed`와 저널 `rewrite_failed`만 남기고 실행은 계속합니다. 실제로 무엇이 문제인지는 뒤의 빌드에서 드러납니다. |
-
-계획에 `transform.compile`이 있으면(`plan.compile_after_rewrite: true`) `Orchestrator._step_compile`이 `mvn clean compile`을 한 번 돌립니다.
-나온 오류는 오류 목록에 `seen=compile`로 넣기만 하고 고치지는 않습니다.
+| 10 | `Orchestrator._step_compile` | `sbmig/loop/orchestrator.py` | 변환 뒤에 `mvn clean compile`을 한 번 돌려 어떤 오류가 나는지 봅니다. 계획에 `transform.compile`이 있을 때(`plan.compile_after_rewrite: true`)만 돕니다. 나온 오류는 오류 목록에 `seen=compile`로 넣기만 하고 고치지는 않습니다. |
 
 읽는 것 / 쓰는 것: 설정 `openrewrite.*`과 `knowledge/recipes/catalog.yml`을 읽습니다. 레시피 id는 이 카탈로그에만 적습니다. 로그는 `logs/NNN-rewrite-<단계>.log`에 남습니다.
 저널은 `pom_encodings`, `rewrite`(`rung`, `tolerated`, `tried`), `rewrite_unresolved_versions`, `rewrite_failed`이고, 커밋은 `rewrite: …`입니다.
@@ -515,11 +522,11 @@ KB에는 `eol-…` 케이스로 스크립트와 그 실적이 쌓입니다.
 
 `_end_generated_root`는 두 가지를 마무리합니다. 먼저 `_remove_generated_root`를 불러 임시 루트 pom을 지울지 정하고, 이어서 접수가 치워 둔 프로필의 모듈 목록을 `_end_profile_modules`로 정리합니다.
 
-루트 pom은 다음 조건이 모두 맞을 때 지웁니다. 접수가 루트 pom을 만들었고, 그 pom이 최상위 pom 하나만 나열하며(프로필 안에서만 나열된 모듈은 세지 않습니다), 프로젝트 구조를 유지하는 실행(범위가 `jdk-jakarta`이고 `convert`가 아님)이어야 합니다.
+루트 pom은 다음 조건이 모두 맞을 때 지웁니다. 접수가 루트 pom을 만들었고, 그 pom이 최상위 pom 하나만 나열하며(프로필 안에서만 나열된 모듈과 `<parent>`로만 이어져 더 넣은 모듈은 세지 않습니다), 프로젝트 구조를 유지하는 실행(범위가 `jdk-jakarta`이고 `convert`가 아님)이어야 합니다.
 일반 프로젝트의 전체 이관에서는 루트 pom이 결과의 일부라서 지우지 않습니다. 중단된 실행은 `_finalize` 첫머리에서 같은 판단을 합니다.
 
 프로필의 모듈 목록은 루트 pom이 어떻게 되었는지에 맞춥니다. 루트 pom을 지웠으면 목록을 올린 글자 그대로 되돌립니다(커밋 `finalize: profile module lists put back (…)`).
-계획의 단계를 하나도 시작하지 않았거나 미리 보기 실행이면, `_remove_root_early`가 접수가 만든 루트 pom도 Maven을 부르지 않고 지운 뒤 목록을 되돌립니다. 그래서 결과에 임시 루트 pom이 남지 않습니다.
+목록을 치워 둔 실행이 계획의 단계를 하나도 시작하지 않았거나 미리 보기이면, `_remove_root_early`가 접수가 만든 루트 pom도 Maven을 부르지 않고 지운 뒤 목록을 되돌립니다. 그래서 결과에 임시 루트 pom이 남지 않습니다.
 루트 pom이 남으면 목록을 되돌리지 않습니다. 그 모듈은 루트 pom이 계속 나열하고, 인수인계에는 pom마다 한 줄을 남깁니다(커밋 `finalize: profile module lists stay out, the root pom lists those modules (…)`).
 되돌리지 못한 pom이 있으면 플래그 `profile-modules-not-restored`와 인수인계 첫 줄을 남깁니다.
 프레임워크 실행에서 루트 pom을 지우는 것이 무엇을 뜻하는지는 [03 문서 13.1절](03-migration-framework.md#131-접수가-만든-루트-pom-지우기)에 있습니다.
@@ -532,8 +539,10 @@ KB에는 `eol-…` 케이스로 스크립트와 그 실적이 쌓입니다.
 | 4 | `Workspace.delete` | `sbmig/core/workspace.py` | 루트의 pom.xml을 지우고 `finalize: generated root pom removed (<모듈>)`로 커밋합니다. 실패하면 파일을 되살립니다. |
 | 5 | `Orchestrator._rename_after_removal` | `sbmig/loop/orchestrator.py` | 보고서에 나오는 프로젝트 이름을 남은 최상위 pom의 artifactId로 바꿉니다. 지운 루트 pom의 이름이 보고서에 남지 않게 하기 위해서입니다. 저널은 `project_renamed`입니다. |
 | 6 | `Orchestrator._end_profile_modules` | `sbmig/loop/orchestrator.py` | 접수가 치워 둔 프로필의 모듈 목록을 위에서 설명한 규칙대로 마무리합니다. |
-| 6.1 | `Orchestrator._remove_root_early` | `sbmig/loop/orchestrator.py` | 계획 전에 끝난 실행과 미리 보기 실행에서 루트 pom을 지우고 커밋합니다. 이번 실행이 만들었다고 기록된 루트 pom만 지웁니다. 저널 `aggregator_removed`에 이유가 `why`로 붙습니다. |
-| 6.2 | `Orchestrator._early_root_line` | `sbmig/loop/orchestrator.py` | 접수가 남긴 인수인계 줄을 「루트 pom을 지웠고 목록을 원래대로 되돌렸다」는 내용으로 바꿉니다. |
+| 6.1 | `Orchestrator._remove_root_early` | `sbmig/loop/orchestrator.py` | 프로필의 모듈 목록을 치워 둔 실행이 계획의 단계를 하나도 시작하지 않았거나 미리 보기이면, 목록을 되돌리기 전에 루트 pom을 지우고 커밋합니다. 치워 둔 목록이 없는 실행에서는 부르지 않습니다. 이번 실행이 만들었다고 기록된 루트 pom만 지웁니다. 저널 `aggregator_removed`에 이유가 `why`로 붙습니다. |
+| 6.2 | `Orchestrator._put_back_profile_modules` | `sbmig/loop/orchestrator.py` | 루트 pom이 결과에 없을 때 치워 둔 프로필의 `<modules>`를 올린 글자 그대로 되돌리고 커밋합니다. 되돌리지 못한 pom이 있으면 플래그 `profile-modules-not-restored`와 인수인계 첫 줄을 남깁니다. |
+| 6.3 | `Orchestrator._early_root_line` | `sbmig/loop/orchestrator.py` | 접수가 남긴 인수인계 줄을 「루트 pom을 지웠고 목록을 원래대로 되돌렸다」는 내용으로 바꿉니다. |
+| 6.4 | `Orchestrator._move_profile_modules` | `sbmig/loop/orchestrator.py` | 루트 pom이 결과에 남을 때 치워 둔 프로필의 모듈 목록을 되돌리지 않고 주석으로 남깁니다. 되돌리면 그 모듈이 두 번 나열되기 때문입니다. pom마다 인수인계 한 줄을 남기고, 저널은 `profile_modules_moved`입니다. |
 
 ### 9.5 저장소에서 받는 라이브러리의 jar 파일 지우기: `jar_cleanup_step.run`
 
@@ -581,11 +590,12 @@ KB에는 `eol-…` 케이스로 스크립트와 그 실적이 쌓입니다.
 | 13.2 | `FileKnowledgeBase.record_run` | `sbmig/kb/store.py` | 이번 실행의 오류를 KB에 쌓아 다음 실행이 참고하게 합니다. `kb-v2/errors.jsonl`, `cases.md`, `cases/<case_id>/`에 기록합니다. 이전 규칙으로 서명된 줄이 있으면 지금 규칙으로 다시 서명합니다. |
 | 13.3 | `CaseStore.record_run` | `sbmig/errors/cases.py` | 케이스마다 어느 프로젝트에서 나왔는지, 해결됐는지, 마지막으로 어떻게 해결했는지를 쌓습니다. |
 | 14 | `collect_code_changes` | `sbmig/report/changes.py` | 7절이나 8절에서 잡은 시작점 이후에 고친 파일의 목록을 만들어 `report.code_changes`에 넣습니다. |
-| 15 | `write_report` | `sbmig/report/writer.py` | 보고서를 `report.json`과 `report.md` 두 파일로 씁니다. |
-| 15.1 | `render_markdown` | `sbmig/report/markdown.py` | 보고서의 본문을 만듭니다. `report.language: en`이면 진단 보고서이고, `ko`(회사 설정)면 `render_guide_ko`(`sbmig/report/guide_ko.py`)가 만드는 요청자용 안내서입니다. |
-| 16 | `Workspace.write_patch` | `sbmig/core/workspace.py` | 올린 상태의 스냅샷과 마지막 커밋이 어떻게 다른지 `changes.patch`로 씁니다(`report.include_diff`). |
-| 17 | `Workspace.zip_result` | `sbmig/core/workspace.py` | 이관이 끝난 프로젝트를 `result.zip`으로 묶습니다(`report.zip_result`). 묶지 못하면 보고서를 한 번 더 써서 zip 경로를 뺍니다. |
-| 18 | `write_code_diff` | `sbmig/report/codediff.py` | 웹 화면의 「코드 변경」에서 보여 줄 기록을 `codediff/`에 씁니다. |
+| 15 | `upload_paths` | `sbmig/loop/normalize_step.py` | 정규화가 파일을 옮긴 실행이면 보고서에 적힌 경로를 올린 프로젝트의 경로로 바꿉니다. 요청자가 아는 자리로 보여 주려는 것입니다. |
+| 16 | `write_report` | `sbmig/report/writer.py` | 보고서를 `report.json`과 `report.md` 두 파일로 씁니다. |
+| 16.1 | `render_markdown` | `sbmig/report/markdown.py` | 보고서의 본문을 만듭니다. `report.language: en`이면 진단 보고서이고, `ko`(회사 설정)면 `render_guide_ko`(`sbmig/report/guide_ko.py`)가 만드는 요청자용 안내서입니다. |
+| 17 | `Workspace.write_patch` | `sbmig/core/workspace.py` | 올린 상태의 스냅샷과 마지막 커밋이 어떻게 다른지 `changes.patch`로 씁니다(`report.include_diff`). |
+| 18 | `Workspace.zip_result` | `sbmig/core/workspace.py` | 이관이 끝난 프로젝트를 `result.zip`으로 묶습니다(`report.zip_result`). 묶지 못하면 보고서를 한 번 더 써서 zip 경로를 뺍니다. |
+| 19 | `write_code_diff` | `sbmig/report/codediff.py` | 웹 화면의 「코드 변경」에서 보여 줄 기록을 `codediff/`에 씁니다. |
 
 쓰는 것: 실행 폴더 바로 아래에 `report.md`, `report.json`, `errors.md`, `errors.jsonl`, `changes.patch`, `result.zip`, `codediff/`가 생깁니다.
 저널의 마지막 줄은 `report`이고 `success`, `build_passed`, `flags`, `unresolved`, `blocked`, `llm_calls`, `outputs`가 담깁니다.

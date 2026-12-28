@@ -63,7 +63,7 @@
 | `fixtures/projects/<이름>/` | 작지만 진짜인 Maven(또는 Ant) 프로젝트 + `expected.json` + `sbmig.e2e.yml` + `replay/llm-NNN.json` + README |
 
 마커: `integration`(mvn / java / 네트워크 필요), `llm`(실제 LLM 필요). 빠른 스위트는 `-m "not integration"` 이다.
-지금 빠른 스위트는 약 2,900개 테스트(통합 약 50개 제외), 시간은 약 6~9분이다.
+지금 빠른 스위트는 2만 2천여 개 테스트이고, 병렬 4(`-n 4`)로 13분쯤 걸린다(개발 장비에서 잰 값).
 
 ## 5. 명령
 

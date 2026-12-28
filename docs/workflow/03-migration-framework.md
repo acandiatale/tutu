@@ -405,20 +405,21 @@ pom이 프레임워크를 선언하지 않으면 여기서는 아무것도 정�
 | 1 | `Orchestrator._normalize_layout` | `sbmig/loop/orchestrator.py` | `normalize_layout`을 불러 정규화를 시도합니다. 통과하면 True를 돌려줍니다. |
 | 1.1 | `normalize_layout` | `sbmig/loop/normalize_step.py` | 정규화 전체를 순서대로 처리합니다. 옮길 것을 계획하고, 파일을 옮기고, 산출물이 같은지 증명하고, 결과를 기록합니다. 되돌리지 못하면 RuntimeError를 던집니다. |
 | 1.1.1 | `wanted` | `sbmig/loop/normalize_step.py` | 이 실행에서 정규화를 해도 되는지 위의 조건으로 확인합니다. |
-| 1.1.2 | `candidate_entries` | `sbmig/restructure/normalize.py` | 첫 산출물 목록에서 모듈 밖의 파일로 만든 항목을 모듈별로 찾습니다. 하나도 없으면 정규화를 하지 않고, 그 사실을 로그와 저널(`layout_normalize_none`)에 남깁니다(`_nothing`). |
-| 1.1.2.1 | `proof_listing` | `sbmig/restructure/normalize.py` | 정규화를 계획하고 증명할 때 쓸 목록을 만듭니다. 원래 산출물 목록에 두 가지를 더합니다. 첫째, 클래스 폴더의 `.java` 항목을 나눕니다. 같은 산출물에 클래스가 없으면 리소스 항목으로 넣고, 클래스가 있으면 소스 사본으로 보고 뺍니다(`with_java`, `java_split`). 둘째, `WEB-INF/lib`의 jar 가운데 올린 파일과 바이트가 같은 것을 옮길 파일로 넣습니다. |
-| 1.1.3 | `plan_normalization` | `sbmig/restructure/normalize.py` | 어떤 파일을 어디로 옮길지 계획합니다. git이 추적하는 파일인지, 무시 규칙에 걸리는지도 확인합니다. |
-| 1.1.4 | `edit_pom` | `sbmig/restructure/normalize.py` | 모듈 pom에서 바깥 소스, 리소스, war 설정을 지운 새 내용을 만듭니다. 산출물 목록으로 설명되지 않는 설정은 지우지 않습니다. |
-| 1.1.4.1 | `other_module_inputs` | `sbmig/restructure/normalize.py` | 다른 모듈의 pom이 읽는 프로젝트 안의 폴더를 찾습니다. 이 모듈의 폴더 자체는 뺍니다. 곧 지울 antrun이 그 폴더에 넣던 파일이 있으면 `fed_entries`가 파일 이름으로 풀어 기록합니다. |
-| 1.1.2.2 | `outdated_why` | `sbmig/restructure/normalize.py` | 첫 목록에 `outdated_deleted`가 있을 때, 파일을 옮기지 않는 이유를 한 줄로 만듭니다. 원래 빌드를 다시 돌렸더니 war 플러그인이 다른 빌드 단계가 넣은 파일을 지웠다는 뜻입니다. |
-| 1.1.5 | `uncompiled_sources` | `sbmig/restructure/normalize.py` | 지우려는 컴파일 설정의 소스 폴더에서, 산출물 목록으로 설명되지 않는 java 파일을 찾습니다. 원래 빌드 로그에 컴파일 오류가 있고 `normalize.uncompiled`가 켜져 있으면 그 파일도 소스로 옮깁니다. 아니면 정규화를 거절합니다. |
-| 1.1.5.1 | `uncompiled_record` | `sbmig/restructure/normalize.py` | 원래 빌드가 컴파일하지 못해 폴더만 보고 옮긴 소스를 기록 한 줄로 만듭니다. 소스의 수와 이름, 첫 오류가 들어갑니다. 그 소스의 java 사본이 산출물에 몇 개 들어 있었는지도 셉니다. |
-| 1.1.6 | `_apply` | `sbmig/loop/normalize_step.py` | 계획대로 파일을 옮기고 pom을 쓴 뒤 커밋합니다. 덮어쓸 파일은 먼저 실행 폴더에 저장해 둡니다. |
-| 1.1.7 | `_prove` | `sbmig/loop/normalize_step.py` | 옮긴 트리가 원래와 같은 산출물을 만드는지 확인합니다. 트리의 복사본을 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 비교합니다. |
-| 1.1.7.1 | `Orchestrator._packaging_observe_run` | `sbmig/loop/orchestrator.py` | 프로젝트의 복사본을 만들어 변환 전 상태로 빌드하고 산출물 목록을 남깁니다. 정규화를 증명할 때는 `proof=True`로 부릅니다. |
-| 1.1.7.2 | `few_differences` | `sbmig/restructure/normalize.py` | 다른 항목이 있을 때 옮긴 채로 둘 만큼 적은지 판단합니다. 클래스, 배포 서술자, `web.xml`이 가리키는 설정 파일이 하나라도 다르면 아니라고 답합니다. 그 밖의 파일은 종류별로 다른 항목 수가 `normalize.keep_differences` 한도 안이어야 합니다. |
-| 1.1.8 | `_undo` | `sbmig/loop/normalize_step.py` | 클래스가 다르거나, 다른 항목이 한도보다 많거나, 산출물을 다시 만들지 못했을 때 트리를 정규화 전 커밋으로 되돌립니다. |
-| 1.1.9 | `_undone` | `sbmig/loop/normalize_step.py` | 정규화를 되돌린 이유를 저널과 기록에 남깁니다. 이 기록을 보고 `stop_run`이 실행을 멈춥니다. |
+| 1.1.2 | `joined_modules` | `sbmig/loop/normalize_step.py` | 접수가 `<parent>`만 보고 더 넣은 모듈을 정규화 대상에서 빼려고 골라냅니다. 이런 모듈까지 대상으로 세면 대상이 둘이 되어 원래 되던 정규화를 하지 못합니다. |
+| 1.1.3 | `candidate_entries` | `sbmig/restructure/normalize.py` | 첫 산출물 목록에서 모듈 밖의 파일로 만든 항목을 모듈별로 찾습니다. 하나도 없으면 정규화를 하지 않고, 그 사실을 로그와 저널(`layout_normalize_none`)에 남깁니다(`_nothing`). |
+| 1.1.3.1 | `proof_listing` | `sbmig/restructure/normalize.py` | 정규화를 계획하고 증명할 때 쓸 목록을 만듭니다. 원래 산출물 목록에 두 가지를 더합니다. 첫째, 클래스 폴더의 `.java` 항목을 나눕니다. 같은 산출물에 클래스가 없으면 리소스 항목으로 넣고, 클래스가 있으면 소스 사본으로 보고 뺍니다(`with_java`, `java_split`). 둘째, `WEB-INF/lib`의 jar 가운데 올린 파일과 바이트가 같은 것을 옮길 파일로 넣습니다. |
+| 1.1.4 | `plan_normalization` | `sbmig/restructure/normalize.py` | 어떤 파일을 어디로 옮길지 계획합니다. git이 추적하는 파일인지, 무시 규칙에 걸리는지도 확인합니다. |
+| 1.1.5 | `edit_pom` | `sbmig/restructure/normalize.py` | 모듈 pom에서 바깥 소스, 리소스, war 설정을 지운 새 내용을 만듭니다. 산출물 목록으로 설명되지 않는 설정은 지우지 않습니다. |
+| 1.1.5.1 | `other_module_inputs` | `sbmig/restructure/normalize.py` | 다른 모듈의 pom이 읽는 프로젝트 안의 폴더를 찾습니다. 이 모듈의 폴더 자체는 뺍니다. 곧 지울 antrun이 그 폴더에 넣던 파일이 있으면 `fed_entries`가 파일 이름으로 풀어 기록합니다. |
+| 1.1.3.2 | `outdated_why` | `sbmig/restructure/normalize.py` | 첫 목록에 `outdated_deleted`가 있을 때, 파일을 옮기지 않는 이유를 한 줄로 만듭니다. 원래 빌드를 다시 돌렸더니 war 플러그인이 다른 빌드 단계가 넣은 파일을 지웠다는 뜻입니다. |
+| 1.1.6 | `uncompiled_sources` | `sbmig/restructure/normalize.py` | 지우려는 컴파일 설정의 소스 폴더에서, 산출물 목록으로 설명되지 않는 java 파일을 찾습니다. 원래 빌드 로그에 컴파일 오류가 있고 `normalize.uncompiled`가 켜져 있으면 그 파일도 소스로 옮깁니다. 아니면 정규화를 거절합니다. |
+| 1.1.6.1 | `uncompiled_record` | `sbmig/restructure/normalize.py` | 원래 빌드가 컴파일하지 못해 폴더만 보고 옮긴 소스를 기록 한 줄로 만듭니다. 소스의 수와 이름, 첫 오류가 들어갑니다. 그 소스의 java 사본이 산출물에 몇 개 들어 있었는지도 셉니다. |
+| 1.1.7 | `_apply` | `sbmig/loop/normalize_step.py` | 계획대로 파일을 옮기고 pom을 쓴 뒤 커밋합니다. 덮어쓸 파일은 먼저 실행 폴더에 저장해 둡니다. |
+| 1.1.8 | `_prove` | `sbmig/loop/normalize_step.py` | 옮긴 트리가 원래와 같은 산출물을 만드는지 확인합니다. 트리의 복사본을 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 비교합니다. |
+| 1.1.8.1 | `Orchestrator._packaging_observe_run` | `sbmig/loop/orchestrator.py` | 프로젝트의 복사본을 만들어 변환 전 상태로 빌드하고 산출물 목록을 남깁니다. 정규화를 증명할 때는 `proof=True`로 부릅니다. |
+| 1.1.8.2 | `few_differences` | `sbmig/restructure/normalize.py` | 다른 항목이 있을 때 옮긴 채로 둘 만큼 적은지 판단합니다. 클래스, 배포 서술자, `web.xml`이 가리키는 설정 파일이 하나라도 다르면 아니라고 답합니다. 그 밖의 파일은 종류별로 다른 항목 수가 `normalize.keep_differences` 한도 안이어야 합니다. |
+| 1.1.9 | `_undo` | `sbmig/loop/normalize_step.py` | 클래스가 다르거나, 다른 항목이 한도보다 많거나, 산출물을 다시 만들지 못했을 때 트리를 정규화 전 커밋으로 되돌립니다. |
+| 1.1.10 | `_undone` | `sbmig/loop/normalize_step.py` | 정규화를 되돌린 이유를 저널과 기록에 남깁니다. 이 기록을 보고 `stop_run`이 실행을 멈춥니다. |
 | 2 | `Orchestrator._after_normalize` | `sbmig/loop/orchestrator.py` | 정규화가 통과한 뒤, 옮긴 트리로 분석(`Orchestrator._step_analyze`)과 계획(`Orchestrator._step_plan`)을 다시 합니다. 그 전에 보고서를 첫 분석 직전으로 되돌리고 플래그를 붙입니다. |
 | 3 | `Orchestrator._finalize_normalization` | `sbmig/loop/orchestrator.py` | 실행이 끝날 때 정규화 결과를 알리는 인수인계 줄을 씁니다. 정규화 기록과 결과 트리를 보고 만듭니다. |
 | 3.1 | `finalize_lines` | `sbmig/loop/normalize_step.py` | 정규화를 알리는 줄을 만들어 인수인계 맨 앞에 둡니다. |
@@ -493,24 +494,26 @@ OpenRewrite 한 번)와 같습니다. 여기에는 줄인 범위(`Orchestrator.r
 | 1 | `Orchestrator._step_framework_upgrade` | `sbmig/loop/orchestrator.py` | 프레임워크를 올리는 단계 전체를 처리합니다. 실패하면 레시피가 남긴 상태로 되돌리고 `_RunAborted`로 실행을 끝냅니다. |
 | 1.1 | `Orchestrator._asis_poms` | `sbmig/loop/orchestrator.py` | 지금 트리에 있는 pom마다, 처음 올라온 내용을 as-is 스냅샷 커밋에서 읽습니다. 프로젝트가 직접 고정한 버전과 레시피가 쓴 버전을 구별하는 데 씁니다. |
 | 1.2 | `generated_root_option` | `sbmig/loop/upgrade.py` | 결과를 넘기기 전에 지울 임시 루트 pom이 있으면 그 경로를 업그레이드에 알려 줍니다. 업그레이드는 그 pom을 고치지도 보고하지도 않습니다. |
-| 1.2.1 | `Orchestrator.generated_root_will_go` | `sbmig/loop/orchestrator.py` | 접수가 만든 루트 pom을 마지막에 지울 실행인지 알려 줍니다. 그 pom이 최상위 pom 하나만 나열하고, 범위가 `jdk-jakarta`이며, 처리 방법이 `convert`가 아니면 True입니다. 프로필 안에서만 나열된 모듈은 세지 않습니다. |
+| 1.2.1 | `Orchestrator.generated_root_will_go` | `sbmig/loop/orchestrator.py` | 접수가 만든 루트 pom을 마지막에 지울 실행인지 알려 줍니다. 그 pom이 최상위 pom 하나만 나열하고, 범위가 `jdk-jakarta`이며, 처리 방법이 `convert`가 아니면 True입니다. 프로필 안에서만 나열된 모듈과 `<parent>`로만 이어져 더 넣은 모듈은 세지 않습니다. |
 | 1.3 | `upgrade_project` | `sbmig/fwupgrade/pipeline.py` | 트리 전체에서 무엇을 고칠지 편집 목록을 만듭니다. 파일에는 쓰지 않습니다. 안에서 하는 일은 9절에서 설명합니다. |
 | 1.4 | `check_result` | `sbmig/fwupgrade/pipeline.py` | 파일에 쓰기 전에, 부품들이 만든 결과가 서로 맞는지 확인합니다. 이 검사를 벽이라고 부릅니다. 문제가 하나라도 있으면 실패입니다. |
-| 1.5 | `Orchestrator._upgrade_apply_and_commit` | `sbmig/loop/orchestrator.py` | 편집을 파일에 쓰고 업그레이드 커밋을 만듭니다. 쓰기 전에 바뀔 파일을 모두 실행 폴더에 복사해 둡니다. |
-| 1.5.1 | `EditApplier.check` | `sbmig/loop/upgrade.py` | 편집을 쓰기 전에 하나하나 안전한지 검사하고, 바뀔 파일과 새로 생길 파일의 목록을 정합니다. 문제가 있으면 아무것도 쓰지 않고 `ApplyRefused`를 던집니다. 모르는 편집 종류, 절대 경로, `..`나 `.git` / `.sbmig`로 시작하는 경로, 링크를 지나는 경로를 거절합니다. 한 경로에 편집이 둘이거나, 없는 파일을 옮기거나 지우거나, 이미 있는 파일 위로 옮기는 편집도 거절합니다. |
-| 1.5.2 | `hidden_existing` | `sbmig/loop/upgrade.py` | 나중에 되돌릴 수 없는 파일을 찾습니다. 바꿀 기존 파일인데 단계 전 커밋에는 없고 무시 규칙에 가려진 파일입니다. 이런 파일이 있으면 쓰기 전에 멈춥니다. |
-| 1.5.3 | `sigterm_as_interrupt.__enter__` | `sbmig/loop/upgrade.py` | 파일을 바꾸는 동안 SIGTERM이 와도 되돌릴 수 있게 합니다. 첫 복사부터 커밋이나 되돌리기가 끝날 때까지 메인 스레드의 SIGTERM을 `KeyboardInterrupt`로 바꿉니다. 두 번째 SIGTERM은 무시해서 되돌리기가 끊기지 않게 합니다. 메인 스레드가 아니면 아무것도 하지 않습니다. |
-| 1.5.4 | `EditApplier.apply` | `sbmig/loop/upgrade.py` | 바뀔 파일을 `upgrade/asis/`에 복사하고 `upgrade/apply.json`(`state: applying`)을 쓴 뒤 편집을 씁니다. `upgrade/asis/`가 이미 있으면 아무것도 쓰지 않고 거절합니다. 안에서 예외가 나면 스스로 되돌리고 `ApplyFailed`를 던집니다. `KeyboardInterrupt` 같은 중단은 되돌린 뒤 그대로 다시 던집니다. |
-| 1.5.5 | `Orchestrator._upgrade_add_created` | `sbmig/loop/orchestrator.py` | 업그레이드가 새로 만든 파일을 git index에 넣습니다. 무시 규칙에 걸리는 파일도 넣습니다. |
-| 1.5.6 | `EditApplier.rollback` | `sbmig/loop/upgrade.py` | 커밋에 실패했을 때 파일을 업그레이드 전으로 되돌립니다. `apply`가 이미 되돌렸으면 부르지 않습니다. 복사본의 내용과 권한까지 되살리고, 편집이 만든 파일과 빈 폴더를 지웁니다. 다 되돌리지 못하면 표시 파일을 `state: incomplete`로 남깁니다. |
-| 1.5.7 | `Orchestrator._upgrade_git_back` | `sbmig/loop/orchestrator.py` | 실패한 업그레이드의 커밋과 index를 단계 전 커밋으로 되돌립니다. 레시피의 커밋은 남습니다. |
-| 1.5.8 | `EditApplier.finish` | `sbmig/loop/upgrade.py` | 커밋이 끝난 뒤 복사본과 표시 파일을 지웁니다. |
-| 1.6 | `Orchestrator._upgrade_done` | `sbmig/loop/orchestrator.py` | 업그레이드 결과를 기록합니다. 코드 변경 화면의 기준 커밋은 바꾸지 않습니다. 제자리에서 고친 것이라 레시피가 바꾼 내용과 함께 보입니다. |
-| 1.6.1 | `upgrade_info` | `sbmig/loop/upgrade.py` | 보고서에 들어갈 업그레이드 기록 `report.upgrade`(`UpgradeInfo`)를 만듭니다. 확인 항목은 업그레이드 규칙 파일의 `report.max_items`(기본 200)개까지 넣습니다. |
-| 1.6.2 | `generated_app_classes` | `sbmig/loop/upgrade.py` | 업그레이드가 쓴 `.java` 파일 가운데 내용에 `@ImportResource`가 있는 것을 골라, XML 빈을 Java로 옮기는 단계의 후보로 넘깁니다. Boot 방식 모듈에 원래 있던 클래스는 업그레이드가 쓰지 않으므로 들어가지 않습니다. |
-| 1.6.3 | `item_dicts` | `sbmig/loop/upgrade.py` | `upgrade/items.json`에 쓸 확인 항목 전체를 만듭니다. |
-| 1.7 | `Orchestrator._upgrade_refresh` | `sbmig/loop/orchestrator.py` | 뒤에 오는 단계가 업그레이드한 트리를 기준으로 일하게 합니다. 수정 루프에 업그레이드 기록을 주고, 버전 결정기를 업그레이드한 트리의 effective pom으로 다시 만듭니다. |
-| 1.7.1 | `Orchestrator._effective_pom_after` | `sbmig/loop/orchestrator.py` | 업그레이드한 트리의 effective pom을 `logs/effective-depmgmt-after-restructure.json`에 캡처합니다(저널 `effective_depmgmt_after`). 캡처하지 못하면 None을 돌려주고, as-is 빌드의 값만 씁니다. |
+| 1.5 | `Orchestrator._upgrade_skipped` | `sbmig/loop/orchestrator.py` | 레시피가 돌지 못했거나 바꿀 것이 없으면 프레임워크를 올리지 않고 실행을 계속합니다. 저널 `framework_upgrade_skipped`와 인수인계 한 줄을 남깁니다. |
+| 1.5.1 | `Orchestrator._upgrade_back_to_reduced` | `sbmig/loop/orchestrator.py` | 건너뛴 실행의 분석 결과와 계획 노트를 `reduced` 방식으로 되돌립니다. 그 뒤 수정 루프를 돌릴지는 `framework.fix_loop`를 따릅니다. 인수인계의 프레임워크 줄도 실제로 한 일에 맞게 바꿉니다. 접수에서 건너뛸 때는 아직 분석 결과가 없어서 아무 일도 하지 않습니다. |
+| 1.6 | `Orchestrator._upgrade_apply_and_commit` | `sbmig/loop/orchestrator.py` | 편집을 파일에 쓰고 업그레이드 커밋을 만듭니다. 쓰기 전에 바뀔 파일을 모두 실행 폴더에 복사해 둡니다. |
+| 1.6.1 | `EditApplier.check` | `sbmig/loop/upgrade.py` | 편집을 쓰기 전에 하나하나 안전한지 검사하고, 바뀔 파일과 새로 생길 파일의 목록을 정합니다. 문제가 있으면 아무것도 쓰지 않고 `ApplyRefused`를 던집니다. 모르는 편집 종류, 절대 경로, `..`나 `.git` / `.sbmig`로 시작하는 경로, 링크를 지나는 경로를 거절합니다. 한 경로에 편집이 둘이거나, 없는 파일을 옮기거나 지우거나, 이미 있는 파일 위로 옮기는 편집도 거절합니다. |
+| 1.6.2 | `hidden_existing` | `sbmig/loop/upgrade.py` | 나중에 되돌릴 수 없는 파일을 찾습니다. 바꿀 기존 파일인데 단계 전 커밋에는 없고 무시 규칙에 가려진 파일입니다. 이런 파일이 있으면 쓰기 전에 멈춥니다. |
+| 1.6.3 | `sigterm_as_interrupt.__enter__` | `sbmig/loop/upgrade.py` | 파일을 바꾸는 동안 SIGTERM이 와도 되돌릴 수 있게 합니다. 첫 복사부터 커밋이나 되돌리기가 끝날 때까지 메인 스레드의 SIGTERM을 `KeyboardInterrupt`로 바꿉니다. 두 번째 SIGTERM은 무시해서 되돌리기가 끊기지 않게 합니다. 메인 스레드가 아니면 아무것도 하지 않습니다. |
+| 1.6.4 | `EditApplier.apply` | `sbmig/loop/upgrade.py` | 바뀔 파일을 `upgrade/asis/`에 복사하고 `upgrade/apply.json`(`state: applying`)을 쓴 뒤 편집을 씁니다. `upgrade/asis/`가 이미 있으면 아무것도 쓰지 않고 거절합니다. 안에서 예외가 나면 스스로 되돌리고 `ApplyFailed`를 던집니다. `KeyboardInterrupt` 같은 중단은 되돌린 뒤 그대로 다시 던집니다. |
+| 1.6.5 | `Orchestrator._upgrade_add_created` | `sbmig/loop/orchestrator.py` | 업그레이드가 새로 만든 파일을 git index에 넣습니다. 무시 규칙에 걸리는 파일도 넣습니다. |
+| 1.6.6 | `EditApplier.rollback` | `sbmig/loop/upgrade.py` | 커밋에 실패했을 때 파일을 업그레이드 전으로 되돌립니다. `apply`가 이미 되돌렸으면 부르지 않습니다. 복사본의 내용과 권한까지 되살리고, 편집이 만든 파일과 빈 폴더를 지웁니다. 다 되돌리지 못하면 표시 파일을 `state: incomplete`로 남깁니다. |
+| 1.6.7 | `Orchestrator._upgrade_git_back` | `sbmig/loop/orchestrator.py` | 실패한 업그레이드의 커밋과 index를 단계 전 커밋으로 되돌립니다. 레시피의 커밋은 남습니다. |
+| 1.6.8 | `EditApplier.finish` | `sbmig/loop/upgrade.py` | 커밋이 끝난 뒤 복사본과 표시 파일을 지웁니다. |
+| 1.7 | `Orchestrator._upgrade_done` | `sbmig/loop/orchestrator.py` | 업그레이드 결과를 기록합니다. 코드 변경 화면의 기준 커밋은 바꾸지 않습니다. 제자리에서 고친 것이라 레시피가 바꾼 내용과 함께 보입니다. |
+| 1.7.1 | `upgrade_info` | `sbmig/loop/upgrade.py` | 보고서에 들어갈 업그레이드 기록 `report.upgrade`(`UpgradeInfo`)를 만듭니다. 확인 항목은 업그레이드 규칙 파일의 `report.max_items`(기본 200)개까지 넣습니다. |
+| 1.7.2 | `generated_app_classes` | `sbmig/loop/upgrade.py` | 업그레이드가 쓴 `.java` 파일 가운데 내용에 `@ImportResource`가 있는 것을 골라, XML 빈을 Java로 옮기는 단계의 후보로 넘깁니다. Boot 방식 모듈에 원래 있던 클래스는 업그레이드가 쓰지 않으므로 들어가지 않습니다. |
+| 1.7.3 | `item_dicts` | `sbmig/loop/upgrade.py` | `upgrade/items.json`에 쓸 확인 항목 전체를 만듭니다. |
+| 1.8 | `Orchestrator._upgrade_refresh` | `sbmig/loop/orchestrator.py` | 뒤에 오는 단계가 업그레이드한 트리를 기준으로 일하게 합니다. 수정 루프에 업그레이드 기록을 주고, 버전 결정기를 업그레이드한 트리의 effective pom으로 다시 만듭니다. |
+| 1.8.1 | `Orchestrator._effective_pom_after` | `sbmig/loop/orchestrator.py` | 업그레이드한 트리의 effective pom을 `logs/effective-depmgmt-after-restructure.json`에 캡처합니다(저널 `effective_depmgmt_after`). 캡처하지 못하면 None을 돌려주고, as-is 빌드의 값만 씁니다. |
 
 **읽는 것 / 쓰는 것.** 실행 폴더에는 `upgrade/asis/`(쓰는 동안만), `upgrade/apply.json`, `upgrade/summary.json`, `upgrade/items.json`,
 `logs/effective-depmgmt-after-restructure.json`이 생깁니다. 커밋은 `upgrade: framework on Spring Boot`입니다. 저널에는 `framework_upgraded`
@@ -544,11 +547,13 @@ OpenRewrite 한 번)와 같습니다. 여기에는 줄인 범위(`Orchestrator.r
 | 5.4.1 | `decide` | `sbmig/fwupgrade/datasource.py` | 데이터소스 후보를 보고 `application.properties`로 옮길지 정합니다. 그 빈의 이름이 `dataSource` 참조가 아닌 곳에서도 쓰이면 옮기지 않습니다. |
 | 5.5 | `_rewrite_imports` | `sbmig/fwupgrade/pipeline.py` | 웹 루트 아래의 컨텍스트 파일을 리소스 폴더로 옮깁니다. 옮긴 뒤에도 같은 파일을 가리키도록 `<import>`를 `classpath:`로 고칩니다. |
 | 5.6 | `plan_web` | `sbmig/fwupgrade/webplan.py` | `web.xml` 하나와 dispatcher 파일을 보고 웹 모듈을 어떻게 편집할지 계획합니다. 등록 클래스, 속성, 옮길 dispatcher 파일, 첫 화면으로 쓰는 환영 파일이 계획에 들어갑니다. |
-| 5.7 | `application_source` | `sbmig/fwupgrade/skeleton.py` | `@SpringBootApplication` 클래스의 소스를 만듭니다. `@ImportResource`에는 다른 파일이 import하지 않는 루트 컨텍스트 파일만 넣습니다. 같은 파일을 두 번 부르면 빈이 두 번 등록되기 때문입니다. |
-| 5.8 | `registrations_source` | `sbmig/fwupgrade/skeleton.py` | `web.xml`의 선언을 Java로 옮긴 등록 클래스의 소스를 만듭니다. |
-| 5.9 | `survey` | `sbmig/fwupgrade/transactions.py` | 남는 컨텍스트 파일에서 트랜잭션 관리자와 트랜잭션 선언을 찾습니다. |
-| 5.10 | `decide` | `sbmig/fwupgrade/transactions.py` | 트랜잭션 관리자가 여럿일 때 어떻게 할지 정합니다. XML의 트랜잭션 선언은 그대로 두고 `spring.autoconfigure.exclude`만 정합니다. XML을 고치거나, `primary`를 붙이거나, 클래스를 만들지는 않습니다. |
-| 5.11 | `_merge_props` | `sbmig/fwupgrade/pipeline.py` | 여러 부품이 만든 속성을 합쳐 `application.properties`에 덧붙입니다. 같은 키에 다른 값이 두 번 오면 처음 값을 쓰고 `WEB_FOLLOWUP` 항목을 남깁니다. |
+| 5.7 | `application_names` | `sbmig/fwupgrade/skeleton.py` | 업그레이드가 새로 만드는 클래스들의 패키지와 시작 클래스의 이름을 정합니다. 패키지는 groupId 뒤에 `boot`를 붙인 이름입니다. 프로젝트가 이미 쓰는 패키지면 `boot2`처럼 번호를 붙입니다. 클래스 이름은 artifactId를 `OrderWeb`처럼 단어마다 대문자로 시작하게 붙여 쓰고 뒤에 `Application`을 더한 것입니다. |
+| 5.8 | `root_package` | `sbmig/fwupgrade/skeleton.py` | 시작 클래스를 둘 패키지를 정합니다. 프로젝트의 패키지가 모두 groupId 아래에 있으면 groupId의 패키지를 씁니다. 아니면 프로젝트의 패키지들이 함께 쓰는 앞부분을 쓰고, 그 앞부분이 두 조각보다 짧으면 다시 groupId의 패키지를 씁니다. |
+| 5.9 | `application_source` | `sbmig/fwupgrade/skeleton.py` | `@SpringBootApplication` 클래스의 소스를 만듭니다. `@ImportResource`에는 다른 파일이 import하지 않는 루트 컨텍스트 파일만 넣습니다. 같은 파일을 두 번 부르면 빈이 두 번 등록되기 때문입니다. 이 클래스는 5.8의 패키지에 두지만, 컴포넌트 스캔은 5.7의 패키지만 읽습니다. |
+| 5.10 | `registrations_source` | `sbmig/fwupgrade/skeleton.py` | `web.xml`의 선언을 Java로 옮긴 등록 클래스의 소스를 만듭니다. |
+| 5.11 | `survey` | `sbmig/fwupgrade/transactions.py` | 남는 컨텍스트 파일에서 트랜잭션 관리자와 트랜잭션 선언을 찾습니다. |
+| 5.12 | `decide` | `sbmig/fwupgrade/transactions.py` | 트랜잭션 관리자가 여럿일 때 어떻게 할지 정합니다. XML의 트랜잭션 선언은 그대로 두고 `spring.autoconfigure.exclude`만 정합니다. XML을 고치거나, `primary`를 붙이거나, 클래스를 만들지는 않습니다. |
+| 5.13 | `_merge_props` | `sbmig/fwupgrade/pipeline.py` | 여러 부품이 만든 속성을 합쳐 `application.properties`에 덧붙입니다. 같은 키에 다른 값이 두 번 오면 처음 값을 쓰고 `WEB_FOLLOWUP` 항목을 남깁니다. |
 | 6 | `_boot_style_module` | `sbmig/fwupgrade/pipeline.py` | 이미 Boot 방식인 모듈을 처리합니다. 설정 파일은 고치지 않고, 새 버전에서 열릴 수 있는 주소를 항목으로 알립니다. |
 | 7 | `_other_module` | `sbmig/fwupgrade/pipeline.py` | 웹 모듈이 아닌 모듈의 리소스 폴더에 있는 Spring XML을 [FW-UPGRADE.md 7절](../FW-UPGRADE.md#7-fixes-in-kept-xml-and-in-logging-configuration)대로 고칩니다. |
 | 7.1 | `fix_spring_xml_report` | `sbmig/fwupgrade/xmlfix.py` | Spring XML 파일 하나를 고칩니다. 사람에게 알릴 것은 이유 코드별로 빈 이름을 모아 돌려줍니다. |
@@ -742,7 +747,7 @@ XML 파일마다 LLM에 많아야 두 번 묻습니다. 다시 한 빌드가 통
 
 **언제 도는지.** 결과에 sbmig가 만든 루트 pom을 넣지 않으려고 하는 일입니다. 루트 pom이 없어서 접수가 집계 pom을 만들었고, 그 pom이
 최상위 pom 하나를 나열하며, 프로젝트 구조를 유지하는 실행(범위 `jdk-jakarta`, `convert`가 아님)일 때 돕니다. 프로필 안에서만 나열된
-모듈은 세지 않습니다.
+모듈과 `<parent>`로만 이어져 더 넣은 모듈은 세지 않습니다.
 
 `Orchestrator.step_finish`의 끝에서 한 번 부르며, 이어지는 취약점 조치보다 먼저입니다. 중단하거나 멈춘 실행은 `Orchestrator._finalize`의
 처음에서 한 번 부릅니다. 이 뒤에는 어떤 단계도 루트에서 Maven을 실행하면 안 됩니다.

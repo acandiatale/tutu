@@ -3369,3 +3369,16 @@ Contract: docs/INTERFACES.md "v2.1z-fl".
 | A script-only folder, an EAR that depends on the WAR | not in this step |
 
 Contract: docs/INTERFACES.md "v2.1z-fm".
+
+## Status — 2026-12-28, the hand-over package and the code map brought up to date (v2.1z-fn)
+
+| Part | State |
+|---|---|
+| `docs/handover/HANDOVER.md`: the entry document for the developer who takes the project over (18 sections, Korean) | done; reviewed against the code, its day 2 commands typed for real, the day 3 claim proved with an equivalent run |
+| `docs/handover/handover.html`: one offline page generated from the md by `scripts/handbook/build_handover.py` | done |
+| `docs/handover/handover.pptx`: the same content as slides with speaker notes, built by `scripts/handbook/build_handover_deck.js` | done; not opened in PowerPoint on Windows here |
+| Code map: 24 rows added to the call tables of `docs/workflow/`, rows that no longer matched the code corrected, a guide block for a first-time reader and a key on the page | done, reviewed |
+| `scripts/e2e.sh`, `scripts/e2e.py` and `fixtures/libs/install.sh` fall back to a JDK path of one developer PC when `JAVA21_HOME` / `JAVA8_HOME` is unset | not changed; the hand-over document tells the reader to pass both |
+| The PowerShell block of the hand-over document's day 2 | read, not run |
+
+Contract: docs/INTERFACES.md "v2.1z-fn".

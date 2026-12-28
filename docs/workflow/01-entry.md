@@ -305,7 +305,8 @@ Worker와 그 자식의 약속: Worker는 자식 `python -m sbmig.cli run`에 �
 | 3 | `RunManager.project_name` | `sbmig/web/runs.py` | 업로드할 때 입력한 프로젝트명을 찾습니다. |
 | 3.1 | `zip_download_name` | `sbmig/web/contract.py` | `result.zip`을 내려받을 때 쓸 이름을 `<프로젝트명>-migration.zip`처럼 만듭니다. 실행 폴더 안의 파일 이름은 바뀌지 않습니다. |
 | 4 | `create_codediff_router` | `sbmig/web/codediff.py` | 「코드 변경」 화면이 쓰는 `/api/runs/{run_id}/codediff…` 라우트를 만듭니다. 빌드 파드가 남긴 `codediff/`와 `result.zip`만 읽습니다. 웹 파드는 git을 돌리지 않습니다. |
-| 5 | `create_admin_router` | `sbmig/web/admin.py` | 관리자 페이지의 라우트(실시간 진행과 로그, 프로젝트별 토큰 사용량, 로그 ZIP)를 만듭니다. 사이트에 들어온 사람에게도 관리자 로그인을 한 번 더 요구합니다. |
+| 5 | `create_admin_router` | `sbmig/web/admin.py` | 관리자 페이지의 라우트(실시간 진행과 로그, 프로젝트별 토큰 사용량, 로그 ZIP, 올린 원본 ZIP)를 만듭니다. 사이트에 들어온 사람에게도 관리자 로그인을 한 번 더 요구합니다. |
+| 5.1 | `LiveView.listing` | `sbmig/web/admin.py` | 관리자 화면의 실시간 목록에 보일 실행을 고릅니다. 진행 중이거나 대기 중인 실행과 최근에 끝난 실행을 최신순으로 돌려줍니다. 건수가 한도를 넘으면 실행 중, 대기, 최근에 끝난 순서로 남기고, 뺀 건수를 함께 알려 줍니다. |
 | 6 | `create_app` | `sbmig/web/app.py` | 채팅 모양 화면을 내주는 `GET /temp`, 인사말에 쓸 이름을 답하는 `GET /api/me`, 올리려는 ZIP이 사내 프레임워크 프로젝트인지 미리 답하는 `POST /api/inspect` 라우트입니다. 화면은 브라우저에서 ZIP의 pom.xml만 꺼내 보내므로 파일을 두 번 올리지 않습니다. 지금 화면(`/`)과 같은 문을 지납니다. |
 | 6.1 | `check_upload` | `sbmig/web/inspect.py` | 화면이 보낸 pom 내용과 jar 이름에서 사내 프레임워크를 찾습니다. 실행이 쓰는 `detect_framework`와 같은 규칙으로 보고, 판단할 수 없으면 `null`을 답해 화면이 직접 묻게 합니다. 본문 크기, pom 수, 속성을 풀어 쓴 길이에 상한이 있습니다. |
 | 6.2 | `name_of_answer` | `sbmig/web/sso.py` | SSO 답에서 `SBMIG_SSO_NAME_ITEM`번째 항목을 이름으로 꺼냅니다. 이름은 메모리에만 두고 본인 화면에만 보냅니다. |
@@ -367,10 +368,11 @@ zip으로 부릅니다. git 스냅샷은 `full` 실행에서만, 오케스트레
 | 3 | `attach_file_log` | `sbmig/cli.py` | 실행 폴더의 `sbmig.log`에 DEBUG 로그를 남기기 시작합니다. Job 모드에서는 자식 `run`이 부르고, in-process에서는 작업 스레드가 같은 함수를 부릅니다(1.3). 문제를 보고할 때 사람이 보내는 파일이 이 로그입니다. |
 | 4 | `Orchestrator.__init__` | `sbmig/loop/orchestrator.py` | 설정과 작업 공간을 받아 오케스트레이터를 만듭니다. 분석기, Maven, LLM, KB 같은 협력 객체는 처음 쓸 때 만듭니다. Job 모드의 자식은 업로드 zip을 `source`로 함께 넘깁니다. `remediation` 실행이 조치에 넘길 원본입니다. |
 | 5 | `refuse_intake` | `sbmig/cli.py` | Job 모드에서 접수가 거절한 실행(`ws.intake_refusal`이 있는 실행)을 보고서만 남기고 끝냅니다. run guard를 열고 `_abort`만 기록하며, Maven과 LLM은 부르지 않습니다. in-process에서는 이 경우 업로드를 400으로 거절합니다. |
-| 6 | `Workspace.git_init` | `sbmig/core/workspace.py` | 올린 그대로의 프로젝트를 git 첫 커밋으로 남깁니다. 접수 단계(`Orchestrator._step_intake`)가 맨 먼저 부릅니다. 프로젝트를 브랜치 `sbmig/<run id>`의 git 저장소로 만들고, `.gitignore`와 `.git/info/attributes`를 맞춘 뒤 `sbmig: as-is snapshot` 커밋을 만듭니다. |
+| 6 | `Workspace.git_init` | `sbmig/core/workspace.py` | 올린 그대로의 프로젝트를 git 첫 커밋으로 남깁니다. 접수 단계(`Orchestrator._step_intake`)가 맨 먼저 부릅니다. 프로젝트를 브랜치 `sbmig/<run id>`의 git 저장소로 만들고, `.gitignore`와 `.git/info/attributes`를 맞춘 뒤 `sbmig: as-is snapshot` 커밋을 만듭니다. `.gitignore`가 UTF-8이면 없는 줄만 더해 다시 쓰고, UTF-8이 아니면 6.2의 함수에 맡깁니다. |
 | 6.1 | `Workspace._gitignore_lines` | `sbmig/core/workspace.py` | git이 무시할 빌드 산출물 목록을 정합니다. pom 옆의 `target/`, `*.class`, `.sbmig/`, 빌드가 만드는 파일이 들어갑니다. 소스 패키지 안에 있는 `target` 폴더는 무시하지 않습니다. |
-| 6.2 | `Workspace.commit` | `sbmig/core/workspace.py` | 지금 상태를 커밋하고 HEAD를 돌려줍니다. 무시 규칙에 걸린 jar도 빌드 산출물이 아니면 강제로 넣습니다(`_force_add_ignored_jars`). |
-| 6.3 | `Workspace._git_bytes` | `sbmig/core/workspace.py` | git 명령 하나를 실행합니다. 프롬프트, 서명, 훅은 끄고 작성자는 `sbmig`로 고정합니다. `GIT_TIMEOUT_S`(600초)가 지나면 타임아웃으로 끊습니다. |
+| 6.2 | `Workspace._append_gitignore_bytes` | `sbmig/core/workspace.py` | UTF-8로 읽을 수 없는 `.gitignore`의 끝에 필요한 줄만 바이트로 덧붙입니다. 원래 있던 바이트는 바꾸지 않고, 줄바꿈도 그 파일이 쓰던 것을 따릅니다. 이런 파일이 올라와도 실행은 멈추지 않고 경고 로그만 남습니다. |
+| 6.3 | `Workspace.commit` | `sbmig/core/workspace.py` | 지금 상태를 커밋하고 HEAD를 돌려줍니다. 무시 규칙에 걸린 jar도 빌드 산출물이 아니면 강제로 넣습니다(`_force_add_ignored_jars`). |
+| 6.4 | `Workspace._git_bytes` | `sbmig/core/workspace.py` | git 명령 하나를 실행합니다. 프롬프트, 서명, 훅은 끄고 작성자는 `sbmig`로 고정합니다. `GIT_TIMEOUT_S`(600초)가 지나면 타임아웃으로 끊습니다. |
 
 읽는 것 / 쓰는 것:
 - 쓰는 것은 `<run dir>/project/`(복사본, `.git` 포함), `<run dir>/logs/`(빈 폴더), `journal.jsonl`의 `intake` 또는 `intake_refused`,

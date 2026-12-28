@@ -1,5 +1,8 @@
 # sbmig — JDK 21 / Spring Boot 4.1 migration agent
 
+> Taking the project over? Start with `docs/handover/HANDOVER.md` (Korean). The same content is one offline page
+> (`docs/handover/handover.html`) and a slide deck (`docs/handover/handover.pptx`).
+
 `sbmig` takes an as-is **Maven** project (zip or directory: pure Java, Spring 4/5, servlet / Tomcat, Spring Boot 2/3,
 MSA; Ant projects are refused with the notice "Maven 변환 후 신청 부탁드립니다." unless `intake.ant_to_maven` is
 switched on), migrates it to JDK 21 + Spring Boot 4.1, restructures it into
@@ -144,6 +147,7 @@ Tests: `python -m pytest -m "not integration"` (offline), `python -m pytest -m i
 
 | doc | content |
 |---|---|
+| `docs/handover/` | start here when taking the project over: `HANDOVER.md` (Korean: how each process runs and in what order, where to look first, what to be careful with, what is open), the same content as one offline page (`handover.html`, built by `scripts/handbook/build_handover.py`) and as slides (`handover.pptx`) |
 | `CLAUDE.md` | working notes: constraints, invariants, an index of `docs/notes/` (status, follow-ups, the notes per area) |
 | `docs/v2/PLAN-v2.md` | the business request, the decisions, the step table (Korean) |
 | `docs/migration-agent/README.md` | the design per flow / node with diagrams (Korean) + `migration-agent.pptx` |

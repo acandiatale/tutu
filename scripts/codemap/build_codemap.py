@@ -54,6 +54,7 @@ REMEDIATION = [
      "저장된 상태의 `state.next_node`가 가리키는 단계부터 조치를 시작합니다. 이미 끝난 조치면 바로 END로 갑니다."),
     ("04|_baseline_build", "조치 전 빌드", 
      "프로젝트를 고치기 전에 그대로 빌드되는지 확인합니다. 필요한 설정이나 도구가 준비되지 않았으면 FAILED `not_ready`로, "
+     "승인되지 않은 저장소가 pom에 있는 것처럼 받을 수 없는 설정이 있으면 FAILED `execution_boundary_refused`로, "
      "빌드가 실패하면 FAILED `baseline_build_failed`로 끝납니다."),
     ("04|_baseline_scan", "조치 전 IVAS 검사",
      "고치기 전의 취약점을 IVAS로 검사합니다. 조치할 취약점이 없으면 원본을 결과 ZIP으로 두고 evaluate로 갑니다. "
@@ -83,13 +84,14 @@ REMEDIATION = [
 ]
 PATHS = [
     ("entry", "입구", "웹에서 올린 프로젝트가 오케스트레이터에 닿을 때까지의 길입니다. 모든 실행이 이 길을 지나갑니다.", ENTRY),
-    ("general", "일반 프로젝트 전체 이관", "실행 방식이 full이고 사내 프레임워크 프로젝트가 아닐 때 지나가는 길입니다.", [
+    ("general", "일반 프로젝트 전체 이관", "이관 실행(실행 방식 full)이고 사내 프레임워크 프로젝트가 아닐 때 지나가는 길입니다.", [
         ("02|Orchestrator.step_intake", "접수",
-         "변환할 수 있는 프로젝트인지 확인하고 준비합니다. setup 훅, git 스냅샷, 사전 점검, Struts 1 검사, 빌드 도구 확인, pom 정리, "
-         "원래 프로젝트의 effective pom 캡처를 차례로 합니다. 받을 수 없는 프로젝트면 여기서 거절하고 끝납니다(exit 3)."),
+         "변환할 수 있는 프로젝트인지 확인하고 준비합니다. setup 훅, git 스냅샷, 사전 점검, Struts 1 검사, JDK의 tools.jar 선언 지우기, "
+         "빌드 도구 확인, pom 정리, 원래 프로젝트의 effective pom 캡처를 차례로 합니다. 루트 pom이 없으면 임시로 하나 만들어 "
+         "서로 의존하거나 `<parent>`로 이어진 pom을 묶습니다. 받을 수 없는 프로젝트면 여기서 거절하고 끝납니다(exit 3)."),
         ("02|Orchestrator._step_analyze", "분석",
          "프로젝트의 유형과 쓰는 라이브러리를 `analyze_project`로 알아냅니다. 이어서 Oracle ADF 프로젝트인지, 소스 없이 빌드되는 "
-         "reactor인지, pom에 없는 동봉 jar가 있는지, 지원이 끝난 라이브러리가 있는지, 루트 pom이 있는지 확인합니다."),
+         "모듈 묶음(reactor)인지, 루트 pom이 나열하지 않은 pom이 있는지, pom에 없는 동봉 jar가 있는지, 지원이 끝난 라이브러리가 있는지, 루트 pom이 있는지 확인합니다."),
         ("02|Orchestrator._step_plan", "계획",
          "어떤 단계를 돌릴지 `build_plan`으로 정하고, 오류 목록과 수정 루프(`BuildFixLoop`)를 준비합니다. "
          "모듈 밖 폴더의 파일로 빌드하는 모듈이 있으면 표준 폴더로 정리(정규화)한 뒤 분석과 계획을 다시 합니다."),
@@ -107,7 +109,8 @@ PATHS = [
          "빌드가 실패했을 때만 돌며 오류를 스크립트로 고칩니다. 오류 케이스마다 저장된 스크립트를 다시 써 보고, 안 되면 보강하고, "
          "그래도 안 되면 새로 만듭니다. 루프가 끝나면 최종 빌드를 한 번 더 합니다."),
         ("02|Orchestrator.step_finish", "빌드가 통과한 뒤", 
-         "빌드가 통과한 결과를 다듬습니다. 지원이 끝난 라이브러리의 마무리, 버전 표기 정리, 산출물 비교, 임시 루트 pom 제거를 차례로 합니다."),
+         "빌드가 통과한 결과를 다듬습니다. 지원이 끝난 라이브러리의 마무리, 버전 표기 정리, 저장소에서 받는 jar 파일 지우기, "
+         "산출물 비교, 임시 루트 pom 제거를 차례로 합니다."),
         FINALIZE, CHAIN]),
     ("fw-reduced", "프레임워크: JDK 21, Jakarta만", "사내 프레임워크 프로젝트를 처리 방법 reduced로 돌릴 때입니다. 프레임워크는 그대로 두고 JDK 21과 Jakarta만 적용합니다.", [
         FRAMEWORK_MODE,
@@ -142,7 +145,7 @@ PATHS = [
          "OpenRewrite가 읽지 않는 JSP와 태그 파일에서 javax 이름을 jakarta로 바꿉니다."),
         ("03|Orchestrator._step_framework_upgrade", "변환: transform.framework_upgrade", 
          "프레임워크를 새 버전으로 올립니다. 접수에서 올리기로 정한 실행에서만 돕니다."),
-        ("03|upgrade_project", "업그레이드 파이프라인", "pom, `web.xml`, 컨텍스트 XML에서 고칠 곳과 새로 만들 파일을 정합니다."),
+        ("03|upgrade_project", "업그레이드 파이프라인", "pom, `web.xml`, 컨텍스트 XML에서 고칠 곳과 시작 클래스처럼 새로 만들 파일을 정합니다."),
         ("03|Orchestrator._verify_fix_loop", "검증 빌드와 수정 루프", 
          "올린 프로젝트가 빌드되는지 확인합니다. 실패했고 `upgrade.fix_loop`가 `true`(기본)면 수정 루프로 오류를 고칩니다."),
         ("03|Orchestrator._bean_java", "XML 빈 정의를 Java 설정으로",
@@ -229,7 +232,7 @@ _SOURCES = ("Java 소스가 있는가", "")
 _FRAMEWORK = (
     [("s", 1, 0, "start", "사내 프레임워크 프로젝트", "", "업로드할 때 처리 방법 선택"),
      ("m", 1, 1, "step", "처리 방법 정하기", "03|parse_framework_mode", "값이 없으면 framework.mode\n(기본 upgrade)"),
-     ("q", 1, 2, "dec", "framework_mode", "", ""),
+     ("q", 1, 2, "dec", "어떤 처리 방법인가", "", "framework_mode 값"),
      ("r1", 0, 3, "step", "접수", "02|Orchestrator.step_intake", "일반 프로젝트와 동일"),
      ("r2", 0, 4, "step", "분석: 프레임워크 검출", "03|Orchestrator._check_framework", "하한보다 낮으면 거절 (exit 3)"),
      ("r3", 0, 5, "step", "변환: rewrite, jsp_jakarta", "03|Orchestrator._step_jsp_jakarta", "JDK 21, Jakarta만 적용"),
@@ -259,7 +262,7 @@ _REMEDIATION = (
      ("c", 2, 0, "start", "시작점 C: /api/remediations", "04|RemediationManager.submit", ""),
      ("run", 1, 1, "step", "조치 그래프 실행", "04|run_remediation", "state.next_node부터 시작"),
      ("bb", 1, 2, "step", "baseline_build: 조치 전 빌드", "04|_baseline_build", ""),
-     ("bbx", 2, 2, "bad", "FAILED", "", "not_ready\nbaseline_build_failed"),
+     ("bbx", 2, 2, "bad", "FAILED", "", "not_ready, baseline_build_failed\nexecution_boundary_refused"),
      ("bs", 1, 3, "step", "baseline_scan: 조치 전 IVAS 검사", "04|_baseline_scan", ""),
      ("bsx", 2, 3, "bad", "멈춤", "", "AWAITING_CONFIRMATION\nINCOMPLETE scan_incomplete"),
      ("inv", 1, 4, "step", "inventory: pom 조사", "04|_inventory", ""),
@@ -557,12 +560,12 @@ def linked_pre(text: str, chapters: list[dict], key: str | None) -> str:
 
 
 CSS = """
-:root{--bad:#b42318;--badbg:#fdecea;--ok:#15803d;--okbg:#e8f6ee;--bg:#f6f6f3;--card:#fff;--ink:#1c1f23;--dim:#5f6770;--line:#dcdcd6;--acc:#0f766e;--accbg:#e3f2ef;--hit:#fff4c2;--mk:#ffd75e;
+:root{--bad:#b42318;--badbg:#fdecea;--ok:#15803d;--okbg:#e8f6ee;--bg:#f6f6f3;--card:#fff;--ink:#1c1f23;--dim:#5f6770;--line:#dcdcd6;--acc:#0f766e;--accbg:#e3f2ef;--hit:#fff4c2;--mk:#ffd75e;--mkink:#1c1f23;
 --fl:38%;--mono:"D2Coding",Consolas,"SFMono-Regular",Menlo,monospace}
 @media (prefers-color-scheme:dark){:root{--bad:#f97066;--badbg:#3b1a17;--ok:#4ade80;--okbg:#14301f;--bg:#14161a;--card:#1c1f24;--ink:#e6e8ea;--dim:#9aa3ad;--line:#30353c;
---acc:#5eead4;--accbg:#12332f;--hit:#4a4215;--mk:#8a6d00;--fl:72%}}
+--acc:#5eead4;--accbg:#12332f;--hit:#4a4215;--mk:#8a6d00;--mkink:#fff;--fl:72%}.row.hit,.row:target{--dim:#c9d0d7}}
 *{box-sizing:border-box}[hidden]{display:none!important}
-html{scroll-behavior:smooth;scroll-padding-top:calc(var(--hh,57px) + 52px)}
+html{scroll-padding-top:calc(var(--hh,57px) + 52px)}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif}
 a{color:inherit}code,pre,.node,.no{font-family:var(--mono)}
 code{font-size:.9em;background:var(--accbg);border-radius:3px;padding:0 3px}
@@ -570,7 +573,7 @@ header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px 
 display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 header h1{font-size:17px;margin:0 12px 0 0}header input{flex:1;min-width:200px;max-width:420px;padding:6px 10px;
 border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);font:inherit}
-#qs{color:var(--dim);font-size:13px;min-width:150px}mark{background:var(--mk);color:inherit;border-radius:2px}
+#qs{color:var(--dim);font-size:13px;min-width:150px}mark{background:var(--mk);color:var(--mkink);border-radius:2px}
 .nores{margin:30px 0;color:var(--dim)}body.searching .ov{display:none}
 button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
 button.on{background:var(--acc);border-color:var(--acc);color:var(--card);font-weight:600}
@@ -600,7 +603,7 @@ details.sub>summary{padding-left:26px}
 details.sec[open]>summary{position:sticky;top:var(--hh,57px);z-index:2;background:var(--card);border-bottom:1px solid var(--line);border-radius:8px 8px 0 0}
 .lead{margin:0 14px 10px;padding:8px 12px;background:var(--accbg);border-radius:6px;font-size:13.5px}
 ul.rows{list-style:none;margin:0;padding:0 14px 12px}
-.row{display:grid;grid-template-columns:54px minmax(0,1fr);gap:0 8px;padding:6px 0 6px calc(var(--d)*22px);border-top:1px solid var(--line);
+.row{display:grid;grid-template-columns:70px minmax(0,1fr);gap:0 8px;padding:6px 0 6px calc(var(--d)*22px);border-top:1px solid var(--line);
 background:repeating-linear-gradient(90deg,var(--line) 0 1px,transparent 1px 22px) no-repeat 10px 0/calc(var(--d)*22px - 12px) 100%}
 .row .no{color:var(--dim);font-size:12px;padding-top:2px}.row .desc{grid-column:2;color:var(--dim);font-size:13.5px}
 .desc .d1{color:var(--ink)}.desc .ds{display:block;position:relative;padding-left:12px}
@@ -610,14 +613,47 @@ table.t{border-collapse:collapse;margin:0 14px 12px;font-size:13px}table.t th,ta
 table.t th{background:var(--accbg)}.tw{overflow:auto}.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font:12px var(--mono);margin:8px 0}
 .legend span{color:hsl(var(--h) 55% var(--fl))}
 .fw{overflow:auto}svg.flow{max-width:100%;height:auto;display:block;margin:0 auto}
-.flow text{font-size:13px;fill:var(--ink)}.flow .n text{text-anchor:middle}.flow .tt{font-weight:700}
-.flow .tf{font:10.5px var(--mono);fill:hsl(var(--h) 55% var(--fl))}.flow .tn{font:700 11px var(--mono)}
-.flow .ts{font-size:11.5px;fill:var(--dim)}.flow .n rect,.flow .n polygon{fill:var(--card);stroke:var(--acc);stroke-width:1.4}
+.flow text{font-size:14px;fill:var(--ink)}.flow .n text{text-anchor:middle}.flow .tt{font-weight:700}
+.flow .tf{font:12px var(--mono);fill:hsl(var(--h) 55% var(--fl))}.flow .tn{font:700 12.5px var(--mono)}
+.flow .ts{font-size:12.5px;fill:var(--dim)}.flow .n rect,.flow .n polygon{fill:var(--card);stroke:var(--acc);stroke-width:1.4}
 .flow .dec polygon{fill:var(--accbg)}.flow .start rect{fill:var(--accbg);stroke-width:2.2}
 .flow .bad rect{fill:var(--badbg);stroke:var(--bad)}.flow .ok rect{fill:var(--okbg);stroke:var(--ok)}
 .flow a:hover rect{stroke-width:2.6}.flow path.e{fill:none;stroke:var(--dim);stroke-width:1.4}.ahp{fill:var(--dim)}
-.flow .el{font-size:11.5px;font-weight:700;fill:var(--acc);paint-order:stroke;stroke:var(--card);stroke-width:5px}
+.flow .el{font-size:12.5px;font-weight:700;fill:var(--acc);paint-order:stroke;stroke:var(--card);stroke-width:5px}
+.guide{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--acc);border-radius:8px;margin:0 0 18px;padding:8px 16px;font-size:13.5px}
+.guide summary{cursor:pointer}.guide>summary{font-weight:700;font-size:15px}
+.guide .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 28px}@media (max-width:900px){.guide .cols{grid-template-columns:1fr}}
+.guide b{font-weight:600}.guide ol,.guide ul{margin:2px 0 6px;padding-left:20px}.guide p{margin:6px 0 0}.guide a,p.how a{color:var(--acc)}
+.keys{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:12.5px;color:var(--dim);margin:0 0 10px}
+.keys i{display:inline-block;width:30px;height:16px;margin-right:6px;vertical-align:-3px;border:1.4px solid var(--acc);background:var(--card);border-radius:3px}
+.keys .start{border-width:2.2px;border-radius:9px;background:var(--accbg)}.keys .bad{border-color:var(--bad);border-radius:9px;background:var(--badbg)}
+.keys .ok{border-color:var(--ok);border-radius:9px;background:var(--okbg)}.keys svg{width:32px;height:18px;margin-right:5px;vertical-align:-4px}
+.keys polygon{fill:var(--accbg);stroke:var(--acc);stroke-width:1.4}
 """
+
+# 페이지 맨 위의 안내와 그림의 범례. 바뀌는 값이 없는 HTML이다
+GUIDE = """<details class="guide" id="start" open><summary>처음 보는 분께</summary><div class="cols">
+<div><p><b>이 순서로 읽으면 됩니다</b></p><ol>
+<li><a href="#paths">조건별 경로</a>에서 알고 싶은 실행의 조건을 고릅니다.</li>
+<li>상자를 위에서 아래로 따라가며 어떤 일을 어떤 순서로 하는지 봅니다.</li>
+<li>궁금한 상자를 누릅니다. 호출 표에서 그 함수를 설명하는 행이 열립니다.</li></ol></div>
+<div><p><b>화면마다 보여 주는 것</b></p><ul>
+<li><a href="#paths">조건별 경로</a>: 실행 하나가 지나가는 함수를 순서대로 보여 줍니다.</li>
+<li><a href="#flows">프로젝트 케이스별 흐름도</a>: 갈림길과 멈추는 곳을 그림으로 보여 줍니다.</li>
+<li><a href="#big">두 흐름의 큰 그림</a>: 이관과 취약점 조치를 한 장으로 보여 줍니다.</li>
+<li><a href="#tree">단계별 호출 표</a>: 단계마다 부르는 함수와 하는 일을 적었습니다.</li></ul></div></div>
+<details><summary>자주 나오는 말</summary><ul>
+<li><b>이관</b>: 프로젝트를 JDK 21과 Spring Boot로 옮기는 일입니다. <b>취약점 조치</b>는 취약한 라이브러리의 버전을 올리는 일입니다.</li>
+<li><b>effective pom</b>: 부모 pom과 프로필까지 합쳐서 Maven이 실제로 쓰는 pom입니다.</li>
+<li><b>reactor</b>: Maven이 한 번에 함께 빌드하는 모듈 묶음입니다.</li>
+<li><b>수정 루프</b>: 빌드 오류를 고치고 다시 빌드하기를 되풀이하는 일입니다. 같은 오류를 묶은 것을 <b>케이스</b>라고 합니다.</li>
+<li><b>KB</b>: 케이스마다 고친 방법을 파일로 모아 둔 곳입니다. 다음 프로젝트에서 다시 씁니다.</li>
+<li><b>IVAS</b>: 프로젝트 ZIP을 검사해 취약점을 알려 주는 서버입니다.</li>
+<li><b>exit 3</b>: 거절되거나 중단된 실행의 종료 코드입니다.</li></ul></details>
+<p>프로젝트 전체를 처음 보신다면 <a href="../handover/handover.html">인수인계 안내</a>부터 읽어 보세요.</p></details>"""
+FLOW_KEYS = """<div class="keys"><span><i class="start"></i>시작</span><span><i></i>하는 일</span>
+<span><svg viewBox="0 0 32 18"><polygon points="5,1 27,1 31,9 27,17 5,17 1,9"/></svg>갈림길(조건은 화살표 옆)</span>
+<span><i class="bad"></i>거절되거나 멈춤</span><span><i class="ok"></i>끝</span><span>누를 수 있는 상자에는 파일과 함수 이름이 있습니다</span></div>"""
 
 JS = """
 (function(){
@@ -691,6 +727,8 @@ JS = """
     var d=el.closest?el.closest('details'):null;if(d&&!d.open){d.open=true;moved=true;}
     if(moved)el.scrollIntoView();}
   window.addEventListener('hashchange',reveal);reveal();
+  doc.addEventListener('click',function(e){var a=e.target.closest?e.target.closest('a[href^="#"]'):null;
+    if(a&&a.getAttribute('href')===location.hash)reveal();});
 })();
 """
 
@@ -705,21 +743,21 @@ def render(root: Path) -> str:
          f'<style>{CSS}</style></head><body>',
          '<header><h1>sbmig 코드맵</h1><input id="q" type="search" placeholder="함수, 파일, 설정 이름으로 찾기" '
          'aria-label="호출 표에서 찾기"><span id="qs" role="status"></span>'
-         '<button id="openall" type="button">모두 펼치기</button><button id="closeall" type="button">모두 접기</button></header>',
+         '<button id="openall" type="button">호출 표 모두 펼치기</button><button id="closeall" type="button">모두 접기</button></header>',
          '<svg width="0" height="0" style="position:absolute"><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" '
          'markerWidth="7" markerHeight="7" orient="auto"><path class="ahp" d="M0 0L10 5L0 10z"/></marker></defs></svg>',
-         '<div class="wrap"><nav><b>한눈에</b><a href="#paths">조건별 경로</a><a href="#flows">프로젝트 케이스별 흐름도</a>'
-         '<a href="#big">두 흐름의 큰 그림</a>']
+         '<div class="wrap"><nav><b>한눈에</b><a href="#start">처음 보는 분께</a><a href="#paths">조건별 경로</a><a href="#flows">프로젝트 케이스별 흐름도</a>'
+         '<a href="#big">두 흐름의 큰 그림</a><a href="#tree">단계별 호출 표</a>']
     for ch in chapters:
         o.append(f'<b>{esc(ch["title"])}</b>')
         o.extend(f'<a href="#{s["id"]}">{inline(s["title"])}</a>' for s in ch["sections"]
                  if s["level"] == 2 and "한눈에" not in s["title"])
     o.append('</nav><main><p class="nores" id="nores" hidden>찾은 것이 없습니다. 함수 이름, 파일 경로, 설정 이름의 일부만 넣어도 찾습니다. '
              '낱말을 여러 개 띄어 쓰면 그 낱말이 모두 들어 있는 행만 보여 줍니다.</p><div class="ov">')
+    o.append(GUIDE)
     o.append('<h2 id="paths" style="margin-top:0">조건별 경로 <small>조건을 고르면 그 실행이 지나가는 함수를 순서대로 보여 줍니다</small></h2>')
-    o.append(f'<p class="how">상자마다 <code>파일:함수</code>가 적혀 있고, 누르면 호출 표에서 그 함수를 설명하는 행으로 갑니다. 함수 {len(rows)}개는 '
-             '<code>docs/workflow</code>의 호출 표에서 가져왔습니다. 맨 위 찾기 칸에 낱말을 넣으면 맞는 행만 남습니다. '
-             '<code>/</code>를 누르면 찾기 칸으로 가고, 찾기 칸에서 Enter를 누르면 다음 행으로 가고, Esc를 누르면 찾던 낱말을 지웁니다.</p><div class="tabs">')
+    o.append('<p class="how">상자를 누르면 호출 표에서 그 함수를 설명하는 행으로 갑니다. ▼는 다음 단계이고, 「또는」은 그 가운데 하나로 시작한다는 뜻입니다. '
+             '파일 이름의 색은 <a href="#colors">폴더</a>를 나타냅니다.</p><div class="tabs">')
     on = ' class="on"'
     o.extend(f'<button type="button" data-path="{p["id"]}"{on if i == 1 else ""}>{esc(p["title"])}</button>'
              for i, p in enumerate(paths))
@@ -731,7 +769,7 @@ def render(root: Path) -> str:
             o.append(f'<li class="step{" alt" if st["alt"] else ""}"><div class="label">{esc(st["label"])}</div>'
                      f'{node(st["row"], True)}{note}</li>')
         o.append('</ol></section>')
-    o.append('<h2 id="flows">프로젝트 케이스별 흐름도 <small>함수가 적힌 상자를 누르면 호출 표에서 그 함수를 설명하는 행으로 갑니다</small></h2><div class="tabs">')
+    o.append('<h2 id="flows">프로젝트 케이스별 흐름도 <small>함수가 적힌 상자를 누르면 호출 표에서 그 함수를 설명하는 행으로 갑니다</small></h2>' + FLOW_KEYS + '<div class="tabs">')
     o.extend(f'<button type="button" data-flow="{f[0]}"{on if i == 0 else ""}>{esc(f[1])}</button>' for i, f in enumerate(FLOWS))
     o.append('</div>')
     missing: list[str] = []
@@ -741,7 +779,13 @@ def render(root: Path) -> str:
     if missing:
         raise SystemExit("codemap: no call-table row for: " + ", ".join(sorted(set(missing))))
     o.append('<h2 id="big">두 흐름의 큰 그림</h2>' f'<pre>{esc(big_picture(root))}</pre>')
-    o.append('<div class="legend">' + "".join(f'<span style="--h:{hue(a + "/x")}">{esc(a)}</span>' for a in areas) + '</div></div>')
+    o.append(f'<h2 id="tree">단계별 호출 표 <small>절을 누르면 그 단계가 부르는 함수가 순서대로 나옵니다</small></h2>'
+             f'<p class="how">행은 모두 {len(rows)}개입니다. 번호는 부르는 순서이고, 들여 쓴 행은 대개 바로 위 함수가 안에서 부르는 함수이고, 이어서 부르는 함수일 때도 있습니다. '
+             '설명의 첫 문장은 그 함수가 하는 일이고, 뒤 문장은 조건과 예외입니다. 장마다 맨 앞에 있는 흐름 그림에서는 밑줄 있는 이름을 눌러 그 행으로 갈 수 있습니다.</p>'
+             '<p class="how">찾기 칸에 낱말을 넣으면 맞는 행만 남습니다. <code>/</code>를 누르면 찾기 칸으로 가고, Enter는 다음 행, '
+             'Shift+Enter는 앞 행, Esc는 지우기입니다.</p>')
+    o.append('<p class="how" id="colors">파일 이름의 색은 아래처럼 폴더를 나타냅니다.</p><div class="legend">'
+             + "".join(f'<span style="--h:{hue(a + "/x")}">{esc(a)}</span>' for a in areas) + '</div></div>')
     for ch in chapters:
         o.append(f'<h2 class="ch" id="c-{ch["key"]}">{esc(ch["title"])} <small>docs/workflow/{esc(ch["file"])}</small></h2>')
         if ch["glance"]:

@@ -104,7 +104,7 @@
 |---|---|---|---|
 | 1 | `Orchestrator.step_remediation` | `sbmig/loop/orchestrator.py` | 조치만 하는 실행의 조치 단계입니다. 빌드할 대상과 빼고 빌드할 pom을 정하고 `chain.run_only`를 부릅니다. 조치 상태가 `SUCCEEDED`일 때만 실행이 성공입니다. |
 | 1.1 | `Orchestrator._remediation_scope` | `sbmig/loop/orchestrator.py` | 어떤 폴더를 빌드하고 어떤 pom을 뺄지 정합니다. 맨 위에 `pom.xml`이 있으면 루트에서 한 번 빌드하면 되므로 빈 목록 둘을 돌려줍니다. 없으면 이관이 고르는 것과 같은 대상을 씁니다. |
-| 1.1.1 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 루트 pom이 없는 프로젝트에서 이관이 만들 루트 pom을 미리 계획합니다. 계획의 `modules`가 빌드 대상이 되고, `pom_only`와 `excluded`가 뺄 pom이 됩니다. 프로필 안에서만 나열된 모듈도 `modules`에 들어 있습니다. 좌표가 같아 루트 pom에 넣지 않은 pom(`profile_skipped`)의 폴더도 빌드 대상입니다. |
+| 1.1.1 | `plan_aggregator` | `sbmig/analyze/aggregator.py` | 루트 pom이 없는 프로젝트에서 이관이 만들 루트 pom을 미리 계획합니다. 계획의 `modules`가 빌드 대상이 되고, `pom_only`와 `excluded`가 뺄 pom이 됩니다. 프로필 안에서만 나열된 모듈과 `<parent>`로만 이어진 pom의 폴더도 `modules`에 들어 있습니다. 좌표가 같아 루트 pom에 넣지 않은 pom(`profile_skipped`)의 폴더도 빌드 대상입니다. |
 | 1.1.2 | `Orchestrator._remediation_unlisted` | `sbmig/loop/orchestrator.py` | 루트 pom 계획이 나오지 않는 프로젝트(따로 사는 서비스들)의 빌드 대상을 정합니다. 어떤 `<modules>`에도 들어 있지 않은 pom의 폴더를 대상으로 삼습니다. |
 | 1.2 | `Orchestrator._remediation_source` | `sbmig/loop/orchestrator.py` | 조치에 넘길 원본을 정합니다. 올린 ZIP을 그대로 넘기고, ZIP이 아니면 프로젝트 폴더를 넘깁니다. |
 | 2 | `run_only` | `sbmig/remediations/chain.py` | 이관 없이 조치만 돌리는 시작 함수입니다. 이미 있는 상태, 준비, 점유를 차례로 보고 `_start_only`를 부릅니다. 준비가 안 됐으면 `RemediationNotReady`를 던지고, 그 밖의 예외는 던지지 않습니다. |
@@ -218,6 +218,7 @@ None입니다. 고른 JDK는 상태에 저장하고, 조치 전 빌드와 모든
 | 1 | `_baseline_build` | `sbmig/remediations/graph.py` | 아무것도 고치지 않은 프로젝트가 빌드되는지 먼저 확인하는 노드입니다. 준비 상태, 실행 경계, 복사, 빌드를 차례로 처리합니다. 빌드가 통과하면 `baseline_scan`으로 갑니다. |
 | 1.1 | `ServerMaven.readiness` | `sbmig/remediations/maven.py` | 서버에서 Maven 빌드를 할 수 있는 상태인지 점검합니다. `build.mvn`이 `mvnw`가 아닌지, Maven이 도는지, JDK가 `build.require_java_major`(기본 21)인지, `build.extra_args`에 쓸 수 없는 인자가 없는지 봅니다. settings.xml이 있고 읽히는지, 승인된 저장소 호스트가 있는지도 봅니다. 문제가 있으면 FAILED `not_ready`로 끝납니다. |
 | 1.2 | `check_boundary` | `sbmig/remediations/intake.py` | 프로젝트 안에 서버의 Maven 실행 제한을 벗어나게 하는 것이 있는지 찾습니다. 아무것도 실행하지 않고 `.mvn/` 설정, `mvnw`, 승인되지 않은 저장소, 링크, 읽을 수 없는 pom을 봅니다. 읽을 수 없는 pom이라도 빌드 대상에서 모듈이나 부모로 닿지 않으면 `ignore`로 적고 넘어갑니다. `refuse`가 하나라도 있으면 FAILED `execution_boundary_refused`로 끝납니다. |
+| 1.2.1 | `_check_pom` | `sbmig/remediations/intake.py` | pom 하나에 적힌 라이브러리 저장소와 플러그인 저장소가 승인된 곳인지 확인합니다. 승인된 호스트는 `remediation.allowed_repository_hosts`이고, 비어 있으면 서버 settings.xml의 호스트입니다. 승인되지 않은 저장소가 있으면 `remediation.foreign_repository`를 따릅니다. `refuse`(기본)면 조치를 거부하고, `ignore`면 기록만 하고 계속합니다. 배포 주소(`distributionManagement`)는 보지 않습니다. |
 | 1.3 | `copy_tree` | `sbmig/remediations/intake.py` | `accepted/`에서 manifest에 있는 파일만 `baseline/tree/`로 복사합니다. 빌드를 사본에서 돌려 `accepted/`에 `target/`이 생기지 않게 하려는 것입니다. |
 | 1.4 | `ServerMaven.package` | `sbmig/remediations/maven.py` | 빌드 대상마다 `mvn clean package -Dmaven.test.skip=true`를 돌립니다. 종료 코드가 0이고 로그에 BUILD SUCCESS가 있어야 통과입니다. 대상 하나가 실패하면 거기서 멈춥니다. |
 | 1.4.1 | `ServerMaven.target_runs` | `sbmig/remediations/maven.py` | 대상마다 어느 폴더에서 어떤 인자로 빌드할지 정합니다. 대상이 없으면 루트에서 한 번 돌립니다. 대상이 루트의 `<modules>`에 있으면 `-pl <대상> -am`으로, 아니면 그 폴더 안에서 돌립니다. 이관과 같은 규칙입니다. |
@@ -758,7 +759,7 @@ SUCCEEDED로 끝나려면 다음 조건을 모두 만족해야 합니다. 조치
 | 사유 | 어디서 | 운영자가 할 일 |
 |---|---|---|
 | `not_ready` | 3절, 4절, 6절 | readiness의 `missing`에 나온 것을 채웁니다. IVAS 설정 세 값, JDK, Maven, settings.xml, 승인된 저장소 호스트가 나올 수 있고, 시작점 C에서는 `remediation.trusted_projects`도 나올 수 있습니다. |
-| `execution_boundary_refused` | 6절 | `state.boundary`의 `code`를 보고 프로젝트를 고치거나 설정을 바꿉니다. |
+| `execution_boundary_refused` | 6절 | `state.boundary`의 `code`를 보고 프로젝트를 고치거나 설정을 바꿉니다. 승인되지 않은 저장소면 `code`가 `foreign_repository`나 `foreign_plugin_repository`입니다. |
 | `baseline_build_failed` | 6절 | `baseline/build.log`를 봅니다. 조치는 올린 그대로 빌드되는 프로젝트만 고칩니다. |
 | `scan_incomplete` | 7절, 8절, 18절 | `scans/<라벨>.json`의 `incomplete_reasons`를 보고 다시 돌립니다. |
 | `upload_uncertain` | 7절, 18절 | 위 표의 AWAITING_CONFIRMATION 줄대로 처리합니다. |

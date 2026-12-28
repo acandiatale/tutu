@@ -17379,3 +17379,44 @@ the like still joins; a folder with a file Maven never packages beside the pom (
 to build and joins; a pom that makes its artifact without files of its own and without a dependency on a module of
 the application (an assembly of outside libraries) is left out like any pom-only folder; an EAR that depends on the
 application's WAR is linked by that dependency as before.
+
+## v2.1z-fn — the hand-over package: one document as md, page and slides; the code map brought up to date
+
+Nothing under `sbmig/` changes. The step adds documents, two generators and one test file.
+
+| File | What it is | How it is made |
+|---|---|---|
+| `docs/handover/HANDOVER.md` | the source: the entry document for a developer who takes the project over (Korean, 합니다체) | written by hand |
+| `docs/handover/handover.html` | the same text as one self-contained page (no network request, light and dark, side navigation, find box, flow blocks drawn as step diagrams) | `python scripts/handbook/build_handover.py` (standard library only; `--check` exits 1 when the page is not current; `--src` / `--out` for another file) |
+| `docs/handover/handover.pptx` | the same content as slides with speaker notes, in the look of `docs/migration-agent/migration-agent.pptx` | `scripts/handbook/build_handover_deck.js` (node + `pptxgenjs`; commands in `scripts/handbook/README.md`) |
+
+**The markdown subset of `HANDOVER.md`.** The generator accepts only this and stops with the line number otherwise: one
+`# ` title; sections `## N. 제목` numbered without a gap; `### ` below; paragraphs; `-` and `1.` lists of two levels; pipe
+tables (no `|` inside a cell); fenced blocks `powershell`, `bash`, `text`, `yaml`, `python`; a fenced block `flow` whose
+lines are `단계 이름 | 하는 일 | 코드 위치` (the third field is optional, several places separated by `, `); a blockquote that
+starts with `**주의**`, `**참고**` or `**먼저**` (a callout); inline code, bold and relative links. Raw HTML, images,
+footnotes and absolute links are refused.
+
+**`tests/docs/test_handover.py`.** The page equals a fresh build; every relative link of the md resolves; every
+repository path in backticks exists; every flow line has two or three fields; the md stays within 650 lines and 60,000
+bytes; the generator refuses what is outside the subset. After an edit of the md: rebuild the page, run `tests/docs`.
+The deck is not generated from the md: a change of fact in the md is carried into `build_handover_deck.js` by hand.
+
+**The code map.** `docs/workflow/*.md` gained 24 rows for steps the call tables did not name (a tree without a top pom:
+the plan, the pom-only question and the join through `<parent>`; poms no `<modules>` lists; a `.gitignore` that is not
+UTF-8; the repository boundary check of the remediation; the package of the generated start class; steps of the fix
+loop and of the framework flows), and rows that no longer matched the code were corrected. A new row sits under the
+function that calls it; where the page says an indented row is called by the row above it, older rows may only follow
+it. `scripts/codemap/build_codemap.py` adds a collapsible guide block for a first-time reader, a key for the shapes and
+colours of the flow charts and a caption for the folder colours. `tests/docs/test_codemap.py` allows exactly one link
+out of the page (`../handover/handover.html`).
+
+No fixture: no run behaviour changes.
+
+Verification: the reviewer of the md typed its day 2 commands (server, upload, a run that ends with exit 2 and the
+files the document lists) and proved the day 3 claim with an equivalent run (exit 0, build ok, one script); the
+reviewer of the code map opened every condition path and flow chart and checked every added row against its function.
+Not verified: the PowerShell block, the page and the deck on Windows, `scripts/e2e.sh` itself.
+
+Not in this step: the fallback of the e2e scripts to a JDK path of one developer PC when `JAVA21_HOME` / `JAVA8_HOME`
+is unset (the document tells the reader to pass both); a generated deck.

@@ -104,12 +104,14 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 | 2.4 | `DecisionEngine.decide` | `sbmig/triage/decide.py` | 케이스를 시도할지, 차단할지, 사람에게 넘길지 정해 SCRIPT / BLOCKED / ESCALATE로 돌려줍니다. 이미 차단된 케이스인지, 사람이 고정한 차단인지, 저장소 전송 실패인지를 먼저 봅니다. 그다음 다시 쓸 저장된 스크립트가 있는지 보고, 프로젝트에서 고칠 수 없는 오류인지(`classify_blocked`와 `loop.blocked_policy`) 봅니다. 마지막으로 LLM을 쓸 수 있는지, 한도와 예산이 남았는지 확인합니다. |
 | 2.4.1 | `classify_blocked` | `sbmig/triage/blocked.py` | 프로젝트 안에서는 고칠 수 없어 보이는 오류인지 판단하고 그 사유를 정합니다. javax API, API 비호환, 아티팩트 없음, 플러그인, 저장소, 파일 잠금, reactor 중복 등이 사유입니다. `_block_needs_owner`도 이 함수를 부르고, `_register_blocked`는 이미 만들어진 후보를 받습니다. |
 | 2.5 | `plan_script_step` | `sbmig/triage/scripts.py` | 이 케이스에 다음으로 무엇을 해 볼지 정합니다. 이번 실행이 다른 위치에서 같은 케이스를 해결했으면 그 버전을 먼저 다시 실행합니다. 그다음은 아직 돌리지 않은 저장된 스크립트(`script.reuse_versions`), 앞 스크립트를 고쳐 쓰는 보강(augment), 새로 묻는 신규(new) 순서입니다. 한도에 닿으면 mode가 None입니다. |
-| 2.6 | `BuildFixLoop._owner_cause` | `sbmig/loop/fixloop.py` | 소유팀이 결정해야 한다고 차단된 케이스와 원인이 같은지 봅니다. 오류가 난 파일이나 아티팩트가 같으면 LLM에 묻지 않고 같은 사유로 차단합니다. |
-| 2.7 | `BuildFixLoop._framework_javax_block` | `sbmig/loop/fixloop.py` | 프레임워크 프로젝트에서 javax를 쓰는 라이브러리가 프레임워크 자신이면 바로 차단합니다. 프로젝트 안에서는 고칠 수 없기 때문입니다. 03 문서에서 설명합니다. |
-| 2.8 | `BuildFixLoop._pre_try_for` | `sbmig/loop/fixloop.py` | LLM에 묻기 전에 sbmig가 스스로 고쳐 볼 방법(사전 시도)이 있는지 고릅니다. 4절에서 설명합니다. |
-| 2.9 | `BuildFixLoop._deferral` | `sbmig/loop/fixloop.py` | 이 케이스를 다음 빌드까지 미룰지 정합니다. 이번 라운드에서 앞 케이스가 이미 오류 파일 전부나 그 모듈의 pom을 고쳤으면, 다시 빌드했을 때 오류가 사라질 수 있어서 미룹니다. 미룬 것은 시도로 세지 않습니다. |
-| 2.10 | `BuildFixLoop._register_blocked` | `sbmig/loop/fixloop.py` | BLOCKED로 결정된 오류를 차단 항목으로 등록합니다. 일부 오류만 차단되면 나머지 오류로 다시 결정합니다(최대 4번). 9절에서 설명합니다. |
-| 2.11 | `BuildFixLoop._script_attempt` | `sbmig/loop/fixloop.py` | SCRIPT로 결정된 케이스에 수정을 시도합니다. 한 라운드에서 케이스마다 한 번만 합니다. 5절에서 설명합니다. |
+| 2.6 | `BuildFixLoop._stored_not_for` | `sbmig/loop/fixloop.py` | 저장된 스크립트를 이 케이스에 쓰면 안 되는지 봅니다. `web.xml` 등록을 옮긴 클래스에서 javax 라이브러리 때문에 난 오류가 그렇습니다. 그런 스크립트에는 다른 실행의 저장소와 `web.xml`에서만 맞는 이유가 적혀 있기 때문입니다. |
+| 2.7 | `BuildFixLoop._decide_without_stored` | `sbmig/loop/fixloop.py` | 저장된 스크립트가 없는 것으로 보고 결정과 시도 방식을 다시 정합니다. 차단 정책과 한도는 그대로 적용합니다. 스크립트는 지우지 않고, 쓰지 않은 이유를 저널 `script_reuse_skipped`에 남깁니다. |
+| 2.8 | `BuildFixLoop._owner_cause` | `sbmig/loop/fixloop.py` | 소유팀이 결정해야 한다고 차단된 케이스와 원인이 같은지 봅니다. 오류가 난 파일이나 아티팩트가 같으면 LLM에 묻지 않고 같은 사유로 차단합니다. |
+| 2.9 | `BuildFixLoop._framework_javax_block` | `sbmig/loop/fixloop.py` | 프레임워크 프로젝트에서 javax를 쓰는 라이브러리가 프레임워크 자신이면 바로 차단합니다. 프로젝트 안에서는 고칠 수 없기 때문입니다. 03 문서에서 설명합니다. |
+| 2.10 | `BuildFixLoop._pre_try_for` | `sbmig/loop/fixloop.py` | LLM에 묻기 전에 sbmig가 스스로 고쳐 볼 방법(사전 시도)이 있는지 고릅니다. 4절에서 설명합니다. |
+| 2.11 | `BuildFixLoop._deferral` | `sbmig/loop/fixloop.py` | 이 케이스를 다음 빌드까지 미룰지 정합니다. 이번 라운드에서 앞 케이스가 이미 오류 파일 전부나 그 모듈의 pom을 고쳤으면, 다시 빌드했을 때 오류가 사라질 수 있어서 미룹니다. 미룬 것은 시도로 세지 않습니다. |
+| 2.12 | `BuildFixLoop._register_blocked` | `sbmig/loop/fixloop.py` | BLOCKED로 결정된 오류를 차단 항목으로 등록합니다. 일부 오류만 차단되면 나머지 오류로 다시 결정합니다(최대 4번). 9절에서 설명합니다. |
+| 2.13 | `BuildFixLoop._script_attempt` | `sbmig/loop/fixloop.py` | SCRIPT로 결정된 케이스에 수정을 시도합니다. 한 라운드에서 케이스마다 한 번만 합니다. 5절에서 설명합니다. |
 
 결정의 종류(`DecisionKind`)는 네 가지입니다. SCRIPT는 고쳐 보는 것이고, BLOCKED는 차단해서 인수인계로 넘기는 것입니다. SKIP은 가려졌거나 미룬 경우이고, ESCALATE는 케이스 id가 없어 사람에게 넘기는 경우입니다.
 결정마다 저널 `decision`이 한 줄 남습니다.
@@ -128,7 +130,8 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 | 4 | `BuildFixLoop._resources_attempt` | `sbmig/loop/fixloop.py` | 리소스 필터링 때문에 바이너리 파일이 깨진 경우를 고칩니다. 그 확장자를 `<nonFilteredFileExtensions>`에 더합니다. |
 | 5 | `BuildFixLoop._bundled_attempt` | `sbmig/loop/fixloop.py` | 없다고 나온 패키지가 프로젝트에 동봉된 jar 안에 있으면 그 jar를 연결합니다. 저장소에 있는 좌표면 일반 의존성으로 넣고, 아니면 `<모듈>/lib/<이름>`에 두고 system scope로 넣습니다. |
 | 5.1 | `BuildFixLoop._bundled_unreachable` | `sbmig/loop/fixloop.py` | jar를 찾으려고 물어본 저장소가 응답하지 않은 경우를 가려냅니다. jar가 없는 것이 아니라 저장소에 문제가 있는 것이므로 `repository_unreachable`로 차단합니다. |
-| 6 | `BuildFixLoop._jakarta_attempt` | `sbmig/loop/fixloop.py` | javax 시절의 의존성을 jakarta를 지원하는 빌드로 바꿉니다. 근거로는 `jakarta_api_floors.yml`과 jar에서 직접 읽은 사실만 씁니다. |
+| 6 | `BuildFixLoop._jakarta_attempt` | `sbmig/loop/fixloop.py` | javax 시절의 의존성을 jakarta를 지원하는 빌드로 바꿉니다. 근거로는 `jakarta_api_floors.yml`과 jar에서 직접 읽은 사실만 씁니다. 프로젝트가 쓰는 클래스가 들어 있는 빌드만 고릅니다. 쓰는 클래스를 알 수 없으면 바꾼 뒤 다음 빌드로 확인합니다(8절의 `_jakarta_lost`). |
+| 6.1 | `BuildFixLoop._registration_library` | `sbmig/loop/fixloop.py` | `web.xml` 등록을 옮긴 클래스에서 오류가 났을 때, 그 줄이 쓰는 javax.servlet 라이브러리를 찾습니다. 이런 오류는 문구에 javax가 나오지 않을 수 있어서, 문구 대신 jar 안의 클래스 파일을 보고 판단합니다. |
 | 7 | `BuildFixLoop._pre_attempt` | `sbmig/loop/fixloop.py` | 모든 사전 시도가 거치는 공통 순서를 실행합니다. 시도를 기록하고, `_apply_edits`로 적용해 커밋하고(커밋 `fix(<source>): <cluster id>`), 다음 빌드에서 평가받도록 대기 목록에 넣습니다. |
 
 사전 시도가 일부만 해결하고 끝났으면(partial) 다음 시도를 하기 전에 되돌리지 않습니다(`_kept_partial`).
@@ -208,6 +211,7 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 | 1.3 | `_new_in_files` | `sbmig/loop/fixloop.py` | 시도가 바꾼 파일에 새로 생긴 오류가 있는지 찾습니다. |
 | 1.4 | `BuildFixLoop._uncovered_stage` | `sbmig/loop/fixloop.py` | 전에는 가려져 있다가 이제 보이게 된 오류를 가려냅니다. pom을 고쳐 빌드가 다음 단계로 넘어가면서 처음 보인 오류는 시도가 나쁘게 만든 것으로 보지 않습니다. |
 | 1.5 | `BuildFixLoop._trade_back_of` | `sbmig/loop/fixloop.py` | 다른 케이스가 고쳐 둔 줄을 이 시도가 되돌려서 그 오류가 다시 생겼는지 봅니다. diff의 줄을 비교해 판단하며, 어떻게 처리할지는 `loop.trade_back`(기본값은 observe)으로 정합니다. |
+| 1.6 | `BuildFixLoop._jakarta_lost` | `sbmig/loop/fixloop.py` | 쓰는 클래스를 모르고 jakarta 빌드로 바꾼 시도 때문에 클래스가 없어졌는지 봅니다. 이전 jar에 있던 패키지나 클래스를 찾지 못한다는 새 오류가 나면 그 시도를 되돌립니다. 그 빌드는 다시 쓰지 않습니다. |
 | 2 | `Workspace.revert_to` | `sbmig/core/workspace.py` | 상황을 나쁘게 만든 시도를 커밋째로 되돌립니다. `loop.revert_on_regression`(true)이 켜져 있으면, 마지막 커밋(HEAD)부터 이어진 악화 커밋 묶음을 reset합니다. 구조적 악화와 trade-back은 뒤에 다른 커밋이 있어도 `git revert`로 되돌립니다. 되돌린 시도의 결과는 `reverted`가 됩니다. |
 | 3 | `BuildFixLoop._settle_trade_backs` | `sbmig/loop/fixloop.py` | 한 케이스의 시도가 다른 케이스의 해결을 되돌린 일(trade-back)을 케이스 쌍마다 셉니다. 저널 `trade_back`을 남깁니다. |
 | 4 | `BuildFixLoop._rollback_unhelpful` | `sbmig/loop/fixloop.py` | 루프가 끝날 때 도움이 되지 않은 시도를 정리합니다. 케이스마다 마지막 시도가 no_change나 inconclusive면 되돌리고, partial이면 남깁니다. |

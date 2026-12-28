@@ -119,3 +119,16 @@ and keep `tests/docs` green.
   the syntax tree without docstrings with HEAD's. The page's comments and `config/*.yml` comments follow the same
   wording; `deploy/` comments were left as they are (the company keeps hand-filled copies of the manifests). Prompt
   `.md` files, tests and `coding/` stay English.
+
+### The hand-over document is one source in three forms (2026-12-28, v2.1z-fn).
+- `docs/handover/HANDOVER.md` is written by hand in a small markdown subset. `docs/handover/handover.html` is generated
+  from it (`scripts/handbook/build_handover.py`; `tests/docs/test_handover.py` checks that the page is current and
+  that links and paths exist). `docs/handover/handover.pptx` is built by its own script and holds its facts a second
+  time.
+- After an edit of the md: rebuild the page, run `tests/docs`, and carry a changed fact into
+  `scripts/handbook/build_handover_deck.js`.
+- What the review of the first version found, worth remembering for any entry document. An order written from the
+  documents was wrong in two places where the code was right (the report is written after the remediation; the
+  remediation loop goes back to the library list). The exit-code table was wrong for the cases nobody types on
+  purpose. Commands that worked for the writer depended on the writer's shell (`JAVA21_HOME`, the report language).
+  A reviewer who types the commands in a fresh shell finds these; a reader of the text does not.

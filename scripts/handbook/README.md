@@ -1,11 +1,13 @@
 # scripts/handbook — 제출 문서 생성 스크립트
 
-현행(v2) 제출물 두 가지를 다시 만드는 스크립트만 남아 있습니다.
+현행(v2) 제출물과 인수인계 문서를 다시 만드는 스크립트만 남아 있습니다.
 
 | 스크립트 | 만드는 파일 | 필요한 것 |
 |---|---|---|
 | `build_migration_agent_deck.js` + `steps/` | `docs/migration-agent/migration-agent.pptx` (흐름 안내 덱) | node + `pptxgenjs` (`node_modules/`) |
 | `build_kb_map.py` + `vendor/mermaid.min.js` | `docs/kb-map/index.html` (KB 데이터 지도, 한 파일) | 저장소 venv 파이썬 |
+| `build_handover.py` | `docs/handover/handover.html` (인수인계 문서, 한 파일) | 저장소 venv 파이썬 (표준 라이브러리만) |
+| `build_handover_deck.js` | `docs/handover/handover.pptx` (인수인계 발표 자료) | node + `pptxgenjs` (`node_modules/`) |
 
 ## 흐름 안내 덱 (`docs/migration-agent/migration-agent.pptx`)
 
@@ -74,4 +76,41 @@ LibreOffice 는 굵은 글씨의 이모지(✅ ❌)를 빈 네모로 그리므�
 ```bash
 .venv/bin/python scripts/handbook/build_kb_map.py            # vendor 의 Mermaid 사용
 .venv/bin/python scripts/handbook/build_kb_map.py <mermaid.min.js>   # vendor 를 새 버전으로 바꾸면서
+```
+
+## 인수인계 문서 페이지 (`docs/handover/handover.html`)
+
+`docs/handover/HANDOVER.md` 가 원본이고, `build_handover.py` 가 인터넷 없이 더블클릭으로 열리는 한 파일로 만듭니다. 색과 글꼴은
+코드맵(`docs/workflow/codemap.html`)과 같습니다. 원본을 고친 뒤 다시 실행하고 `tests/docs/test_handover.py` 를 돌리십시오.
+
+```bash
+.venv/bin/python scripts/handbook/build_handover.py            # 페이지 만들기
+.venv/bin/python scripts/handbook/build_handover.py --check    # 페이지가 원본과 다르면 종료 코드 1
+.venv/bin/python scripts/handbook/build_handover.py --src <md> --out <html>   # 다른 파일로 시험해 보기
+```
+
+원본에는 정해진 문법만 쓸 수 있습니다. 그 밖의 문법을 만나면 줄 번호를 알리고 멈춥니다.
+
+- 제목은 `# ` 하나, 절은 `## 1. 제목` 처럼 1부터 이어지는 번호, 그 아래는 `### ` 까지입니다.
+- 문단, 두 단계까지의 `-` / `1.` 목록, 표(칸 안에 `|` 를 쓸 수 없음), `**굵게**`, 백틱 코드, `[글](상대 경로)` 를 씁니다.
+- 코드 블록에는 `powershell`, `bash`, `text`, `yaml`, `python` 중 하나를 적습니다.
+- `flow` 블록은 한 줄이 한 단계입니다(`이름 | 하는 일 | 코드 위치`). 코드 위치는 빼도 되고, 여러 개면 쉼표로 나눕니다.
+- 인용 블록은 `**주의**`, `**참고**`, `**먼저**` 중 하나로 시작합니다. 제목 바로 아래의 소개 글만 예외입니다.
+
+## 인수인계 발표 자료 (`docs/handover/handover.pptx`)
+
+`docs/handover/HANDOVER.md` 를 새로 온 개발자에게 30분쯤 설명할 때 쓰는 20장짜리 덱입니다. `build_handover_deck.js` 한 파일이 만듭니다.
+슬라이드와 발표자 노트에는 `HANDOVER.md` 에 있는 내용만 씁니다. 원본을 고치면 같은 내용의 쪽도 함께 고치십시오(자동으로 바뀌지 않습니다).
+흐름 안내 덱과 같은 모양이고, 그림과 차트는 모두 파워포인트에서 고칠 수 있습니다. 코드 이름은 Consolas 로 씁니다.
+
+`SK` 와 `B` 는 위의 「다시 만들고 확인하기」와 같습니다. 만든 뒤에는 쪽마다 JPG 를 열어 넘친 글과 어긋난 선을 찾습니다.
+
+```bash
+(cd scripts/handbook && NODE_PATH=$PWD/node_modules APPLY_THEME_JS=$SK/scripts/apply_theme.js \
+  ../../.venv/bin/python ../bounded.py --file-mb 128 --seconds 600 --tmp-mb 1024 -- \
+  node build_handover_deck.js ../../docs/handover/handover.pptx)
+$B .venv/bin/python $SK/scripts/office/validate.py docs/handover/handover.pptx
+mkdir -p out/scratch/deck/handover
+$B .venv/bin/python $SK/scripts/office/soffice.py --headless --convert-to pdf --outdir out/scratch/deck/handover docs/handover/handover.pptx
+$B pdftoppm -r 110 -jpeg out/scratch/deck/handover/handover.pdf out/scratch/deck/handover/handover
 ```
