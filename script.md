@@ -171,3 +171,14 @@ kubectl get nodes -o custom-columns="NODE:.metadata.name,CPU:.status.allocatable
 kubectl get pods -A --field-selector=status.phase=Running -o custom-columns="NS:.metadata.namespace,POD:.metadata.name,NODE:.spec.nodeName,CPU:.spec.containers[*].resources.requests.cpu"
 kubectl describe node <워커 노드 이름>
 ```
+
+## 19. 수정 루프가 넣은 의존성을 저장소가 「없다」고 할 때 그 좌표가 어느 pom에 적혀 있는지
+
+수정 루프의 LLM이 넣은 의존성 때문에 빌드가 `artifact not found`로 실패할 때 실행한다. 「package … does not exist」 오류가 나면 sbmig는 프로젝트의 부모 체인이 버전을 관리하는 아티팩트 가운데, groupId가 그 패키지 이름의 앞부분과 같은 것들의 이름을 LLM에게 알려 준다. LLM은 그 가운데 하나를 버전 없이 넣고, 버전은 그 관리 항목의 값이 된다. 그래서 그 좌표는 어느 pom의 `<dependencyManagement>`에 적혀 있다. 그 pom을 찾는다.
+
+`<아티팩트 이름>`을 찾을 artifactId로 바꾼다. 첫 명령은 Maven 로컬 저장소의 pom 가운데 그 이름이 든 파일의 경로다. 여기 나온 pom이 부모나 BOM으로 물려 들어온 것이다. `sbmig.log`의 mvn 줄에 `-Dmaven.repo.local=`이 있으면 저장소 폴더를 그 값으로 바꾼다. 둘째 명령은 올린 프로젝트의 pom 가운데 그 이름이 든 파일이다. `<프로젝트 폴더>`를 압축을 푼 프로젝트 폴더로 바꾼다. 둘 다 아무것도 나오지 않으면 그 이름은 LLM이 패키지 이름에서 지어낸 것이다.
+
+```powershell
+Get-ChildItem -Path "$env:USERPROFILE\.m2\repository" -Recurse -Filter *.pom | Select-String -Pattern "<아티팩트 이름>" -List | ForEach-Object { $_.Path }
+Get-ChildItem -Path "<프로젝트 폴더>" -Recurse -Filter pom.xml | Select-String -Pattern "<아티팩트 이름>" -List | ForEach-Object { $_.Path }
+```
