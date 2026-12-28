@@ -634,6 +634,7 @@ class Orchestrator:
         self._bean_java_conv_pins: dict[str, set[str]] = {}    # 전환이 원본 그대로 옮겼다고 알린 빈(XML 경로 -> 이름)
         self._convert_rules: Any = None                    # 전환에 쓴 규칙. 옮겨 쓰기 단계가 다시 쓴다
         self._convert_options: Any = None                  # 전환에 쓴 ConvertOptions
+        self._convert_strays: Optional[tuple[str, ...]] = None  # 전환이 읽지 않을 모듈 복사본 폴더. 아직 안 찾았으면 None
         self._convert_view: Optional[Path] = None          # 남겨 둔 as-is 사본 폴더(convert/asis)
         self._review_commit_pre: str | None = None          # 구조 검토 커밋 직전의 HEAD
         self._review_guide_source = ""                     # 구조 검토 안내를 쓴 쪽, "llm" 또는 "sbmig"
@@ -677,7 +678,7 @@ class Orchestrator:
         self._flow = FLOW_FULL                 # 현재 실행 방식(full 또는 remediation). _run_guard가 정한다
         self._framework_mode = ""              # 사내 프레임워크 처리 방법(reduced, convert, upgrade). _run_guard가 정한다
         self._framework_mode_chosen = False    # 이번 실행이 처리 방법을 직접 골랐는지. _run_guard가 정한다
-        self._convert_names_from = ""          # 전환 이름을 가져온 곳(root pom, top pom <경로>, convert.package_root)
+        self._convert_names_from = ""          # 전환 이름을 가져온 곳(root pom, top pom <경로>, top poms <경로들>, convert.package_root)
         self._convert_pom_only: list[str] = []  # 전환이 이름을 고를 때 pom만 있어 뺀 최상위 pom
         self._convert_candidates = 0           # 이름은 프레임워크 파일 같지만 읽지 못한 파일 수
         self._upgrade_pending: Any = None      # 접수에서 정한 프레임워크 업그레이드(sbmig.loop.upgrade.PendingUpgrade)
@@ -902,6 +903,7 @@ class Orchestrator:
         self._bean_java_accounted = {}
         self._bean_java_conv_pins = {}
         self._convert_rules = self._convert_options = None
+        self._convert_strays = None
         self._convert_view = None
         self._packaging = None
         self._packaging_asis = None
@@ -1531,7 +1533,7 @@ class Orchestrator:
                 return self._convert_skipped(report, None, fw_name, candidates=candidates, reason=cv.SKIP_CARRY_OFF)
             log.info("접수: 사내 규정 전환 - 서비스 XML과 SQL 파일이 없지만 전환함 (convert.force: %s)", policy)
         overlay = dict(ccfg.overlay())
-        names, problem, names_source = cv.read_names(self.ws)
+        names, problem, names_source = cv.read_names(self.ws, planned=not ccfg.package_root.strip())
         if names is not None:
             # 루트 pom의 groupId가 패키지 앞부분이다. 도메인은 groupId에 이미 들어 있다
             from sbmig.fwconvert.naming import camel
@@ -1582,7 +1584,7 @@ class Orchestrator:
             java_version=str(getattr(target, "java_version", "21") or "21"),
             boot_version=str(getattr(target, "spring_boot_version", "") or ""), group_id=group_id,
             version=str(ccfg.version or "1.0.0"), versions=versions, jdbc_drivers=dict(ccfg.jdbc_drivers or {}),
-            force=forced, **self._carry_options(ccfg, lookup))
+            force=forced, **self._stray_keyword(), **self._carry_options(ccfg, lookup))
         self._convert_names_from = how
         self._convert_pom_only = self._convert_left_out(how)
         # 같은 프로세스가 빌드 뒤 옮겨 쓰기 단계에서 같은 규칙과 옵션으로 다시 계산한다
@@ -1626,7 +1628,7 @@ class Orchestrator:
         if not callable(fn):
             return False
         try:
-            return fn(self.ws.root, rules) is True
+            return fn(self.ws.root, rules, **self._stray_keyword()) is True
         except Exception as e:  # noqa: BLE001 - 확인하지 못하면 dry run 저널을 그대로 남긴다
             log.debug("framework conversion: nothing_to_carry failed: %s", type(e).__name__)
             return False
@@ -1688,10 +1690,35 @@ class Orchestrator:
             from sbmig.analyze.pom_parser import parse_poms
             poms, _ = parse_poms(self.ws)
             declared = declared_system_jars(self.ws, poms)
-            return tuple(r for r in sorted(self.ws.glob("*.jar")) if not _skipped(self.ws, r) and r not in declared)
+            strays = tuple(d + "/" for d in self._stray_dirs())
+            return tuple(r for r in sorted(self.ws.glob("*.jar")) if not _skipped(self.ws, r) and r not in declared
+                         and not r.startswith(strays))
         except Exception as e:  # noqa: BLE001 - 찾지 못하면 전환이 직접 찾는다
             log.debug("framework conversion: bundled jars not listed: %s", type(e).__name__)
             return None
+
+    def _stray_dirs(self) -> tuple[str, ...]:
+        """전환이 읽지 않을 모듈 복사본 폴더를 반환한다. 접수가 나중에 무시할 폴더와 같은 기준이다.
+        실행마다 한 번만 찾는다. 찾지 못하면 빈 목록이고, 전환은 아무 폴더도 빼지 않는다.
+
+        The rule of `_intake_stray_poms` (`find_stray_pom_copies` + `guard_stray_copies`) on the as-is tree, read
+        before the conversion. `ws.ignored_dirs` is not touched: it would outlive the swap to the generated tree.
+        Contract: docs/INTERFACES.md "v2.1z-fy" part A."""
+        if self._convert_strays is None:
+            try:
+                from sbmig.analyze.pom_parser import find_stray_pom_copies, guard_stray_copies
+                found = find_stray_pom_copies(self.ws)
+                found = guard_stray_copies(self.ws, found) if found else []
+                self._convert_strays = tuple(sorted({st.dir for st in found if st.dir}))
+            except Exception as e:  # noqa: BLE001 - 복사본을 못 찾으면 빼지 않고 읽는다
+                log.debug("stray pom detection failed: %s", type(e).__name__)
+                self._convert_strays = ()
+        return self._convert_strays
+
+    def _stray_keyword(self) -> dict[str, Any]:
+        """모듈 복사본 폴더가 있을 때만 ``ignored_dirs`` 인자를 만든다. 없으면 예전과 같은 인자로 호출한다."""
+        strays = self._stray_dirs()
+        return {"ignored_dirs": strays} if strays else {}
 
     def _convert_web_xml(self, rules: Any = None) -> Any:
         """전환 결과에 없을 원본 web.xml 선언을 모은다. 값은 담지 않는다. 예외를 던지지 않는다.
@@ -1703,12 +1730,7 @@ class Orchestrator:
         `convert_project`, so that the carry and `collect` agree on which loose `web.xml` is a backup; when the
         words cannot be read, `collect` runs without the keyword. Contract: docs/INTERFACES.md "v2.1z-dm" and "v2.1z-dq" part 3."""
         from sbmig.fwconvert import webxml_left
-        try:
-            from sbmig.analyze.pom_parser import find_stray_pom_copies
-            strays = [st.dir for st in find_stray_pom_copies(self.ws) if st.dir]
-        except Exception as e:  # noqa: BLE001 - 복사본을 못 찾으면 빼지 않고 읽는다
-            log.debug("stray pom detection failed: %s", type(e).__name__)
-            strays = []
+        strays = list(self._stray_dirs())
         extra: dict[str, Any] = {}
         try:
             from sbmig.fwconvert.naming import backup_words
@@ -1743,7 +1765,7 @@ class Orchestrator:
         후보 수를 알 수 없으면 0으로 본다."""
         fn = getattr(pipeline, "convertible_summary", None)
         if callable(fn):
-            ok, n = fn(self.ws.root, rules)
+            ok, n = fn(self.ws.root, rules, **self._stray_keyword())
             return bool(ok), int(n or 0)
         fn = getattr(pipeline, "has_convertible", None)
         if callable(fn):
@@ -2066,7 +2088,7 @@ class Orchestrator:
         ``names_from``은 전환할 프로젝트 이름을 어디서 얻었는지다. 최상위 pom에서 얻지 않았으면 찾지 않고 빈 목록을 반환한다.
         찾아도 뺀 pom이 없거나 읽지 못하면 역시 빈 목록이다."""
         from sbmig.loop import convert as cv
-        if not str(names_from).startswith(cv.TOP_POM_SOURCE):
+        if not str(names_from).startswith((cv.TOP_POM_SOURCE, cv.PLANNED_SOURCE)):
             return []
         from sbmig.analyze.aggregator import pom_only_left_out
         return pom_only_left_out(self.ws)

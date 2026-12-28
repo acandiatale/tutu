@@ -1702,7 +1702,7 @@ WEBXML_KIND_KO = {"filter": "필터", "servlet": "서블릿", "listener": "리�
 # 옮기지 않은 행의 종류(sbmig.fwconvert.carry.KINDS)를 보고서에 쓰는 이름
 CARRY_KIND_KO = {"class": "클래스", "bean": "Bean 정의", "element": "설정 요소", "context": "Bean 설정 파일",
                  "library": "라이브러리", "property": "properties 항목",
-                 "resource": "클래스패스 파일"}
+                 "resource": "클래스패스 파일", "build-copy": "빌드가 복사하던 파일"}
 
 
 def _carry_kinds_ko(kinds: str) -> str:
@@ -3289,6 +3289,9 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^(?P<f>.+?): a web\.xml outside WEB-INF in a backup-like folder, not read$",
      r"\g<f>: 백업 폴더로 보이는 곳에 있는 web.xml 파일이라 읽지 않았습니다. WEB-INF 밖에 있는 다른 web.xml 파일을 "
      r"읽었습니다."),
+    # 모듈을 통째로 복사해 둔 폴더를 읽지 않은 경우(sbmig/fwconvert/pipeline.py STRAY_LINE)
+    (r"^(?P<f>.+?): a copy of a module of this project \(its pom has the same coordinates\), not read$",
+     r"\g<f>: 이 프로젝트의 모듈을 복사해 둔 폴더라 읽지 않았습니다. 폴더 안의 pom.xml 좌표가 원래 모듈과 같습니다."),
     # 프레임워크 jar를 찾지 못해 그 안의 패키지를 읽지 못한 경우(sbmig/fwconvert/owncarry.py)
     (r"^framework library: (?P<k>\S+): no jar found under its artifact name or coordinates(?: \(no version to look "
      r"it up by\))?$",

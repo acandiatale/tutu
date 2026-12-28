@@ -199,6 +199,7 @@ def _legal_package(name: str) -> bool:
 NO_ROOT_POM = "the project has no root pom to take the package from"
 ROOT_POM_SOURCE = "root pom"                     # 이름을 루트 pom에서 가져왔을 때의 출처
 TOP_POM_SOURCE = "top pom "                      # 이름을 최상위 pom에서 가져왔을 때의 출처 앞부분. 뒤에 경로가 온다
+PLANNED_SOURCE = "top poms "                     # 만들 집계 pom의 계획에서 가져왔을 때의 출처 앞부분. 뒤에 경로들이 온다
 SEPARATE_TOPS_SHOWN = 5                          # "separate top poms" 문장에 쓰는 경로 수 상한
 
 
@@ -252,13 +253,36 @@ def _read_pom_names(p: Path, label: str, subject: str) -> tuple[PomNames | None,
     return PomNames(group_id=group, artifact_id=artifact), ""
 
 
-def read_names(ws: Any) -> tuple[PomNames | None, str, str]:
+def _planned_names(ws: Any) -> tuple[PomNames, str] | None:
+    """접수가 이 트리에 만들 집계 pom의 계획에서 패키지와 프로젝트 이름을 가져온다. (이름, 출처)를 반환한다.
+    계획이 없거나, 어느 pom에도 groupId가 없거나, 쓸 수 없는 이름이면 None이다. 계획은 읽기만 하고 파일을 만들지 않는다.
+
+    The plan of `sbmig.analyze.aggregator.plan_aggregator` (None = the tree is refused): its `group_id` and its `name`
+    (not `artifact_id`, which gets `-aggregator` when a member has the name). The plan's own stand-in group id, used
+    when no pom has one, is not a package of the project and is not taken."""
+    from sbmig.analyze.aggregator import plan_aggregator
+    from sbmig.analyze.pom_parser import parse_poms
+    plan = plan_aggregator(ws)
+    if plan is None or not plan.modules:
+        return None
+    group, name = str(plan.group_id or "").strip(), str(plan.name or "").strip()
+    if group not in {p.group_id for p in parse_poms(ws)[0]} or not _legal_package(group) or not _ARTIFACT_RE.match(name):
+        return None
+    shown = ", ".join(f"{m}/pom.xml" for m in plan.modules[:SEPARATE_TOPS_SHOWN])
+    more = len(plan.modules) - SEPARATE_TOPS_SHOWN
+    return (PomNames(group_id=group, artifact_id=name),
+            f"{PLANNED_SOURCE}{shown}" + (f" and {more} more" if more > 0 else ""))
+
+
+def read_names(ws: Any, planned: bool = False) -> tuple[PomNames | None, str, str]:
     """전환에 쓸 패키지와 프로젝트 이름을 프로젝트의 pom에서 읽는다. Maven은 호출하지 않는다.
     루트 pom이 있으면 루트 pom에서, 없으면 최상위 pom에서 읽는다.
     최상위 pom이 여럿이면 다른 pom을 묶는 pom이 하나뿐일 때 그 pom을 쓴다.
+    ``planned``가 True면, 그런 pom이 없을 때 접수가 만들 집계 pom의 계획에서 이름을 가져온다.
     (이름, 문제, 출처)를 반환한다. 쓸 수 없으면 이름은 None이고 문제에 이유가 있다. 예외를 던지지 않는다.
 
-    Source: "root pom" or "top pom <path>". The root pom path is `read_root_pom` unchanged. A top pom is read by
+    Source: "root pom", "top pom <path>" or, with `planned` (v2.1z-fy part B: the caller has no
+    `convert.package_root` to fall back to), "top poms <paths of the plan's modules>". The root pom path is `read_root_pom` unchanged. A top pom is read by
     the same rules with the subject "the top pom <path>"; several top poms and not exactly one that aggregates =
     "the project has no root pom and <n> separate top poms (<up to 5 paths>); the package cannot be taken from one
     of them". Top poms come from `sbmig.analyze.aggregator.top_poms` (stray copies and unparsable poms left out).
@@ -285,6 +309,12 @@ def read_names(ws: Any) -> tuple[PomNames | None, str, str]:
     else:
         aggregating = [t for t in tops if t.aggregates]
         if len(aggregating) != 1:
+            try:
+                found = _planned_names(ws) if planned else None
+            except Exception:  # noqa: BLE001 - 계획을 읽지 못하면 이름을 정하지 못한 것으로 본다
+                found = None
+            if found is not None:
+                return found[0], "", found[1]
             shown = ", ".join(t.path for t in tops[:SEPARATE_TOPS_SHOWN])
             return (None, f"the project has no root pom and {len(tops)} separate top poms ({shown}); the package "
                           "cannot be taken from one of them", "")

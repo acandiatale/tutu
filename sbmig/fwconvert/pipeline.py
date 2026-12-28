@@ -60,7 +60,7 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -82,7 +82,7 @@ from sbmig.fwconvert.frontcopy import (
 )
 from sbmig.fwconvert.identity import derive_identity
 from sbmig.fwconvert.naming import BACKUP_WORDS, backup_words
-from sbmig.fwconvert.inventory import SKIP_DIRS, Inventory, risk_queue, scan_tree
+from sbmig.fwconvert.inventory import SKIP_DIRS, Inventory, ignoring, risk_queue, scan_tree, tree_walk
 from sbmig.fwconvert.javagen import (
     duplicate_mappings,
     generate_page_controllers,
@@ -189,10 +189,13 @@ def _looks_convertible(text: bytes, kind: str, rules: ConvertRules) -> bool:
     return bool(service) and bool(_ACTIVITY_TAG.search(text, service.end()))
 
 
-def convertible_summary(src_root: Path, rules: ConvertRules) -> tuple[bool, int]:
+def convertible_summary(src_root: Path, rules: ConvertRules, ignored_dirs: Iterable[str] = ()) -> tuple[bool, int]:
     """원본에 전환할 프레임워크 파일이 있는지와, 이름으로 후보가 된 파일 수를 반환한다.
     후보는 SQL 확장자나 서비스 XML 이름을 가진 파일이다. 전환할 파일을 찾은 뒤에는 이름만 센다.
-    읽지 못한 파일과 폴더는 건너뛰고 예외를 던지지 않는다."""
+    읽지 못한 파일과 폴더, ``ignored_dirs``의 폴더는 건너뛰고 예외를 던지지 않는다."""
+    if ignored_dirs:
+        with ignoring(src_root, ignored_dirs):
+            return convertible_summary(src_root, rules)
     root = Path(src_root)
     if not root.is_dir():
         return False, 0
@@ -200,7 +203,7 @@ def convertible_summary(src_root: Path, rules: ConvertRules) -> tuple[bool, int]
     svc = rules.text("files.service_xml_suffix").lower()
     found, seen = False, 0
     try:
-        for cur, dirs, names in os.walk(root, followlinks=False):
+        for cur, dirs, names in tree_walk(root):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (Path(cur) / d).is_symlink())
             for name in sorted(names):
                 low = name.lower()
@@ -237,7 +240,7 @@ def web_roots(src_root: Path) -> list[str]:
     found: list[str] = []
     seen = 0
     try:
-        for cur, dirs, _files in os.walk(root, followlinks=False):
+        for cur, dirs, _files in tree_walk(root):
             here = Path(cur)
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
             seen += 1
@@ -257,7 +260,7 @@ def listed_front(src_root: Path, rules: ConvertRules) -> bool:
     ignored = {n.lower() for n in rules.strs("files.ignored_names")}
     seen = 0
     try:
-        for cur, dirs, files in os.walk(root, followlinks=False):
+        for cur, dirs, files in tree_walk(root):
             here = Path(cur)
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
             for f in sorted(files):
@@ -595,14 +598,18 @@ def _nothing_to_carry(src: Path, inv: Inventory) -> bool:
     return not inv.jsp and not inv.static and not has_java_sources(src)
 
 
-def nothing_to_carry(src_root: Path, rules: ConvertRules) -> bool:
+def nothing_to_carry(src_root: Path, rules: ConvertRules, ignored_dirs: Iterable[str] = ()) -> bool:
     """강제 전환이 이 트리를 "옮길 것이 없음"으로 건너뛸지 반환한다. 아무것도 쓰지 않고 예외를 던지지 않는다.
     전환할 서비스와 SQL 문이 없고, 옮길 자바 소스와 화면 파일도 없을 때만 True다.
     판단하지 못하면 False를 반환한다. 옮길 것이 없다고 잘못 말하지 않는다.
 
     The same decision as ``convert_project`` with ``ConvertOptions.force`` (``_stages``): it runs the inventory and,
     only when that finds nothing to carry, the read-only converter stages up to the gate. Bounded like the
-    converters' readers (``scan_tree``, ``has_java_sources``); for the dry run of a forced conversion."""
+    converters' readers (``scan_tree``, ``has_java_sources``); for the dry run of a forced conversion.
+    ``ignored_dirs`` = what the real run passes as ``ConvertOptions.ignored_dirs``."""
+    if ignored_dirs:
+        with ignoring(src_root, ignored_dirs):
+            return nothing_to_carry(src_root, rules)
     try:
         src = Path(src_root)
         if not src.is_dir():
@@ -734,7 +741,8 @@ def recarry(src_root: Path, rules: ConvertRules, options: ConvertOptions, *, scr
         rec.errors.append(f"recarry: cannot create the scratch folder ({e.__class__.__name__})")
         return rec
     try:
-        _recarry_into(src, run_rules(src, rules, options), options, scratch / "out", withheld, rec)
+        with ignoring(src, options.ignored_dirs):
+            _recarry_into(src, run_rules(src, rules, options), options, scratch / "out", withheld, rec)
     except Exception as e:  # noqa: BLE001 - 다시 계산하다 난 오류는 실패로 돌려준다
         rec.result.own = None
         rec.errors.append(f"recarry: stopped ({e.__class__.__name__}: {e})")
@@ -791,13 +799,26 @@ def _recarry_into(src: Path, rules: ConvertRules, options: ConvertOptions, out: 
                                      libraries=list(own.deps), database=st.database)
 
 
+# 읽지 않은 모듈 복사본 폴더마다 보고서의 skipped에 남기는 줄
+STRAY_LINE = "{folder}: a copy of a module of this project (its pom has the same coordinates), not read"
+
+
 def convert_project(src_root: Path, out_root: Path, rules: ConvertRules, options: ConvertOptions) -> ConvertResult:
     """원본 프로젝트를 읽어 생성한 Spring Boot 프로젝트를 ``out_root``에 쓰고 요약을 반환한다.
     원본 폴더에는 쓰지 않는다. 출력 폴더가 비어 있지 않거나 원본 안에 있으면 아무것도 쓰지 않고 오류를 남긴다.
     전환할 서비스와 SQL 문이 없으면 ``converted``가 False이고 출력 폴더는 건드리지 않는다.
     ``options.force``면 그래도 전환한다. 옮길 자바 소스와 화면 파일도 없을 때만 전환하지 않는다.
-    옵션에 Boot 버전이나 MyBatis 스타터 버전이 없으면 pom 없이 나머지만 쓰고 오류에 남긴다."""
-    src, out = Path(src_root), Path(out_root)
+    옵션에 Boot 버전이나 MyBatis 스타터 버전이 없으면 pom 없이 나머지만 쓰고 오류에 남긴다.
+    ``options.ignored_dirs``의 폴더는 어느 단계도 읽지 않고, 폴더마다 ``skipped`` 줄 하나를 남긴다."""
+    with ignoring(src_root, options.ignored_dirs):
+        result = _convert_project(Path(src_root), Path(out_root), rules, options)
+    if result.converted:
+        result.skipped = [STRAY_LINE.format(folder=d) for d in options.ignored_dirs] + result.skipped
+    return result
+
+
+def _convert_project(src: Path, out: Path, rules: ConvertRules, options: ConvertOptions) -> ConvertResult:
+    """``convert_project``의 본체. 원본을 읽고, 생성한 파일과 복사한 파일을 쓰고, 결과 요약을 만든다."""
     result = ConvertResult()
     problem = _out_root_problem(src, out)
     if problem:

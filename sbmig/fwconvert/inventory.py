@@ -44,6 +44,9 @@ import heapq
 import os
 import re
 import stat
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -224,6 +227,43 @@ def _is_mapper_candidate(rel: str, name: str, rules: ConvertRules) -> bool:
     return bool(word) and word in rel.lower() and _ext(name) in exts
 
 
+# 지금 도는 전환이 읽지 않을 폴더의 실제 경로. 프로젝트 안에 남은 모듈 복사본 폴더다
+_IGNORED: ContextVar[frozenset[str]] = ContextVar("sbmig_fwconvert_ignored", default=frozenset())
+
+
+@contextmanager
+def ignoring(root: Path | str, folders: Iterable[str]) -> Iterator[None]:
+    """블록 안에서 도는 전환의 모든 순회가 ``root`` 아래의 ``folders``에 들어가지 않게 한다.
+    폴더가 없으면 아무것도 바꾸지 않는다.
+
+    ``folders`` = ``ConvertOptions.ignored_dirs`` (relative to ``root``, the stray module copies the intake leaves out
+    of a run). Every walk of the conversion goes through ``tree_walk``, the one place that reads them. The set is
+    held per context, never in the module, so two conversions of one process do not see each other's folders."""
+    base = os.path.realpath(root)
+    clean = {os.path.normpath(os.path.join(base, *str(f).replace("\\", "/").split("/"))) for f in folders if f}
+    clean.discard(base)
+    if not clean:
+        yield
+        return
+    token = _IGNORED.set(_IGNORED.get() | clean)
+    try:
+        yield
+    finally:
+        _IGNORED.reset(token)
+
+
+def tree_walk(top: Path | str, onerror=None) -> Iterator[tuple[str, list[str], list[str]]]:
+    """``os.walk``와 같은 순서로 폴더를 낸다. ``ignoring``으로 정한 폴더는 목록에서 빼고 들어가지 않는다.
+    받은 쪽이 폴더 목록을 줄이면 ``os.walk``처럼 그 폴더에도 들어가지 않는다. 링크된 폴더는 따라가지 않는다."""
+    ignored = _IGNORED.get()
+    real = os.path.realpath(top) if ignored else ""
+    for cur, dirs, files in os.walk(top, onerror=onerror, followlinks=False):
+        if ignored:
+            here = os.path.normpath(os.path.join(real, os.path.relpath(cur, top)))
+            dirs[:] = [d for d in dirs if os.path.join(here, d) not in ignored]
+        yield cur, dirs, files
+
+
 def _walk(root: Path, errors: list[str], pruned: list[Path] | None = None):
     """원본 폴더를 정해진 순서로 순회하며 (경로, 폴더 링크인지)를 낸다. 전환의 여러 모듈이 이 순회를 함께 쓴다.
     ``SKIP_DIRS``의 폴더와 링크된 폴더에는 들어가지 않는다. 링크된 폴더는 알릴 수 있게 True로 한 번 낸다.
@@ -237,7 +277,7 @@ def _walk(root: Path, errors: list[str], pruned: list[Path] | None = None):
             rel = str(where)
         errors.append(f"{rel}: cannot read the folder ({err.strerror or err})")
 
-    for cur, dirs, files in os.walk(root, onerror=unreadable, followlinks=False):
+    for cur, dirs, files in tree_walk(root, onerror=unreadable):
         base = Path(cur)
         if pruned is not None:
             # 이름 때문에 들어가지 않는 폴더를 알려 준다. 돌려주는 항목은 바뀌지 않는다

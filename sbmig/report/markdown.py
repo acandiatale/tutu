@@ -850,6 +850,7 @@ CONVERSION_NO_ADDRESS_MAX = 30                # 주소가 없는 서비스 메�
 NO_ADDRESS_PREFIX = "no address: "            # 주소를 받지 못한 서비스 메서드 줄의 머리(resources.unexposed_endpoints)
 PLACED_TITLE = "Files placed without a declared location"   # 선언된 자리 없이 둘 곳을 정한 파일 목록의 제목
 TOP_POM_PREFIX = "top pom "                   # ConversionInfo.names_from이 최상위 pom일 때의 머리
+TOP_POMS_PREFIX = "top poms "                 # 최상위 pom 여러 개로 만들 집계 pom의 계획에서 이름을 가져왔을 때의 머리
 # 전환이 자리를 짐작해 다룬 파일의 줄(ConvertResult.skipped). 읽지 않은 파일과 따로 보여 준다
 _PLACED_RES = (re.compile(r"^.+?: \d+ Java source\(s\) outside the Maven source folders were treated as the "
                           r"project's sources$"),
@@ -936,6 +937,8 @@ def _names_from_en(src: str) -> str:
     """``names_from`` 값을 영어 보고서의 한 구절로 만든다. 경로와 설정 이름은 코드 표기로 쓴다."""
     if src.startswith(TOP_POM_PREFIX):
         return f"the top pom {md_span(src[len(TOP_POM_PREFIX):].strip(), 200)} (the project has no root pom)"
+    if src.startswith(TOP_POMS_PREFIX):
+        return f"the top poms {md_span(src[len(TOP_POMS_PREFIX):].strip(), 200)} (the project has no root pom)"
     if src == "root pom":
         return "the root pom"
     if src == "convert.package_root":
@@ -1350,6 +1353,9 @@ CARRY_WHY_EN = {
                                 "into the result",
     "resource:skipped-folder": "a folder inside a classpath folder that is not read because of its name (the name of "
                                "a build output or tool folder); none of its files was read",
+    "build-copy:not-on-classpath": "the project's own build copies this file into the classes from a folder that is "
+                                   "not a classpath folder (ref: the pom that does it); not carried, so the result "
+                                   "does not have it on its classpath",
 }
 # 그 밖의 classpath 파일을 이름으로 보여 줄 최대 개수
 CARRY_RESOURCES_MAX = 30

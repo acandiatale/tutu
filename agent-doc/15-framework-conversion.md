@@ -133,7 +133,7 @@ Spring Boot 4) → `restructure.boot_pom`([06](06-company-rules-restructure.md))
 | `aborted:convert-unavailable` | `convert.enabled is false` | `reduced` 로 다시 신청하거나 `convert.enabled` 를 켠다 |
 | 〃 | `the framework has no name (…)` | `framework.name` 이나 `framework.artifacts` 를 설정한다 |
 | 〃 | `the project has no root pom to take the package from and convert.package_root is not set` | pom 이 하나도 없다. pom 이 있는 형태로 다시 올리거나 `convert.package_root` 에 값을 넣는다 |
-| 〃 | `the project has no root pom and <n> separate top poms (…)`, `the top pom <path> …` 문장 | 최상위 pom 이 여럿이거나 그 pom 의 groupId·artifactId 를 쓸 수 없다. 그 pom 을 고치거나 `convert.package_root` 에 값을 넣는다 |
+| 〃 | `the project has no root pom and <n> separate top poms (…)`, `the top pom <path> …` 문장 | 최상위 pom 을 못 묶거나 그 pom 의 groupId·artifactId 를 쓸 수 없다. 그 pom 을 고치거나 `convert.package_root` 에 값을 넣는다 |
 | 〃 | `no version for <g:a> (…)` | `convert.versions` 에 그 좌표의 버전을 적거나 저장소 설정을 확인한다 |
 | 〃 | `the conversion rules could not be loaded (…)` | `convert.rules` 의 YAML 을 확인한다 |
 | `aborted:convert-failed` | `the output folder was refused (…)` | 실행 폴더가 프로젝트 폴더 안에 있지 않은지 본다 |
@@ -174,7 +174,7 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 | 증상 | 먼저 볼 것 | 보통 원인 |
 |---|---|---|
 | 전환을 골랐는데 전환되지 않았다 | 인계 맨 앞 줄, 저널 `framework_convert_skipped` 의 `reason` 과 `chosen` | `carry off`(원본 코드 옮기기가 꺼짐), `nothing to carry`(옮길 소스와 화면 파일이 없음, dry run 도 같다), `nothing to convert`·`nothing readable`(서버 설정이 `convert.force: never`), `dry_run`. `chosen` 값이 false 면 서버 기본값으로만 `convert` 가 된 실행이다(`convert.force: always` 설정이면 전환한다) |
-| 루트 pom 이 없다고 멈춘다 | 중단 이유 문장 | pom 이 없거나, 최상위 pom 이 여럿이거나 그 pom 의 groupId·artifactId 를 쓸 수 없다(6절) |
+| 루트 pom 이 없다고 멈춘다 | 중단 이유 문장 | pom 이 없거나, 최상위 pom 을 못 묶거나 그 pom 의 groupId·artifactId 를 쓸 수 없다(6절) |
 | 서비스 코드가 하나도 생성되지 않았다 | 플래그 `convert-forced`, 저널 `framework_converted` 의 `forced` | 프레임워크 파일이 없는 트리라 정상이다(2절) |
 | 화면에 처리 방법 선택이 없다 | `GET /api/configs` 의 `framework` 안 `configured`, `convert_available`, `upgrade_available` | `framework.artifacts` 가 비었거나, 전환과 업그레이드를 모두 쓸 수 없다. 선택은 질문에 예를 고른 뒤에 보인다 |
 | 패키지·모듈 이름이 이상하다 | 저널 `framework_converted` 의 `names_from`, 로그 `접수: 사내 규정 전환 시작 (…)` | 그 pom 의 groupId / artifactId 가 쓰였다. pom 이 없으면 3절 마지막 규칙 |

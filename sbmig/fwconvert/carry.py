@@ -27,7 +27,9 @@ KIND_CONTEXT = "context"        # 빈 설정 파일 또는 그 위치
 KIND_LIBRARY = "library"        # 원본 pom의 의존성
 KIND_PROPERTY = "property"      # properties 파일 또는 그 안의 키
 KIND_RESOURCE = "resource"      # classpath 폴더의 그 밖의 파일 또는 그 폴더
-KINDS = (KIND_CLASS, KIND_BEAN, KIND_ELEMENT, KIND_CONTEXT, KIND_LIBRARY, KIND_PROPERTY, KIND_RESOURCE)
+KIND_BUILD_COPY = "build-copy"  # 원본의 빌드가 classpath 폴더 밖에서 클래스 폴더로 복사하는 파일
+KINDS = (KIND_CLASS, KIND_BEAN, KIND_ELEMENT, KIND_CONTEXT, KIND_LIBRARY, KIND_PROPERTY, KIND_RESOURCE,
+         KIND_BUILD_COPY)
 
 # 종류마다 쓸 수 있는 이유 코드
 WHY = {
@@ -51,6 +53,8 @@ WHY = {
     # datasource-copy는 DB 접속 설정을 가져온 파일과 바이트가 같은 파일이다. skipped-folder는 이름 때문에 읽지 않은 폴더다
     KIND_RESOURCE: ("excluded", "collision", "too-large", "limit", "unreadable", "backup", "mapper",
                     "datasource-copy", "skipped-folder"),
+    # 클래스패스 폴더 밖에 있어서 옮기지 않은 파일이다. 어느 pom이 복사하는지 ref에 둔다
+    KIND_BUILD_COPY: ("not-on-classpath",),
 }
 # 옮겼지만 빈으로 등록되지 않는 클래스의 묶음 키. 결과에 있는 클래스라서 "옮기지 않은 것"으로 세지 않는다
 NOT_SCANNED = f"{KIND_CLASS}:not-scanned"

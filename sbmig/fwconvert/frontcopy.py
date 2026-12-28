@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
+from sbmig.fwconvert.inventory import tree_walk
 from sbmig.fwconvert.model import Layout, QueueItem
 from sbmig.fwconvert.naming import backup_like, backup_words
 from sbmig.fwconvert.rules import ConvertRules
@@ -189,7 +190,7 @@ def copy_order(candidates: list[str], rules: ConvertRules) -> list[str]:
 def _walk(src_root: Path) -> list[str]:
     """원본 폴더의 파일을 모두 찾아 상대 경로 순서로 반환한다. 빌드 결과나 버전 관리 폴더에는 들어가지 않는다."""
     found: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(src_root):
+    for dirpath, dirnames, filenames in tree_walk(src_root):
         dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
         base = Path(dirpath)
         for name in filenames:

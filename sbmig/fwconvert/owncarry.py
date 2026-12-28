@@ -74,7 +74,7 @@ from sbmig.fwconvert.carry import (
     OwnCarry,
 )
 from sbmig.fwconvert.family import FamilyMatch, family_of, find_old_builds
-from sbmig.fwconvert.inventory import MAX_JAVA_BYTES, SKIP_DIRS
+from sbmig.fwconvert.inventory import MAX_JAVA_BYTES, SKIP_DIRS, tree_walk
 from sbmig.fwconvert.model import GeneratedFile, JarReads
 from sbmig.fwconvert.naming import backup_like
 
@@ -166,6 +166,8 @@ class AsisPom:
     error: str = ""                             # 읽지 못한 이유. 읽었으면 빈 문자열
     # 컴파일 플러그인의 compileSourceRoots와 build-helper add-source 폴더. 속성은 풀지 않은 그대로다
     compile_roots: list[str] = field(default_factory=list)
+    # compileSourceRoots를 하위 요소 없이 글로 적은 값. 폴더 여러 개를 쉼표나 줄바꿈으로 잇는다
+    compile_texts: list[str] = field(default_factory=list)
     test_dir: str = ""                          # <build><testSourceDirectory> 값. 없으면 빈 문자열
     packaging: str = ""                         # <packaging> 값. 없으면 빈 문자열
 
@@ -188,7 +190,7 @@ class AsisPom:
 
 def _walk(root: Path) -> Iterable[tuple[str, Path]]:
     """원본 폴더의 파일을 (상대 경로, 경로)로 정해진 순서대로 낸다. ``SKIP_DIRS``의 폴더와 링크된 폴더에는 들어가지 않는다."""
-    for cur, dirs, files in os.walk(root, followlinks=False):
+    for cur, dirs, files in tree_walk(root):
         base = Path(cur)
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (base / d).is_symlink())
         for f in sorted(files):
@@ -288,13 +290,19 @@ def _goals(ex: Any) -> list[str]:
     return [(g.text or "").strip() for g in _children(_child(ex, "goals"), "goal") if isinstance(g.text, str)]
 
 
-def _compile_roots(build: Any) -> list[str]:
+def _compile_roots(build: Any) -> tuple[list[str], list[str]]:
     """빌드의 컴파일 플러그인 compileSourceRoots와 build-helper add-source 폴더를 적힌 순서로 반환한다.
-    단계가 none인 실행과 테스트 컴파일 실행은 보지 않는다."""
+    두 번째 값은 하위 요소 없이 글로 적은 목록이다. 단계가 none인 실행과 테스트 컴파일 실행은 보지 않는다."""
     out: list[str] = []
+    texts: list[str] = []
 
     def add(parent: Any, name: str) -> None:
         holder = _child(parent, name)
+        if holder is not None and not any(_local(c) for c in holder):
+            # 요소 안의 주석 뒤에 글이 이어질 수 있어 주석을 뺀 글 전체를 읽는다
+            text = "".join([holder.text or ""] + [c.tail or "" for c in holder]).strip()
+            if text and text not in texts and len(texts) < COMPILE_ROOTS_CAP:
+                texts.append(text)
         for c in (list(holder) if holder is not None else []):
             # 주석 같은 요소가 아닌 마디는 건너뛴다
             if not _local(c):
@@ -315,7 +323,7 @@ def _compile_roots(build: Any) -> list[str]:
             for ex in _children(_child(pl, "executions"), "execution"):
                 if "add-source" in _goals(ex) and _text(ex, "phase") != "none":
                     add(_child(ex, "configuration"), "sources")
-    return out
+    return out, texts
 
 
 def parse_pom(data: bytes, rel: str) -> AsisPom:
@@ -347,7 +355,7 @@ def parse_pom(data: bytes, rel: str) -> AsisPom:
     build = _child(root, "build")
     pom.source_dir = _text(build, "sourceDirectory")
     pom.test_dir = _text(build, "testSourceDirectory")
-    pom.compile_roots = _compile_roots(build)
+    pom.compile_roots, pom.compile_texts = _compile_roots(build)
     if not pom.artifact_id:
         pom.error = "no artifactId"
     return pom
@@ -1114,6 +1122,12 @@ def _join_rel(base_dir: str, raw: str) -> str | None:
 def _resolve_path(tree: PomTree, pom: AsisPom, raw: str) -> str | None:
     """pom에 적힌 폴더 값을 속성으로 풀어 트리 루트 기준 경로로 반환한다.
     ``${basedir}``와 ``${project.basedir}``는 그 pom의 폴더다. 풀지 못하거나 트리를 벗어나면 None이다."""
+    text = _resolve_value(tree, pom, raw)
+    return None if text is None else _join_rel(pom.dir, text)
+
+
+def _resolve_value(tree: PomTree, pom: AsisPom, raw: str) -> str | None:
+    """pom에 적힌 값의 속성을 풀어 반환한다. 풀지 못한 속성이 남으면 None이다."""
     text = (raw or "").strip().replace("\\", "/")
     if "${" in text:
         props = tree.properties(pom)
@@ -1127,7 +1141,22 @@ def _resolve_path(tree: PomTree, pom: AsisPom, raw: str) -> str | None:
         if len(text) > RESOLVE_CHARS or "${" in text:
             return None
         text = text.replace("\\", "/")
-    return _join_rel(pom.dir, text)
+    return text
+
+
+_ROOT_SEP = re.compile(r"[,\r\n]")
+
+
+def _text_roots(tree: PomTree, pom: AsisPom) -> list[str | None]:
+    """글로 적은 compileSourceRoots의 폴더를 원본 루트 기준으로 반환한다. 속성 하나가 폴더 여러 개를 가질 수도 있다.
+
+    The two forms are the ones `sbmig.restructure.normalize.compiled_source_roots` reads. The text is split before
+    the properties are resolved, so that one unknown property drops its own folder only, and again after."""
+    out: list[str | None] = []
+    for piece in (p for text in pom.compile_texts for p in _ROOT_SEP.split(text) if p.strip()):
+        value = _resolve_value(tree, pom, piece)
+        out += [_join_rel(pom.dir, v.strip()) for v in _ROOT_SEP.split(value or "") if v.strip()]
+    return out[:COMPILE_ROOTS_CAP]
 
 
 def source_roots(tree: PomTree) -> list[str]:
@@ -1159,8 +1188,7 @@ def _main_root(tree: PomTree, pom: AsisPom) -> str | None:
 def _compile_root_list(tree: PomTree, pom: AsisPom) -> list[str]:
     """플러그인 설정으로 더한 소스 폴더를 반환한다. 위치를 알 수 없는 폴더와 테스트 폴더는 뺀다."""
     out: list[str] = []
-    for raw in pom.compile_roots:
-        rel = _resolve_path(tree, pom, raw)
+    for rel in [_resolve_path(tree, pom, raw) for raw in pom.compile_roots] + _text_roots(tree, pom):
         if rel is not None and "/src/test/" not in f"/{rel}/" and rel not in out:
             out.append(rel)
     return out
@@ -1178,7 +1206,7 @@ def _holds_java(base: Path) -> bool:
     try:
         if base.is_symlink() or not base.is_dir():
             return False
-        for cur, dirs, files in os.walk(base, followlinks=False):
+        for cur, dirs, files in tree_walk(base):
             here = Path(cur)
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
             for f in files:
@@ -1226,7 +1254,7 @@ def find_candidates(src_root: Path, roots: list[str]) -> tuple[list[tuple[str, P
                 continue
         except OSError:
             continue
-        for cur, dirs, files in os.walk(base, followlinks=False):
+        for cur, dirs, files in tree_walk(base):
             here = Path(cur)
             keep = []
             for d in sorted(dirs):
@@ -1346,7 +1374,7 @@ def source_plan(src_root: Path, tree: PomTree, backup_words: Iterable[str] | Non
     by_folder: dict[str, list[tuple[str, Path]]] = {}
     seen = read = 0
     try:
-        for cur, dirs, files in os.walk(root, followlinks=False):
+        for cur, dirs, files in tree_walk(root):
             here = Path(cur)
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not (here / d).is_symlink())
             for f in sorted(files):

@@ -198,6 +198,13 @@ of the framework (first element `queryMap` with a `query` after it) or a service
 after it) makes the tree convertible; a Spring file named like a service XML does not. It also counts the files that
 are named like framework files (`candidates`).
 
+**Folders that are not read.** A folder that holds a copy of a module (an IDE output folder with the module's own pom
+and old sources) is not a module for the conversion: the folders the shared intake leaves out of a run
+(`find_stray_pom_copies`, then `guard_stray_copies`) are found before anything is read and passed as
+`ConvertOptions.ignored_dirs`. Every walk of the conversion goes through `inventory.tree_walk`, which does not enter
+them; the check above, the list of bundled jars, the reading of the source `web.xml` and the LLM step of 3.9 leave out
+the same folders. Each one is one `skipped` line. Contract: docs/INTERFACES.md "v2.1z-fy".
+
 **A tree with framework files** is converted. **A tree without them** depends on `convert.force`:
 
 | `convert.force` | chosen run | run with the server's default |
@@ -278,7 +285,10 @@ follows). When that gives none, a top pom whose folder holds nothing but the pom
 hand-over line, the flag `pom-only-left-out` and `ConversionInfo.pom_only`. The company layout (`APP` / `DB` / `DEV` / `STATIC`, no root pom) takes its names from `APP/pom.xml`. The
 groupId must be usable as a package and the artifactId as a project name; otherwise the sentence of the problem names
 the pom (`the top pom APP/pom.xml has no groupId`, …) and the fallback of the table applies. Where the names came from
-is the journal's `names_from` (`root pom` or `top pom <path>`) and, for a top pom, one sentence of both reports. The
+is the journal's `names_from` (`root pom`, `top pom <path>` or `top poms <paths>`) and, for a top pom, one sentence of
+both reports. Several top poms of which not exactly one aggregates others, without `convert.package_root`: the names
+come from the plan of the root pom intake would generate for the tree (`plan_aggregator`: its group id and its project
+name; read only, nothing is written), and the source is `top poms <paths>`. A tree that plan refuses is refused. The
 generated project has a root pom of its own, so intake generates none afterwards (no `aggregator-generated` for a
 converted run).
 
@@ -536,7 +546,8 @@ run folder and are in no download.
 "v2.1z-dq", part 3):
 1. the folders the poms of the tree declare: `<build><sourceDirectory>` (else `src/main/java`), the
    `compileSourceRoots` of a `maven-compiler-plugin` configuration or execution and the `<sources>` of
-   `build-helper-maven-plugin:add-source`, resolved with the properties of the pom and its parents inside the tree (a
+   `build-helper-maven-plugin:add-source` (`compileSourceRoots` also as plain text, the folders separated by commas
+   or line breaks), resolved with the properties of the pom and its parents inside the tree (a
    value that leaves the tree, is absolute or keeps a `${…}` is skipped);
 2. inferred folders, only when no application pom compiles a `.java` file through the folders of 1 (the application
    poms are the `war` poms, else every pom of the tree): for every `.java` file that lies under no declared test
@@ -720,6 +731,14 @@ the order of decision:
   not one of Maven's default exclude folders (build output or tool folders such as `target`, `build`, `.settings`,
   `node_modules`); one row per folder, `ref` empty, its files neither walked nor counted.
 
+A file the project's own build copies into the classes from a folder that is none of these classpath folders is not
+carried and is a row of its own kind, `build-copy:not-on-classpath` (`name` = the classpath path the build gives it,
+`file` = its place in the tree, `ref` = the pom). `buildcopy.py` reads, in each pom's own `<build>`: `<resources>`, an
+antrun `copy` / `move` / `sync`, `maven-resources-plugin:copy-resources` and the war plugin's `webResources`, when the
+target is the module's output folder or a `WEB-INF/classes`. No row for a file another part handled or named, a
+`.java` / `.class` / `.jar` file, a test source, or a name Maven's resource copying leaves out. Not read: a profile, a
+build a module inherits from its parent pom, an archive a task unpacks.
+
 The caps and lists are knowledge (`knowledge/fwconvert/context_beans.yml`): `limits.max_resource_kb` (8192),
 `limits.max_resources` (5000 files), `limits.max_resources_mb` (64), `limits.max_resource_rows` (1000 rows per reason;
 the exact number per reason is counted apart), and the section `resources` (`excluded`, `logging`, `mapper_roots`,
@@ -728,12 +747,12 @@ section, or without a key of it, takes the shipped value; a key given, even `[]`
 whose name matches `resources.logging` (logback and log4j names) is carried like any other and named once in the
 reports: it was carried as written and a class or a path it names may not exist in the result. Nothing is rewritten
 for the target line. The reports' sentence on values and passwords covers these files whenever one was carried. Not
-carried and in no list: a file a class reads from a folder that is not one of these classpath folders (a source folder
-the pom names with another name than `src`, a folder the pom's `<build><resources>` adds, a path on the server), and a
+carried and in no list: a file a class reads from a folder that is not one of these classpath folders and that no
+build setting above copies (a source folder the pom names with another name than `src`, a path on the server), and a
 folder skipped by its name inside a source folder that is not a classpath folder of this step (the class carry says
 nothing of it either). In a file over 1 MB, a key the datasource settings took a secret from is found only when it is
-written plainly (not with an escape or a line continuation). The pom's `<build><resources>` (includes, excludes,
-`targetPath`, filtering) is not read. A name with a back-tick or a line break is shown in the reports without it. The
+written plainly (not with an escape or a line continuation). The pom's `<build><resources>` decides no carry: it is
+read only for the `build-copy` rows, and its filtering is not. A name with a back-tick or a line break is shown in the reports without it. The
 packaging check stays skipped for a conversion.
 
 **The record.** `ConvertResult.own` / `.context` / `.framework_types`; the run fills `ConversionInfo.carried`
@@ -755,7 +774,7 @@ a library the project only got through the framework (a carried class that needs
 missing package). Known limits of the carry (INTERFACES "v2.1z-do"): a scanned carried class that injects a bean the
 carry did not keep, and a carried bean whose class no longer exists on the target line, stop the start-up; a
 file a carried class reads from a folder that is not a classpath folder of this step (or by a path on the server)
-is not carried and is in no list; a `system` jar outside the tree is not carried; a
+is not carried and, unless the build copies it into the classes, is in no list; a `system` jar outside the tree is not carried; a
 carried class that needs something left out cannot be repaired by the fix loop, and `convert.carry_own: false` gives
 the conversion without the carry; a shaded framework jar makes its third-party packages count as the framework's,
 and a project jar named like the framework is taken for it; a JNDI datasource is not carried, so an embedded database
@@ -1146,6 +1165,7 @@ is no three-part gate, a failed build is the run's own failure.
 | `owncarry.py` | framework types, own classes, libraries (3.8) | `carry_own`, `framework_types`, `carry_classes`, `carry_libraries`, `read_poms`, `strip_java` |
 | `family.py` | which declared libraries are the framework's: official group id, family name, old build (3.8) | `FamilyMatch`, `family_of`, `find_old_builds` |
 | `ctxcarry.py` | the bean definition and properties files (3.8) | `carry_context` |
+| `buildcopy.py` | the files the project's build copies into the classes from outside the classpath folders (3.8) | `copied_into_classes` |
 | `port.py` | the pure part of the LLM step (3.9): candidates, the view the answers are put into, the checks, the plan, applying it, blame | `candidates`, `View`, `still_uses`, `bean_mismatch`, `plan`, `apply`, `blame`, `final_result`, `framework_jars` |
 
 Generators return `GeneratedFile` records (path under the output root + text) and write nothing themselves, except

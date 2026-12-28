@@ -992,7 +992,10 @@ def run_port(orch: Any, report: Any, *, deps: PortDeps | None = None) -> PortOut
     step: _Step | None = None
     try:
         step = _Step(orch, report, deps if deps is not None else load_deps(), out)
-        step.run()
+        # 전환이 읽지 않은 모듈 복사본 폴더는 옮겨 쓰기도 읽지 않는다
+        from sbmig.fwconvert.inventory import ignoring
+        with ignoring(step.view_root, getattr(step.options, "ignored_dirs", None) or ()):
+            step.run()
     except _Abort as a:
         _safe_rollback(step, out, a.reason)
     except Exception as e:  # noqa: BLE001 - 어떤 예외도 실행 결과를 바꾸지 않게 되돌린다

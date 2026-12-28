@@ -16,7 +16,7 @@ def lines() -> list[str]:
     return [cv.SKIPPED_LINE, cv.duplicate_followup(DUPLICATES), cv.duplicate_followup(MANY),
             cv.web_xml_followup(7, WEBXML_COUNTS), cv.web_xml_followup(1, {"unreadable": 1}), cv.FORCED_LINE,
             *(cv.chosen_skipped_line(r, 3) for r in CHOSEN), LOOK_ALIKE_LINE, *PLACED, STATIC_LINE, *FW_JAR_LINES,
-            FW_DOUBT_LINE, BACKUP_WEBXML_LINE,
+            FW_DOUBT_LINE, BACKUP_WEBXML_LINE, STRAY_COPY_LINE,
             cv.still_reached_followup(STILL_REACHED)]
 
 
@@ -36,6 +36,8 @@ PLACED = ["DEV/src: 42 Java source(s) outside the Maven source folders were trea
 STATIC_LINE = "STATIC/css/common.css: lands at the top of the static folder; no resource handler serves it"
 BACKUP_WEBXML_LINE = __import__("sbmig.fwconvert.ctxcarry", fromlist=["x"]).BACKUP_WEB_XML_LINE.format(
     file="DEV/config_bak/web.xml")
+# a folder holding a copy of a module, which the conversion does not read (sbmig/fwconvert/pipeline.py)
+STRAY_COPY_LINE = __import__("sbmig.fwconvert.pipeline", fromlist=["x"]).STRAY_LINE.format(folder="APP/WEB/bin")
 FW_JAR_LINES = ["framework library: com.example.fw:example-fw-core:1.0.0: no jar found under its artifact name or "
                 "coordinates",
                 "framework library: com.example.fw:example-fw-web: no jar found under its artifact name or coordinates "

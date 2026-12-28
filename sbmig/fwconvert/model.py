@@ -359,6 +359,8 @@ class ConvertOptions:
     carry_rules: Optional[dict[str, Any]] = None    # knowledge/fwconvert/carry.yml 내용. None이면 파일을 읽는다
     # 어떤 pom도 선언하지 않은 프로젝트 안 jar의 경로(원본 루트 기준). None이면 전환이 직접 찾는다
     bundled_jars: Optional[tuple[str, ...]] = None
+    # 읽지 않을 폴더(원본 루트 기준). 접수가 이번 실행에서 빼는 모듈 복사본 폴더다
+    ignored_dirs: tuple[str, ...] = ()
     # True면 프레임워크의 서비스 XML과 SQL 파일이 없어도 전환한다. 옮길 자바 소스도 화면 파일도 없으면 전환하지 않는다
     force: bool = False
 

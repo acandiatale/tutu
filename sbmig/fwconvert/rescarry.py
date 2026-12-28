@@ -32,7 +32,8 @@ Java file of the result module, R6) = no row when it holds the same bytes from a
 the count or byte cap reached = ``limit`` (and every later file); unreadable at read time = ``unreadable``; a file
 that defines a key the datasource settings took a secret from (``DatasourceScan.secret_keys``, read as Java properties
 from the bytes about to be carried, so within the carry's own size limit) = ``datasource-copy`` (S1). At most
-``max_resource_rows`` rows per reason; exact numbers in ``ContextCarry.left_counts``. No content enters a row: paths
+``max_resource_rows`` rows per reason. Last, a file the project's own build copies into the classes from a folder
+that is no classpath folder is a ``build-copy:not-on-classpath`` row (v2.1z-fy, ``buildcopy``); exact numbers in ``ContextCarry.left_counts``. No content enters a row: paths
 only (masked by ``ctxcarry._shown``)."""
 from __future__ import annotations
 
@@ -40,9 +41,10 @@ import fnmatch
 import os
 import posixpath
 import re
+from collections.abc import Callable
 from typing import Any
 
-from .carry import KIND_RESOURCE, CarriedBytes
+from .carry import KIND_BUILD_COPY, KIND_RESOURCE, CarriedBytes
 from .naming import backup_like
 
 # 이보다 작은 파일은 비밀번호 키를 찾을 때 늘 properties 형식으로 읽는다. 큰 파일은 키 이름이 바이트에 있을 때만 읽는다
@@ -129,13 +131,13 @@ class _Step:
 
     # ---- 행 -------------------------------------------------------------------------------
 
-    def row(self, why: str, name: str, file: str, ref: str = "") -> None:
+    def row(self, why: str, name: str, file: str, ref: str = "", kind: str = KIND_RESOURCE) -> None:
         """옮기지 않은 파일을 이유(``why``)와 함께 행으로 남긴다.
         행은 이유마다 상한까지만 남기고, 전체 개수는 빠짐없이 센다."""
-        key = f"{KIND_RESOURCE}:{why}"
+        key = f"{kind}:{why}"
         self.exact[key] = self.exact.get(key, 0) + 1
         if self.exact[key] <= self.rules.max_resource_rows:
-            self.c.row(KIND_RESOURCE, printable(name), why, file=printable(file), ref=printable(ref))
+            self.c.row(kind, printable(name), why, file=printable(file), ref=printable(ref))
 
     # ---- classpath 폴더 ----------------------------------------------------------------------
 
@@ -339,7 +341,25 @@ class _Step:
         if count:
             # 옮긴 파일이 없으면 개수 키를 두지 않는다. 읽는 쪽은 없는 키를 0으로 본다
             c.result.counts["resources"] = count
+        self._build_copies(lambda rel: accounted(rel) or root_of(rel) is not None)
         c.result.left_counts.update(self.exact)
+
+    def _build_copies(self, handled: Callable[[str], bool]) -> None:
+        """원본의 빌드가 classpath 폴더 밖에서 클래스 폴더로 복사하던 파일을 행으로 남긴다. 옮기지는 않는다.
+        다른 부분이 옮겼거나 이미 행으로 남긴 파일(``handled``)과 테스트 소스는 뺀다.
+
+        Contract: docs/INTERFACES.md "v2.1z-fy" part D. Name = the classpath path the build gives the file, file = its
+        path in the tree, ref = the pom that copies it."""
+        from .buildcopy import copied_into_classes
+        from .owncarry import POM_MAX_BYTES
+        poms = [f for f in self.tree.files if posixpath.basename(f) == "pom.xml"]
+        named = {r.file for r in self.c.rows}
+        for rel, cp, pom in copied_into_classes(self.c.root, poms, self.rules.max_entries, POM_MAX_BYTES):
+            low = rel.lower()
+            if (handled(rel) or printable(rel) in named or low.endswith(".java") or low.startswith("src/test/")
+                    or "/src/test/" in low or self._maven_out(cp)):
+                continue
+            self.row("not-on-classpath", cp, rel, pom, kind=KIND_BUILD_COPY)
 
     def _held(self) -> dict[str, tuple[str | None, bytes | None, str]]:
         """결과에 이미 있는 경로를 반환한다. 대소문자를 가리지 않는 키와 (원본, 바이트, 결과 경로)다."""

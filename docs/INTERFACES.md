@@ -17757,3 +17757,44 @@ generated boot module still inherits the root's `<sourceDirectory>`. C: a Boot a
 annotated class inside a library jar is not looked for; a class below the application's package annotated without a URL
 pattern is still scanned. A: the `<classifier>` stays on a bumped artifact; an alias and the official name both declared
 stay two declarations; the `aliases` of a mandatory artifact are not read.
+
+## v2.1z-fy — the conversion reads the tree the way the shared intake reads it
+
+The conversion runs before the shared intake steps and read the as-is tree by its own rules. Four differences are gone.
+A project with none of the shapes comes out byte for byte as before.
+
+**A. Copies of a module.** `ConvertOptions.ignored_dirs: tuple[str, ...] = ()`: folders relative to the source root that
+no step reads. `Orchestrator._stray_dirs()` finds them once per run, before anything is read: the rule of
+`_intake_stray_poms` (`find_stray_pom_copies`, then `guard_stray_copies`); a failure = none. `ws.ignored_dirs` is not
+changed (it would stay for the generated tree).
+- `inventory.ignoring(root, folders)` (context manager) and `inventory.tree_walk(top, onerror=None)` are the one
+  mechanism: every tree walk of `sbmig/fwconvert/` uses `tree_walk` (a test holds this). The set lives in a context
+  variable. A source folder that a live pom names inside such a folder is still read, because the walk starts in it.
+- `convert_project`, `recarry`, `run_port` enter the block from the options. `convertible_summary(src, rules,
+  ignored_dirs=())` and `nothing_to_carry(src, rules, ignored_dirs=())` take the folders as a keyword, which the
+  orchestrator passes only when there are any.
+- `_convert_bundled_jars` and `_convert_web_xml` leave out the same folders (the second one now after the guard too).
+- `ConvertResult.skipped`, first, one line per folder: `<folder>: a copy of a module of this project (its pom has the
+  same coordinates), not read` (`pipeline.STRAY_LINE`; Korean in `i18n.py`).
+
+**B. A rootless tree without an aggregator.** `cv.read_names(ws, planned=False)`. With `planned=True` (the orchestrator:
+`convert.package_root` is empty) and several top poms of which not exactly one aggregates others, the names come from
+`plan_aggregator(ws)`: `group_id` and `name`. Source `top poms <paths of the plan's modules, at most 5>[ and <n> more]`
+(`cv.PLANNED_SOURCE`). The refusal stays when there is no plan, when no pom has the plan's group id, or when a name is
+not usable. The plan is only read. With `convert.package_root` set nothing changes.
+
+**C. `<compileSourceRoots>` as text.** `AsisPom.compile_texts` holds the text of an element without child elements. It is
+split at commas and line breaks, each part is resolved on its own (an unknown property drops that part only) and
+split again, as one property may hold several folders.
+
+**D. Files only the build puts on the classpath.** `carry.KIND_BUILD_COPY` = `build-copy` with the one reason
+`not-on-classpath`: name = the classpath path, file = the path in the tree, ref = the pom. It is a kind of its own; the
+nine reasons of `resource` are unchanged. `buildcopy.copied_into_classes(root, poms, limit, max_bytes)` lists them (rules
+in docs/FW-CONVERT.md 3.8); `rescarry._Step._build_copies` drops what another part handled or named and writes at most
+`limits.max_resource_rows` rows, with the exact number in `left_counts`. They count in `own_left_total`. No file is
+opened, so no content reaches a row.
+
+**Limits.** A module no other pom names and that is no copy (a separate batch) is still mixed in. Sources the compiler
+plugin excludes are carried. A copy whose folder also holds a pom of another module is read, as the intake keeps it
+visible. An alias of a transaction manager and the ways the framework can still come back into the result are as
+before. D reads neither profiles nor a build inherited from a parent pom.

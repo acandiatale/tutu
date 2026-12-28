@@ -3479,3 +3479,16 @@ Contract: docs/INTERFACES.md "v2.1z-fu".
 | Real Maven on the results; a started application; a real company repository | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fv".
+
+## Status — 2026-12-28, the conversion reads the tree as the shared intake does (v2.1z-fy)
+
+| Part | State |
+|---|---|
+| A: folders that hold a copy of a module are not read (`ConvertOptions.ignored_dirs`, one shared walker) | done |
+| B: a rootless tree without an aggregator takes its names from the planned root pom instead of being refused | done |
+| C: `<compileSourceRoots>` written as text is read | done |
+| D: a file only the build copies into the classes gets a row (`build-copy:not-on-classpath`) | done |
+| Carrying the files of D; an unlisted module mixed in; sources the compiler excludes | not done, stated as limits |
+| Real Maven on the results; a real framework project | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fy".
