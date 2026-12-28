@@ -17584,3 +17584,44 @@ class is now.
 
 **Limits.** The added candidates count against `FW_INDEX_MAX_JARS` and `FW_INDEX_MAX_ASKS`: with many artifacts under
 other group ids, fewer different ones are read.
+
+## v2.1z-fs — in the framework upgrade an old build under another group id becomes the official artifact that holds its classes
+
+Teams uploaded old generations of the framework under their own group ids and under other artifact names. The same-name
+rule of "v2.1z-ep" (`_extra_members`) does not see them, because `<official>:<same artifactId>` is not published. The
+pom plan now reads the jars. Rule P2h of `docs/FW-UPGRADE.md` section 4.
+
+**Preconditions.** The plan proceeds (core published), `upgrade.group_id` is set and `PomFacts.jar_classes` is not None.
+Otherwise, and when nothing is replaced, files, items and counts are what they were.
+
+**Facts** (`sbmig/fwupgrade/model.py`, filled by `sbmig/loop/upgrade.py build_facts`).
+- `jar_classes(g, a, version) -> frozenset[str] | None`: the top-level classes of the jar (`fwindex.jar_classes`), from
+  the local repository, else `lookup.jar_bytes`. Cached, never raises, at most `OLD_BUILD_MAX_JARS` 40 jars and
+  `OLD_BUILD_MAX_SECONDS` 60 seconds per facts object (checked before a read; one slow download can pass it).
+- `family_names`: the core and the framework-named artifacts whose `<a>/<target>/<a>-<target>.jar` is a regular file in
+  the official group id's folder of the local repository (at most 20; links are not followed). Empty without the setting.
+
+**Decision** (`pomplan._old_builds`, after `_extra_members`). Candidates: `<dependency>` elements of the project's poms
+(management and profiles included), `Framework.looks_named(g, a)`, `g` not official, `published(official, a)` False,
+type jar, scope not `system` / `import`, version known from the element or from the same-key management entry of its
+in-tree chain; the project's own artifacts never; at most `MAX_OLD_BUILDS` 20 `(g, a, version)`. Official classes: the
+core, `family_names` and the declared published names, at most `MAX_OFFICIAL_JARS` 20, at the target. An old jar with
+at least `OLD_BUILD_MIN_SHARE` 0.5 of its classes there is replaced by the one name with the most hits (tie: the core,
+then by name). The decision is per `(g, a)`: a readable version below the share leaves all its versions alone.
+`Framework.replaced` holds the result; `Framework.member` is False for such a key, so it is not raised, not moved and
+not a `REMOVED_MODULE`.
+
+**Rewrite** (`pomplan._replace_old_builds`, the last step of `plan_poms`). Group id and artifact id become the official
+ones, a written `<version>` the target, the `<classifier>` goes; scope, optional and exclusions stay. A version-less
+element stays version-less when its in-tree chain managed it (that entry is rewritten too), else it gets the target
+version. If the same list already holds the official artifact (jar, no classifier), the element is removed; in
+`<dependencies>` the kept one takes a wider scope and loses `<optional>` when the removed one was not optional.
+
+**Report.** `GROUP_CHANGED` with the reason `replaced` of `GROUP_REASONS`: `replaced: <old g>:<a>, <official>:<new a>`,
+once per pom and artifact; `groups_changed` per element. `declared_after_upgrade` answers the new coordinates for such
+a key. INFO, once per candidate: `framework jar <g>:<a>:<v>: <n> of <m> classes are in the upgraded framework (<name>
+<n>, …): replaced by <official>:<target>`, or `…: left as it is`, or `framework jar <g>:<a>:<v>: not read`.
+
+**Limits.** Renamed packages do not match. A version-less use managed only outside the project starts nothing. One
+official artifact per old jar; the fix loop's facts ("v2.1z-fp") name others on evidence. A project not detected as a
+framework project never gets here. A `system`-scoped element of a replaced key is left and not named.

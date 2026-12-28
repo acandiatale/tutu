@@ -17,11 +17,13 @@ original otherwise. Versions are compared with `sbmig.build.repo_versions.parse_
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
 import stat
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -29,6 +31,8 @@ from typing import Any
 
 from sbmig.core.models import UpgradeInfo, utcnow
 from sbmig.fwupgrade.model import EDIT_DELETE, EDIT_MOVE, EDIT_WRITE, Edit, PomFacts
+
+log = logging.getLogger("sbmig.loop")
 
 UPGRADE_COMMIT = "upgrade: framework on Spring Boot"
 FLAG_UPGRADED = "framework-upgraded"              # 주의 코드가 아니다
@@ -127,7 +131,8 @@ def declared_after_upgrade(artifact: str, upgrade: Any, official: str) -> str:
 
     `artifact` = `<g>:<a>` as the analysis found it (before the upgrade); `upgrade` = `RunReport.upgrade`;
     `official` = `upgrade.group_id`. Moved = an applied upgrade with a `GROUP_CHANGED` item naming `<g>:<a>`
-    (`what` is `<old g>:<a>`, or `merged: …` / `duplicate: …`, sbmig/fwupgrade/pomplan.py `_move_groups`)."""
+    (`what` is `<old g>:<a>`, or `merged: …` / `duplicate: …`, sbmig/fwupgrade/pomplan.py `_move_groups`; an old
+    build replaced by another official artifact is `replaced: <old g>:<a>, <new g>:<a>`)."""
     off = str(official or "").strip()
     g, _, a = str(artifact or "").partition(":")
     if not off or not a or g == off or upgrade is None or not bool(getattr(upgrade, "upgraded", False)):
@@ -136,6 +141,8 @@ def declared_after_upgrade(artifact: str, upgrade: Any, official: str) -> str:
         if not isinstance(it, dict) or it.get("code") != "GROUP_CHANGED":
             continue
         what = str(it.get("what") or "")
+        if what.startswith(f"replaced: {artifact}, "):
+            return what.rpartition(", ")[2]
         what = what.split(": ", 1)[1] if what.startswith(("merged: ", "duplicate: ")) else what
         if what == artifact:
             return f"{off}:{a}"
@@ -500,8 +507,72 @@ def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Pat
                        managed_versions={str(k): str(v) for k, v in (bom.managed or {}).items()},
                        bom_property_values={str(k): str(v) for k, v in (bom.properties or {}).items()
                                             if str(k).endswith("version")},
-                       bom_imports=bom_imports, jar_state=_jar_state_of(lookup))
+                       bom_imports=bom_imports, jar_state=_jar_state_of(lookup),
+                       jar_classes=_jar_classes_of(lookup, local_repo),
+                       family_names=_family_names(local_repo, official, core, out.target, rules))
     return out
+
+
+FAMILY_NAMES_MAX = 20                  # 클래스를 읽을 공식 아티팩트 이름 수의 상한
+OLD_BUILD_MAX_JARS = 40                # 옛 빌드를 비교하려고 한 실행에서 읽는 jar 수의 상한
+OLD_BUILD_MAX_SECONDS = 60             # 그 jar들을 읽고 받는 데 쓰는 시간의 상한. 받기 전에 확인한다
+
+
+def _jar_classes_of(lookup: Any, local_repo: Path | None) -> Callable[[str, str, str], frozenset[str] | None]:
+    """jar의 최상위 클래스 이름을 읽는 함수를 만든다. 로컬 저장소의 jar를 먼저 읽고, 없으면 저장소에서 받는다.
+    읽지 못했거나 개수나 시간 상한을 넘으면 None을 돌려준다. 같은 jar는 한 번만 읽고 예외를 던지지 않는다."""
+    from sbmig.build.fwindex import jar_classes, local_jar, safe_coordinates
+    cache: dict[tuple[str, str, str], frozenset[str] | None] = {}
+    fetch = getattr(lookup, "jar_bytes", None) if lookup is not None else None
+    spent = 0.0
+
+    def load(g: str, a: str, v: str) -> frozenset[str] | None:
+        path, state = local_jar(Path(local_repo), g, a, v) if local_repo is not None else (None, "absent")
+        if state == "other":
+            return None
+        source = path if state == "file" else (fetch(g, a, v) if callable(fetch) else None)
+        names = jar_classes(source) if source else None
+        return frozenset(names) if names is not None else None
+
+    def classes(g: str, a: str, v: str) -> frozenset[str] | None:
+        nonlocal spent
+        key = (g, a, v)
+        if key in cache:
+            return cache[key]
+        if not safe_coordinates(g, a, v) or len(cache) >= OLD_BUILD_MAX_JARS or spent >= OLD_BUILD_MAX_SECONDS:
+            return None
+        t0 = time.monotonic()
+        try:
+            cache[key] = load(g, a, v)
+        except Exception as e:  # noqa: BLE001 - 읽지 못한 jar는 클래스를 모르는 것으로 둔다
+            log.debug("framework upgrade: a jar could not be read: %s", type(e).__name__)
+            cache[key] = None
+        spent += time.monotonic() - t0
+        return cache[key]
+    return classes
+
+
+def _family_names(local_repo: Path | None, official: str, core: str, target: str, rules: Any) -> tuple[str, ...]:
+    """공식 groupId에서 클래스를 읽을 계열 아티팩트 이름을 반환한다. core와, 로컬 저장소에 대상 버전 jar가 있는 것이다.
+    로컬 저장소는 그 groupId의 폴더 하나만 본다. 링크는 따라가지 않고 이름은 20개까지만 담는다."""
+    if not official or not core:
+        return ()
+    from sbmig.build.fwindex import local_jar, safe_coordinates
+    from sbmig.fwupgrade.modules import Framework, family_prefix, family_prefixes
+    names: set[str] = set()
+    try:
+        fw = Framework(group_id=official, core=core, prefix=family_prefix(core), prefixes=family_prefixes(rules))
+        base = Path(local_repo).joinpath(*official.split(".")) if local_repo is not None else None
+        if base is not None and stat.S_ISDIR(os.lstat(base).st_mode):
+            for a in sorted(os.listdir(base)):
+                if a == core or not safe_coordinates(official, a, target) or not fw.looks_named(official, a):
+                    continue
+                if all(os.path.lexists(d) and stat.S_ISDIR(os.lstat(d).st_mode) for d in (base / a, base / a / target)) \
+                        and local_jar(Path(local_repo), official, a, target)[1] == "file":
+                    names.add(a)
+    except Exception as e:  # noqa: BLE001 - 폴더를 읽지 못하면 core만 본다
+        log.debug("framework upgrade: the local family could not be listed: %s", type(e).__name__)
+    return (core, *sorted(names)[:FAMILY_NAMES_MAX - 1])
 
 
 def _jar_state_of(lookup: Any) -> Any:

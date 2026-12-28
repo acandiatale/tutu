@@ -321,6 +321,11 @@ class PomFacts:
     # jar 파일 하나가 있는지 묻는 함수(g, a, 버전, classifier). found, absent, unreadable 가운데 하나를 돌려준다
     # None이면 묻지 않는다. 그때 계열 의존성의 classifier는 그대로 두고 확인 항목으로 알린다
     jar_state: Callable[[str, str, str, str | None], str] | None = None
+    # jar 하나의 최상위 클래스 전체 이름을 읽는 함수(g, a, 버전). 읽지 못한 jar는 None을 돌려준다
+    # 함수가 없으면 다른 groupId의 옛 빌드를 공식 아티팩트로 바꾸지 않는다
+    jar_classes: Optional[Callable[[str, str, str], Optional[frozenset[str]]]] = None
+    # 공식 groupId에 대상 버전 jar가 있는 계열 아티팩트 이름. 옛 빌드의 클래스를 이 jar들에서 찾는다
+    family_names: tuple[str, ...] = ()
 
 
 @dataclass

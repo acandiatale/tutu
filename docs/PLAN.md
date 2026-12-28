@@ -3431,3 +3431,15 @@ Contract: docs/INTERFACES.md "v2.1z-fq".
 | A real framework project; a measurement with a real model | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fr".
+
+## Status — 2026-12-28, an old framework build under another name becomes the official artifact that holds its classes (v2.1z-fs)
+
+| Part | State |
+|---|---|
+| `sbmig/fwupgrade/pomplan.py`: candidates by name, decision by the jars' class names, rewrite as the plan's last step | done |
+| `sbmig/loop/upgrade.py`: `jar_classes` (local repository, then the lookup, capped) and `family_names` | done |
+| Reason `replaced` in both reports; the fix loop's scope facts name the new coordinates | done |
+| Renamed packages; a second official artifact for one old jar; a use managed only outside the project | not done, stated as limits |
+| A real framework project; real Maven on a replaced declaration | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fs".

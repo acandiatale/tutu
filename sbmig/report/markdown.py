@@ -2198,6 +2198,8 @@ UPGRADE_REASONS_EN: dict[str, str] = {
     "merged": "declared twice after the change: only the declaration that covers the other was kept",
     "duplicate": ("declared twice after the change with different scope, optional flag or exclusions: both "
                   "declarations were kept; remove one"),
+    "replaced": ("an old build of the framework under another name: its classes are in the new framework's jar, so the "
+                 "declaration now names that artifact (old, new)"),
     NEAR_TEMPLATE: "not turned into Spring Boot settings because of {why} ({names}); the file is carried as it is.",
     "near:several-mappings": "several handler mappings",
     "near:mapping-property": "a handler mapping setting Spring Boot cannot take",

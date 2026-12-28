@@ -1810,6 +1810,7 @@ UPGRADE_REASONS_KO: dict[str, str] = {
     # 공식 groupId로 옮긴 선언(pomplan.GROUP_REASONS)
     "merged": "바꾼 뒤 같은 선언이 둘이 되어 다른 쪽을 포함하는 선언 하나만 남긴 선언",
     "duplicate": "바꾼 뒤 같은 선언이 둘인데 scope, optional, exclusion이 서로 달라 둘 다 두었습니다. 하나를 지워 주세요",
+    "replaced": "예전 jar의 클래스가 새 프레임워크 jar에 들어 있어 그 아티팩트로 바꾼 선언(예전, 새 이름 순서)",
     NEAR_TEMPLATE: "Spring Boot 설정으로 바꾸지 못한 이유: {why}({names}). 설정 파일을 그대로 옮겨 불러옵니다.",
     "near:several-mappings": "주소 매핑 Bean이 여럿",
     "near:mapping-property": "주소 매핑 Bean에 옮길 수 없는 속성이 있음",

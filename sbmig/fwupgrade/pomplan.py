@@ -19,6 +19,9 @@ Decisions where the document is silent (*sbmig*, named in the hand-over report):
   that group id in the same plan that raises its version, when `<official>:<artifactId>` is published at the
   target (`_move_groups`, item `GROUP_CHANGED`); every "is published at the target" answer asks under the
   official group id (`_Ctx.published`);
+- an old build of the framework under another group id whose own name is not published officially is declared as
+  the official artifact whose jar holds its classes (`_old_builds` decides from the jars, `_replace_old_builds`
+  writes it as the last step, item `GROUP_CHANGED` reason `replaced`);
 - after P2 a family dependency's `<classifier>` is removed only when the target version's classifier jar exists in
   no repository of the set (every one answered) nor the local repository and the plain jar exists (item
   `CLASSIFIER_REMOVED`); otherwise it stays, with item `CLASSIFIER_KEPT` and a reason of `CLASSIFIER_REASONS`
@@ -56,6 +59,7 @@ version and property edits change elements directly instead of the editor's muta
 the whole document twice)."""
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections import Counter
@@ -78,6 +82,7 @@ from sbmig.fwupgrade.modules import (
     dependency_elements,
     family_prefix,
     family_prefixes,
+    managed_in_chain,
     own_artifacts,
     parse_pom_bytes,
     read_tree,
@@ -90,6 +95,8 @@ from sbmig.fwupgrade.modules import (
 )
 from sbmig.restructure.pom_editor import PomEditError, PomEditor, property_ref
 from sbmig.restructure.restructurer import VERSION_LIKE_RE
+
+log = logging.getLogger(__name__)
 
 COMPILER = ("org.apache.maven.plugins", "maven-compiler-plugin")
 WAR_PLUGIN = ("org.apache.maven.plugins", "maven-war-plugin")
@@ -529,6 +536,7 @@ def _family(c: _Ctx) -> None:
 GROUP_REASONS = (
     "merged",               # 옮기고 나니 같은 목록에 같은 선언이 있어 다른 쪽을 덮는 선언 하나만 남겼다
     "duplicate",            # 옮기고 나니 같은 선언이 둘인데 scope, optional, exclusion이 달라 둘 다 두었다
+    "replaced",             # 옛 jar의 클래스가 새 프레임워크 jar에 있어 그 아티팩트로 바꿔 썼다
 )
 # scope의 넓이. 넓은 scope가 좁은 scope를 덮는다. provided와 runtime은 서로 덮지 않는다
 _SCOPE_RANK = {"compile": 3, "provided": 2, "runtime": 2, "test": 1}
@@ -1604,6 +1612,152 @@ def _extra_members(tree: Tree, fw: Framework, facts: PomFacts) -> frozenset[tupl
     return frozenset(out)
 
 
+# ---------------------------------------------------------------------------
+# 다른 groupId와 다른 이름으로 올린 프레임워크의 옛 빌드
+# ---------------------------------------------------------------------------
+OLD_BUILD_MIN_SHARE = 0.5       # 옛 jar의 클래스 가운데 새 프레임워크에 있어야 하는 비율
+MAX_OLD_BUILDS = 20             # 한 계획에서 내용을 확인하는 옛 빌드 (g, a, 버전)의 상한
+MAX_OFFICIAL_JARS = 20          # 클래스를 읽는 공식 아티팩트의 상한
+
+
+def _plain_jar(tree: Tree, rel: str, el: Any) -> bool:
+    """의존성 요소가 저장소의 jar를 가리키면 True를 반환한다. 다른 type과 system, import scope는 False다."""
+    typ = text(el, "type")
+    return (not typ or tree.resolve(rel, typ) == "jar") and \
+        (tree.resolve(rel, text(el, "scope")) or text(el, "scope")) not in ("system", "import")
+
+
+def _managed_version(tree: Tree, rel: str, key: tuple[str, str, str, str]) -> str:
+    """pom의 부모 체인에서 같은 키의 관리 항목이 정한 버전을 반환한다. 없거나 풀지 못하면 빈 문자열이다."""
+    return tree.resolve(rel, managed_in_chain(tree, rel, key))
+
+
+def _old_builds(tree: Tree, fw: Framework, facts: PomFacts) -> dict[tuple[str, str], str]:
+    """팀이 다른 groupId로 올린 프레임워크의 옛 빌드를 찾아 (g, a)와 바꿔 쓸 공식 아티팩트 이름을 반환한다.
+    - 이름이 프레임워크 같고, 같은 이름이 공식 groupId의 대상 버전에 없는 jar만 본다
+    - 옛 jar의 클래스가 공식 jar들에 절반 이상 있으면 바꾼다. 가장 많이 든 아티팩트 하나를 고른다
+    - 버전을 모르거나 jar를 읽지 못하면 그대로 둔다. core의 클래스를 읽지 못하면 아무것도 바꾸지 않는다
+
+    Contract: docs/INTERFACES.md "v2.1z-fs". The decision is per `(g, a)`: when the poms name several versions of
+    one, a readable version below the share leaves it alone, and the hits of the readable ones are summed."""
+    ask = facts.jar_classes
+    if ask is None or not fw.official or not fw.group_id:
+        return {}
+
+    def published(a: str) -> bool | None:
+        try:
+            return bool(facts.published(fw.official, a))
+        except Exception:  # noqa: BLE001 - 조회에 실패하면 없는 것인지 알 수 없다
+            return None
+
+    def read(g: str, a: str, v: str) -> frozenset[str]:
+        try:
+            return frozenset(ask(g, a, v) or ())
+        except Exception:  # noqa: BLE001 - 읽지 못한 jar는 클래스를 모르는 것으로 둔다
+            return frozenset()
+
+    def shown(*parts: str) -> str:
+        return ":".join(p if safe_name(p) else "?" for p in parts)
+
+    found: set[tuple[str, str, str]] = set()
+    declared: set[str] = set()                        # 같은 이름이 공식 groupId에도 있는 계열 아티팩트
+    for rel in sorted(tree.poms):
+        for el, _managed in dependency_elements(tree.poms[rel].root):
+            g, a = tree.resolve(rel, text(el, "groupId")), tree.resolve(rel, text(el, "artifactId"))
+            if not g or not fw.looks_named(g, a):
+                continue
+            state = published(a)
+            if state:
+                declared.add(a)
+            if state is not False or g == fw.official or not _plain_jar(tree, rel, el):
+                continue
+            v = tree.resolve(rel, text(el, "version")) if text(el, "version") else \
+                _managed_version(tree, rel, dep_key(tree, rel, el))
+            if v:
+                found.add((g, a, v))
+    if not found:
+        return {}
+    names = [fw.core, *sorted((declared | set(facts.family_names)) - {fw.core})][:MAX_OFFICIAL_JARS]
+    official = {fw.core: read(fw.official, fw.core, facts.target_version)}
+    if not official[fw.core]:
+        log.info("framework jar %s: not read", shown(fw.official, fw.core, facts.target_version))
+        return {}
+    for name in names[1:]:
+        official[name] = read(fw.official, name, facts.target_version)
+    union = frozenset().union(*official.values())
+    checked = [(k, read(*k)) for k in sorted(found)[:MAX_OLD_BUILDS]]
+    hits: dict[tuple[str, str], Counter[str]] = {}
+    short: set[tuple[str, str]] = set()
+    for (g, a, _v), classes in checked:
+        if classes and len(classes & union) / len(classes) < OLD_BUILD_MIN_SHARE:
+            short.add((g, a))
+        elif classes:
+            hits.setdefault((g, a), Counter()).update({n: len(classes & got) for n, got in official.items()})
+    out = {k: min(n, key=lambda x: (-n[x], x != fw.core, x)) for k, n in hits.items() if k not in short}
+    for (g, a, v), classes in checked:
+        if not classes:
+            log.info("framework jar %s: not read", shown(g, a, v))
+            continue
+        each = sorted(((n, len(classes & got)) for n, got in official.items()), key=lambda x: (-x[1], x[0]))
+        where = ", ".join(f"{shown(n)} {k}" for n, k in each if k)
+        log.info("framework jar %s: %d of %d classes are in the upgraded framework%s: %s", shown(g, a, v),
+                 len(classes & union), len(classes), f" ({where})" if where else "",
+                 f"replaced by {shown(fw.official, out[(g, a)])}" if (g, a) in out else "left as it is")
+    return out
+
+
+def _replace_old_builds(c: _Ctx) -> None:
+    """``_old_builds``가 고른 옛 빌드의 선언을 공식 아티팩트로 바꿔 쓴다. pom 계획의 마지막 단계다.
+    - groupId와 artifactId를 바꾸고, 쓰여 있던 버전은 대상 버전으로 바꾸고, ``<classifier>``는 지운다
+    - 같은 목록에 그 공식 아티팩트가 이미 있으면 이 선언을 지운다
+    - scope, optional, exclusion은 그대로 두고 ``<exclusion>`` 안의 옛 좌표도 바꾸지 않는다
+
+    A version-less element stays version-less when a management entry of its in-tree chain (rewritten here too)
+    gave it its version; managed by a pom outside the project only, it gets the literal target: that pom manages
+    the old coordinates. One `GROUP_CHANGED` item per pom and artifact (`replaced: <old g>:<a>, <new g>:<a>`),
+    count `groups_changed` per element."""
+    tree, fw = c.tree, c.fw
+    seen: set[tuple[str, str]] = set()
+    for rel in sorted(c.eds) if fw.replaced else ():
+        ed = c.eds[rel]
+        for el, managed in dependency_elements(ed.root):
+            g, a = c.group_of(rel, el), tree.resolve(rel, text(el, "artifactId"))
+            target = fw.replaced.get((g, a))
+            if target is None or not _plain_jar(tree, rel, el):
+                continue
+            twin = _plain_twin(c, rel, el, fw.official, target)
+            if twin is not None:
+                if not managed:
+                    _widen(c, rel, twin, el)
+                _remove_dependency(ed, el)
+            else:
+                literal = bool(text(el, "version")) or not _managed_version(tree, rel, dep_key(tree, rel, el))
+                ed.set_child_text(el, "groupId", fw.official)
+                ed.set_child_text(el, "artifactId", target)
+                ed.set_child_text(el, "version", c.facts.target_version if literal else None)
+                ed.set_child_text(el, "classifier", None)
+            c.counts["groups_changed"] += 1
+            names = ", ".join(x for x in (safe_coordinate(g, a), safe_coordinate(fw.official, target)) if x)
+            what = f"replaced: {names}" if names else "replaced"
+            if (rel, what) not in seen:
+                seen.add((rel, what))
+                c.items.append(Item("GROUP_CHANGED", rel if safe_name(rel.replace(" ", "_")) else "", what))
+
+
+def _widen(c: _Ctx, rel: str, kept: Any, gone: Any) -> None:
+    """지울 선언의 scope가 남길 선언보다 넓으면 남길 선언에 그 scope를 쓴다. optional도 한쪽이 아니면 지운다.
+    그대로 지우면 test로만 선언한 아티팩트가 남아 컴파일이 깨질 수 있다."""
+    ed, tree = c.eds[rel], c.tree
+
+    def val(el: Any, name: str) -> str:
+        return (tree.resolve(rel, text(el, name)) or text(el, name)).lower()
+    old, new = val(kept, "scope") or "compile", val(gone, "scope") or "compile"
+    if _SCOPE_RANK.get(new, 0) > _SCOPE_RANK.get(old, 9):
+        ed.set_child_text(kept, "scope", None if new == "compile" else new)
+    if val(kept, "optional") == "true" and val(gone, "optional") != "true":
+        ed.set_child_text(kept, "optional", None)
+
+
 def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generated_root: str = "") -> PomPlan:
     """업그레이드에서 바뀌는 pom의 새 바이트를 만든다. 바뀐 pom만 ``files``에 담는다. 파일에는 쓰지 않는다.
     - 올릴 것이 없는 프로젝트면 빈 계획을 반환한다
@@ -1627,6 +1781,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
     fw = Framework(group_id=summary.group_id, core=summary.core, prefix=family_prefix(summary.core),
                    prefixes=family_prefixes(rules), own=own_artifacts(tree), official=configured_group(rules))
     fw.extra = _extra_members(tree, fw, facts)
+    fw.replaced = _old_builds(tree, fw, facts)
     c = _Ctx(tree, rules, facts, fw)
     c.items.extend(tree.problems)
     originals: dict[str, bytes] = {}
@@ -1660,6 +1815,7 @@ def plan_poms(root: Path, summary: Summary, rules: Any, facts: PomFacts, generat
     _boot_plugin_versions(c)
     _managed_versions(c)
     _orphan_properties(c)
+    _replace_old_builds(c)
     for rel in sorted(c.eds):
         data = pom_bytes(c.eds[rel])
         if data != originals[rel]:
@@ -1677,6 +1833,7 @@ __all__ = [
     "GROUP_REASONS",
     "MAX_CLASSIFIER_CHECKS",
     "NOT_WEB_REASONS",
+    "OLD_BUILD_MIN_SHARE",
     "RESOURCES_PLUGIN",
     "UNREADABLE_REASONS",
     "WAR_PLUGIN",

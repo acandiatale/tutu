@@ -357,3 +357,19 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   property a groupId was written with (others may use it), or a pom outside the project. Do not run this without an
   applied upgrade: the old versions really are under the other group ids. Do not change how other missing artifacts
   are triaged.
+
+### An old framework build under another name is recognised by its classes (2026-12-28, v2.1z-fs).
+- **An old framework build under another name is recognised by its classes (2026-12-28, v2.1z-fs).** Teams uploaded old
+  generations of the framework under their own group ids and under other artifact names (a bare `example-fw`,
+  `example-fw-security`). The same-name rule needs `<official>:<same artifactId>`, so such a jar stayed, compiled
+  against javax, and the run ended as an owner decision. The user refused a table of names per project ("then it is not
+  an agent"). Rule P2h (`docs/FW-UPGRADE.md` section 4, contract `docs/INTERFACES.md` "v2.1z-fs"): the plan reads the
+  class names of the old jar and of the official jars at the target, and declares the official artifact that holds most
+  of them when at least half are there.
+  **Rules.** (1) **The name only makes a jar a candidate; its classes decide.** (2) A jar that was not read decides
+  nothing, and without the core's classes nothing is replaced. (3) A replaced key leaves the family for the rest of the
+  plan (`Framework.replaced`, `member`): a new step that recognises the family must ask `member`, not `name_matches`.
+  (4) What is written must resolve: a use only an outside pom manages gets the literal version, because that pom
+  manages the old coordinates, and a removed duplicate passes its wider scope on.
+  **What not to do.** Do not add a table of old names. Do not edit an `<exclusion>`. Do not lower the share to catch a
+  jar whose packages were renamed: too few common classes is what another library looks like.

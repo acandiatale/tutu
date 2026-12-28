@@ -508,12 +508,14 @@ class Framework:
     official: str = ""
     # 세 번째 groupId로 선언했지만 공식 groupId에 대상 버전이 있어 계열로 보는 (g, a). pom 계획만 채운다
     extra: frozenset[tuple[str, str]] = frozenset()
+    # 다른 groupId의 옛 빌드 (g, a)와 그 클래스가 든 공식 아티팩트 이름. pom 계획만 채운다
+    replaced: dict[tuple[str, str], str] = field(default_factory=dict)
 
     def member(self, group_id: str, artifact_id: str) -> bool:
         """g:a가 프레임워크 계열이면 True를 반환한다. groupId가 같고 이름이 접두어로 시작해야 한다.
         설정한 공식 groupId도 같은 groupId로 본다. 프로젝트의 pom이 만드는 아티팩트는 계열이 아니다."""
-        if not self.group_id or not artifact_id:
-            return False
+        if not self.group_id or not artifact_id or (group_id, artifact_id) in self.replaced:
+            return False                              # 다른 공식 아티팩트로 바꿔 쓸 옛 빌드는 올리거나 옮기지 않는다
         if group_id != self.group_id and (not self.official or group_id != self.official) \
                 and (group_id, artifact_id) not in self.extra:
             return False
@@ -526,6 +528,15 @@ class Framework:
         if any(p and artifact_id.startswith(p) for p in (self.prefix, *self.prefixes)):
             return True
         return bool(self.core_match and _safe_match(self.core_match, group_id, artifact_id))
+
+    def looks_named(self, group_id: str, artifact_id: str) -> bool:
+        """``name_matches``보다 넓게, 접두어에서 끝의 구분자를 뗀 이름 그대로인 것과 다른 구분자로 이은 것도 본다.
+        예: 접두어가 ``example-fw-``면 ``example-fw``와 ``example-fw_tag``도 True다."""
+        if not artifact_id or (group_id, artifact_id) in self.own:
+            return False
+        stems = {p.rstrip("-_.") for p in (self.prefix, *self.prefixes)} - {""}
+        return any(artifact_id == s or artifact_id.startswith((s + "-", s + "_", s + ".")) for s in stems) \
+            or self.name_matches(group_id, artifact_id)
 
     def release_group(self, group_id: str) -> str:
         """계열 아티팩트의 릴리스를 찾을 groupId를 반환한다. 공식 groupId를 설정했으면 그 값이다."""
@@ -1016,7 +1027,7 @@ def dep_key(tree: Tree, rel: str, el: Any) -> tuple[str, str, str, str]:
             tree.resolve(rel, text(el, "type")) or "jar", tree.resolve(rel, text(el, "classifier")))
 
 
-def _managed_in_chain(tree: Tree, rel: str, key: tuple[str, str, str, str]) -> str:
+def managed_in_chain(tree: Tree, rel: str, key: tuple[str, str, str, str]) -> str:
     """체인의 dependencyManagement에서 같은 관리 키의 버전 텍스트를 찾는다. 없으면 빈 문자열이다.
     가까운 pom의 항목이 이긴다. 버전의 속성은 호출하는 쪽이 쓰는 pom에서 푼다."""
     for q in tree.chain(rel):
@@ -1049,7 +1060,7 @@ def module_family_version(tree: Tree, rel: str, fw: Framework, rules: Any) -> st
             v = _resolve_low(tree, rel, version)
         else:
             # Maven은 관리 버전의 속성을 그 의존성을 쓰는 pom에서 푼다. 자식이 덮어쓴 값이 이긴다
-            mv = _managed_in_chain(tree, rel, key)
+            mv = managed_in_chain(tree, rel, key)
             v = _resolve_low(tree, rel, mv) if mv else _outside_version(tree, rel, key[0], key[1], rules)
         if v:
             found.append(v)
