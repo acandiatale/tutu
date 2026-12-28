@@ -35,19 +35,6 @@ FIRST_LISTING = "asis-artifacts-first.json"     # 정규화가 통과했을 때 
 PROOF_LISTING = "proof-artifacts.json"          # 증명이 실패했을 때 남겨 두는 두 번째 목록
 
 
-def _git_list(ws: Any, args: list[str], paths: list[str]) -> set[str]:
-    """경로 목록을 표준 입력으로 넘겨 git 명령을 실행하고, git이 출력한 경로를 반환한다.
-    출력한 경로가 없으면 빈 집합이다. 명령이 실패해도 빈 집합이고, 해당하는 경로가 없는 것으로 본다."""
-    if not paths:
-        return set()
-    try:
-        cp = ws._git_bytes(*args, check=False, input=b"\0".join(os.fsencode(p) for p in paths) + b"\0")
-    except Exception as e:  # noqa: BLE001 - git을 묻지 못하면 아무것도 확인되지 않은 것으로 본다
-        log.debug("normalize: git %s failed: %s", args[0], e)
-        return set()
-    return {os.fsdecode(x) for x in (cp.stdout or b"").split(b"\0") if x}
-
-
 def _tracked(ws: Any):
     """경로 목록에서 git이 추적하는 것만 골라 주는 함수를 만든다. 정규화 계획이 옮길 파일을 정할 때 쓴다."""
     def fn(paths: list[str]) -> set[str]:
@@ -56,11 +43,6 @@ def _tracked(ws: Any):
         known = set(_tracked_files(ws))
         return {p for p in paths if p in known}
     return fn
-
-
-def _ignored(ws: Any):
-    """경로 목록에서 git의 ignore 규칙에 걸리는 것만 골라 주는 함수를 만든다. 정규화 계획에 넘긴다."""
-    return lambda paths: _git_list(ws, ["check-ignore", "-z", "--stdin"], paths)
 
 
 def joined_modules(orch: Any, artifact_modules: set[str]) -> set[str]:
@@ -143,7 +125,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
 
         def plan_and_edit(listing: dict[str, Any], extra: list[tuple[str, str]] | None) -> tuple[Any, Any]:
             p = nz.plan_normalization(ws.root, listing, artifact_modules, is_outside_build=ws.is_outside_build,
-                                      tracked=_tracked(ws), ignored=_ignored(ws), java_files=java_files,
+                                      tracked=_tracked(ws), java_files=java_files,
                                       class_roots=lambda m: nz.compiled_source_roots(ws.root, m, effective),
                                       uncompiled=extra, skip=joined)
             if p is None:
@@ -224,17 +206,17 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             ok, counts, diffs, why = _prove(orch, first, first_bytes, rec0, touched, uncompiled, moved_loose,
                                             [plan.module] if uncompiled else [])
         except Exception as e:  # noqa: BLE001 - 옮기거나 증명하다 실패하면 되돌리고 지금처럼 진행한다
-            _undo(orch, pre)
+            _undo(orch, pre, plan)
             _restore_first(orch, first, first_bytes, rec0, None)
             return _undone(orch, report, plan, f"the step failed ({type(e).__name__}: {e})", {}, [])
         except BaseException:
             # 중단은 트리와 첫 목록을 되돌린 뒤 그대로 다시 던진다. 실행은 다른 곳의 중단과 똑같이 끝난다
-            _undo(orch, pre)
+            _undo(orch, pre, plan)
             _restore_first(orch, first, first_bytes, rec0, None)
             _undone(orch, report, plan, "the run was interrupted", {}, [])
             raise
         if not ok:
-            _undo(orch, pre)
+            _undo(orch, pre, plan)
             return _undone(orch, report, plan, why, counts, diffs)
     proof = orch._packaging_asis
     try:
@@ -272,7 +254,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                    "saved": saved.get(t, "")} for t in plan.replaced],
         removed=[r.what for r in edit.removals], removals=[r.as_dict() for r in edit.removals] + copies, left=left,
         ant_files=ant, proof=counts, commit=sha, why=why, differences=[nz.diff_text(d) for d in diffs[:10]],
-        difference_counts=nz.difference_counts(diffs))
+        difference_counts=nz.difference_counts(diffs), hidden=list(plan.hidden))
     orch._normalization = rec
     ws.journal({"event": "layout_normalized", "module": plan.module, "commit": sha,
                 "moved": rec.moved, "copied": rec.copied, "replaced": rec.replaced, "removed": rec.removed,
@@ -281,8 +263,13 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                 "left": {k: len(v) for k, v in left.items()}, "ant_files": ant,
                 **({"source_copies": {"count": sc["count"], "files": sc["files"]}} if sc else {}),
                 **({"fed_elsewhere": fed} if fed else {}),
+                **({"hidden": rec.hidden} if rec.hidden else {}),
                 **({"uncompiled": len(uncompiled), "compile_error": uncompiled_error} if uncompiled else {}),
                 **({"differences": rec.differences, "difference_counts": rec.difference_counts} if diffs else {})})
+    if rec.hidden:
+        k = len(rec.hidden)
+        log.info("normalize: %d file(s) the project's ignore rules hide were copied into %s, the originals stay: %s%s",
+                 k, plan.module, ", ".join(rec.hidden[:5]), f" (+{k - 5} more)" if k > 5 else "")
     if diffs:
         n = rec.difference_counts
         log.warning("normalize: %s builds from its own folders now (%d moved, %d copied); kept although the rebuilt "
@@ -652,16 +639,23 @@ def _tracked_files(ws: Any) -> list[str]:
         return []
 
 
+def _replaced_dir(ws: Any) -> Path:
+    """덮어쓸 모듈 파일의 사본을 두는 실행 폴더 안의 폴더를 반환한다."""
+    return Path(ws.run_dir) / "normalize" / "replaced"
+
+
 def _apply(orch: Any, plan: nz.Plan, edit: nz.PomEdit) -> dict[str, str]:
     """계획대로 파일을 옮기고 pom을 쓴다. 덮어쓸 파일은 실행 폴더에 먼저 저장한다. 저장한 경로를 반환한다."""
     ws = orch.ws
     root = Path(ws.root)
     saved: dict[str, str] = {}
-    base = Path(ws.run_dir) / "normalize" / "replaced"
+    base = _replaced_dir(ws)
     for t in plan.replaced:
         dst = base / t
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / t, dst)
+        part = dst.with_name(dst.name + ".part")
+        shutil.copy2(root / t, part)
+        os.replace(part, dst)                      # 되돌리기가 이 사본을 쓰므로 끝까지 저장한 것만 제 이름을 갖는다
         saved[t] = dst.relative_to(Path(ws.run_dir)).as_posix()
     for m in plan.copied:                          # 원래 파일을 옮기기 전에 복사부터 한다
         dst = root / m.target
@@ -768,11 +762,22 @@ def _restore_first(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: An
     orch._packaging = rec
 
 
-def _undo(orch: Any, pre: str) -> None:
-    """트리를 정규화 전 커밋으로 되돌린다. 덮어쓴 파일도 커밋에서 돌아온다. 되돌리지 못하면 RuntimeError를 던진다."""
+def _undo(orch: Any, pre: str, plan: nz.Plan) -> None:
+    """트리를 정규화 전 커밋으로 되돌린다. 덮어쓴 파일도 커밋에서 돌아온다. 되돌리지 못하면 RuntimeError를 던진다.
+    git이 추적하지 않던 파일은 커밋에 없다. 그 자리에 새로 만든 파일은 지우고, 덮어쓴 파일은 저장해 둔 사본으로 되돌린다."""
     ws = orch.ws
+    root = Path(ws.root)
     try:
+        for t in {m.target for m in plan.moves} - set(plan.replaced):
+            if (root / t).is_file():
+                (root / t).unlink()                    # 커밋하기 전에 실패했으면 무시 규칙에 걸린 파일을 git이 지우지 않는다
         ws.revert_to(pre)
+        known = set(_tracked_files(ws)) if plan.replaced else set()
+        for t in plan.replaced:
+            copy = _replaced_dir(ws) / t
+            if t not in known and copy.is_file():
+                (root / t).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(copy, root / t)
     except Exception as e:
         raise RuntimeError(f"the normalisation could not be undone: {type(e).__name__}: {e}") from e
     if ws.head() != pre or ws.status_paths():

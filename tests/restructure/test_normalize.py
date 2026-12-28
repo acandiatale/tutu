@@ -101,13 +101,15 @@ def test_git_is_asked_once_about_the_sources_however_many_there_are(tmp_path):
     assert len(plan.moves) == 300 and calls == [300]
 
 
-def test_untracked_source_and_ignored_target_are_refused(tmp_path):
+def test_untracked_source_is_copied_and_ignored_target_is_planned(tmp_path):
     _write(tmp_path, BASE)
     listing = {"entries": [_entry("page", "i.jsp", "DEV/html/i.jsp")]}
-    with pytest.raises(nz.Refused, match="not tracked"):
+    plan = nz.plan_normalization(tmp_path, listing, {"APP/WEB"}, tracked=lambda ps: set(ps) & {"APP/WEB/pom.xml"})
+    assert plan.hidden == ["DEV/html/i.jsp"] and [m.op for m in plan.moves] == ["copy"]
+    plan = nz.plan_normalization(tmp_path, listing, {"APP/WEB"}, ignored=lambda ps: set(ps))
+    assert plan.hidden == [] and [m.op for m in plan.moves] == ["move"]
+    with pytest.raises(nz.Refused, match="not tracked"):                 # git gave no list at all
         nz.plan_normalization(tmp_path, listing, {"APP/WEB"}, tracked=lambda ps: set())
-    with pytest.raises(nz.Refused, match="ignore rules"):
-        nz.plan_normalization(tmp_path, listing, {"APP/WEB"}, ignored=lambda ps: set(ps))
 
 
 def _pom(body: str) -> str:

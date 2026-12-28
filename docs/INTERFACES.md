@@ -10257,9 +10257,9 @@ the listing does not name stay where they are; emptied folders are removed. No n
 `refused`, no flag, tree untouched) when: two modules qualify; a source is also the source of another module's
 entry; a class source is not `.java`, is a `module-info.java`, or its package disagrees; a class's source is not
 decided (above); a source is a symbolic link; two sources would go to one target, or two targets differ only in
-letter case; a target is a symlink / folder or itself the source of another entry; a source git does not track or
-a target the project's ignore rules hide; the pom cannot be edited (below); the working tree has uncommitted
-changes.
+letter case; a target is a symlink / folder or itself the source of another entry; the pom cannot be edited
+(below); the working tree has uncommitted changes. A source git does not track and a target the project's ignore
+rules hide do not refuse: see "v2.1z-fo".
 
 **The pom of M** (`normalize.edit_pom`, `PomEditor`: formatting and comments kept). Judged on resolved values:
 `${basedir}`, `${project.basedir}`, `${project.build.directory}`, `${project.build.finalName}`, the properties of M's
@@ -16379,7 +16379,7 @@ such projects never had their sources moved.
   before, and so is every other refusal.
 - Those files move as sources: `<root>/<rel>` to `<module>/src/main/java/<rel>`. The package line is not read. They
   pass the checks every move passes (a symbolic link, a path that cannot be placed, two sources for one target, an
-  existing target with other bytes, not tracked, hidden by ignore rules). Sources of classes the listing does hold
+  existing target with other bytes; an untracked one is copied, "v2.1z-fo"). Sources of classes the listing does hold
   move as the listing says.
 - A classpath `.java` of the listing whose source is one of those files is a copy of a source, not a resource: it is
   not planned and not proved. The record counts these copies; `source-copies` holds only copies of compiled classes.
@@ -17420,3 +17420,45 @@ Not verified: the PowerShell block, the page and the deck on Windows, `scripts/e
 
 Not in this step: the fallback of the e2e scripts to a JDK path of one developer PC when `JAVA21_HOME` / `JAVA8_HOME`
 is unset (the document tells the reader to pass both); a generated deck.
+
+## v2.1z-fo — a file the project's ignore rules hide is copied by the layout normalisation, not refused
+
+**The failure.** The intake commits the upload with `git add -A` and force-adds only ignored JARS
+(`Workspace._force_add_ignored_jars`). Any other file of the upload that the project's own `.gitignore` hides (a
+common Java ignore file hides `*.zip`, `*.war`, `*.tar.gz`) is in the working tree and untracked. When a module
+packaged such a file from a folder outside itself, `plan_normalization` refused the whole module (`… is not tracked
+by git in the run's copy`, or `… is a path the project's ignore rules hide` for the target), and for a framework
+project or a `hollow-reactor` tree `stop_run` turned the refusal into an abort (exit 3).
+
+**Now.**
+- **An untracked source is copied.** Every `Move` of a source git does not track gets `op = "copy"`; `_apply`
+  copies it to its target(s). The original is never moved, deleted or added: it stays where it was, untracked. The
+  reason is the undo: it is a git reset, and a moved untracked file would be lost. `Plan.hidden` lists these sources.
+- **A hidden target is accepted.** `Workspace.commit(paths=…)` adds with `-f`, so the normalisation commit tracks the
+  target; an undo removes it; a later plain commit records a change of it. `plan_normalization` still takes
+  `ignored=` and does not use it.
+- **One refusal stays for a broken git.** When a source is untracked and the module's own `pom.xml` is reported
+  untracked too, git gave no file list: the plan refuses with `<module>/pom.xml is not tracked by git in the run's
+  copy` instead of turning every move into a copy.
+- **Told once.** `LayoutNormalization.hidden` (left out of `report.json` when empty), journal `layout_normalized`
+  key `hidden` (only when not empty), log `normalize: N file(s) the project's ignore rules hide were copied into
+  <module>, the originals stay: …`, and one hand-over line: `layout normalized: N file(s) were copied into
+  <module>, not moved, because the project's git ignore rules hide them; the originals stay where they were: …`
+  (Korean pattern in `sbmig/report/i18n.py`). The two older refusal patterns stay for old run folders.
+- **The undo** (`_undo(orch, pre, plan)`) first deletes the targets the step created (a failure before the commit
+  leaves copies git does not know), resets to the commit before, then puts back a module file that was hidden,
+  replaced and saved under `<run dir>/normalize/replaced/`. The saved copy is written under a `.part` name and
+  renamed.
+- **Unchanged.** A tree whose sources are all tracked plans, commits, records and reports as before. `stop_run`,
+  `folders_keep_working`, `normalize.on_failure`, `normalize.keep_differences`: untouched. No new setting.
+
+No fixture: the scenario is a case of `tests/loop/test_normalize_maven.py` (a `.gitignore` with `*.zip`, a zip with a
+Korean name under the outside web folder; the rebuilt WAR holds it, no difference), and
+`tests/loop/test_normalize_hidden.py` covers plan, step, undo and a hidden target with real git.
+
+Not in this step: the report section "Layout normalisation" does not list the copied files (with only hidden files
+outside it says 0 files were taken; the hand-over line has the number); the plan's other refusals over one file (a
+symbolic link, two sources for one target, names that differ only in letter case, a path that cannot be placed)
+still refuse the module; if a later step moves a copy to another ignored path it is in `result.zip` and not in
+`changes.patch`, as for hidden files that were inside a module from the start. Not verified: a whole run with such
+a file on the cluster, Windows.

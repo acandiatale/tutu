@@ -408,7 +408,7 @@ pom이 프레임워크를 선언하지 않으면 여기서는 아무것도 정�
 | 1.1.2 | `joined_modules` | `sbmig/loop/normalize_step.py` | 접수가 `<parent>`만 보고 더 넣은 모듈을 정규화 대상에서 빼려고 골라냅니다. 이런 모듈까지 대상으로 세면 대상이 둘이 되어 원래 되던 정규화를 하지 못합니다. |
 | 1.1.3 | `candidate_entries` | `sbmig/restructure/normalize.py` | 첫 산출물 목록에서 모듈 밖의 파일로 만든 항목을 모듈별로 찾습니다. 하나도 없으면 정규화를 하지 않고, 그 사실을 로그와 저널(`layout_normalize_none`)에 남깁니다(`_nothing`). |
 | 1.1.3.1 | `proof_listing` | `sbmig/restructure/normalize.py` | 정규화를 계획하고 증명할 때 쓸 목록을 만듭니다. 원래 산출물 목록에 두 가지를 더합니다. 첫째, 클래스 폴더의 `.java` 항목을 나눕니다. 같은 산출물에 클래스가 없으면 리소스 항목으로 넣고, 클래스가 있으면 소스 사본으로 보고 뺍니다(`with_java`, `java_split`). 둘째, `WEB-INF/lib`의 jar 가운데 올린 파일과 바이트가 같은 것을 옮길 파일로 넣습니다. |
-| 1.1.4 | `plan_normalization` | `sbmig/restructure/normalize.py` | 어떤 파일을 어디로 옮길지 계획합니다. git이 추적하는 파일인지, 무시 규칙에 걸리는지도 확인합니다. |
+| 1.1.4 | `plan_normalization` | `sbmig/restructure/normalize.py` | 어떤 파일을 어디로 옮길지 계획합니다. 프로젝트의 `.gitignore`에 걸려 git이 추적하지 않는 파일은 옮기지 않고 복사하도록 표시합니다. 원래 파일은 제자리에 둡니다. |
 | 1.1.5 | `edit_pom` | `sbmig/restructure/normalize.py` | 모듈 pom에서 바깥 소스, 리소스, war 설정을 지운 새 내용을 만듭니다. 산출물 목록으로 설명되지 않는 설정은 지우지 않습니다. |
 | 1.1.5.1 | `other_module_inputs` | `sbmig/restructure/normalize.py` | 다른 모듈의 pom이 읽는 프로젝트 안의 폴더를 찾습니다. 이 모듈의 폴더 자체는 뺍니다. 곧 지울 antrun이 그 폴더에 넣던 파일이 있으면 `fed_entries`가 파일 이름으로 풀어 기록합니다. |
 | 1.1.3.2 | `outdated_why` | `sbmig/restructure/normalize.py` | 첫 목록에 `outdated_deleted`가 있을 때, 파일을 옮기지 않는 이유를 한 줄로 만듭니다. 원래 빌드를 다시 돌렸더니 war 플러그인이 다른 빌드 단계가 넣은 파일을 지웠다는 뜻입니다. |
@@ -418,7 +418,7 @@ pom이 프레임워크를 선언하지 않으면 여기서는 아무것도 정�
 | 1.1.8 | `_prove` | `sbmig/loop/normalize_step.py` | 옮긴 트리가 원래와 같은 산출물을 만드는지 확인합니다. 트리의 복사본을 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 비교합니다. |
 | 1.1.8.1 | `Orchestrator._packaging_observe_run` | `sbmig/loop/orchestrator.py` | 프로젝트의 복사본을 만들어 변환 전 상태로 빌드하고 산출물 목록을 남깁니다. 정규화를 증명할 때는 `proof=True`로 부릅니다. |
 | 1.1.8.2 | `few_differences` | `sbmig/restructure/normalize.py` | 다른 항목이 있을 때 옮긴 채로 둘 만큼 적은지 판단합니다. 클래스, 배포 서술자, `web.xml`이 가리키는 설정 파일이 하나라도 다르면 아니라고 답합니다. 그 밖의 파일은 종류별로 다른 항목 수가 `normalize.keep_differences` 한도 안이어야 합니다. |
-| 1.1.9 | `_undo` | `sbmig/loop/normalize_step.py` | 클래스가 다르거나, 다른 항목이 한도보다 많거나, 산출물을 다시 만들지 못했을 때 트리를 정규화 전 커밋으로 되돌립니다. |
+| 1.1.9 | `_undo` | `sbmig/loop/normalize_step.py` | 클래스가 다르거나, 다른 항목이 한도보다 많거나, 산출물을 다시 만들지 못했을 때 트리를 정규화 전 커밋으로 되돌립니다. git이 추적하지 않아 복사해 둔 파일은 직접 지웁니다. |
 | 1.1.10 | `_undone` | `sbmig/loop/normalize_step.py` | 정규화를 되돌린 이유를 저널과 기록에 남깁니다. 이 기록을 보고 `stop_run`이 실행을 멈춥니다. |
 | 2 | `Orchestrator._after_normalize` | `sbmig/loop/orchestrator.py` | 정규화가 통과한 뒤, 옮긴 트리로 분석(`Orchestrator._step_analyze`)과 계획(`Orchestrator._step_plan`)을 다시 합니다. 그 전에 보고서를 첫 분석 직전으로 되돌리고 플래그를 붙입니다. |
 | 3 | `Orchestrator._finalize_normalization` | `sbmig/loop/orchestrator.py` | 실행이 끝날 때 정규화 결과를 알리는 인수인계 줄을 씁니다. 정규화 기록과 결과 트리를 보고 만듭니다. |

@@ -3382,3 +3382,17 @@ Contract: docs/INTERFACES.md "v2.1z-fm".
 | The PowerShell block of the hand-over document's day 2 | read, not run |
 
 Contract: docs/INTERFACES.md "v2.1z-fn".
+
+## Status — 2026-12-28, a file the project's ignore rules hide no longer stops the layout normalisation (v2.1z-fo)
+
+| Part | State |
+|---|---|
+| A source git does not track (hidden by the project's `.gitignore`; the intake force-adds only ignored jars) is copied into the module, its original stays | done |
+| A target the project's ignore rules hide is accepted; the normalisation commit tracks it | done |
+| Record and journal key `hidden`, one INFO line, one hand-over line in English and Korean | done |
+| The undo removes copies made before the commit and puts back a hidden module file that was replaced | done |
+| The report section "Layout normalisation" does not list these files (the hand-over line does) | not done |
+| The plan's other refusals over one file (a symbolic link, two sources for one target, letter case, a path that cannot be placed) | unchanged: they still refuse the module |
+| A whole run with such a file on the cluster; Windows | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fo".

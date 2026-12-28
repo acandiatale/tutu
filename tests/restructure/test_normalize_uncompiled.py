@@ -77,13 +77,16 @@ def test_uncompiled_sources_pass_the_checks_of_every_move(tmp_path):
                                          r"`APP/WEB/src/main/java/a/B.java`"):
         nz.plan_normalization(root, listing, {"APP/WEB"},
                               uncompiled=[("DEV/src/a/B.java", "DEV/src"), ("DEV/gen/a/B.java", "DEV/gen")])
-    # not tracked, hidden by the ignore rules
-    with pytest.raises(nz.Refused, match="is not tracked by git"):
-        nz.plan_normalization(root, listing, {"APP/WEB"}, uncompiled=[("DEV/src/a/B.java", "DEV/src")],
-                              tracked=lambda paths: {p for p in paths if p != "DEV/src/a/B.java"})
-    with pytest.raises(nz.Refused, match="ignore rules hide"):
-        nz.plan_normalization(root, listing, {"APP/WEB"}, uncompiled=[("DEV/src/a/B.java", "DEV/src")],
-                              ignored=lambda paths: {p for p in paths if p.endswith("/a/B.java")})
+    # not tracked: copied, never moved; a target the ignore rules hide changes nothing
+    plan = nz.plan_normalization(root, listing, {"APP/WEB"}, uncompiled=[("DEV/src/a/B.java", "DEV/src")],
+                                 tracked=lambda paths: {p for p in paths if p != "DEV/src/a/B.java"})
+    assert plan.hidden == ["DEV/src/a/B.java"] and [m.source for m in plan.copied] == plan.hidden
+    plan = nz.plan_normalization(root, listing, {"APP/WEB"}, uncompiled=[("DEV/src/a/B.java", "DEV/src")],
+                                 ignored=lambda paths: {p for p in paths if p.endswith("/a/B.java")})
+    assert plan.hidden == [] and "DEV/src/a/B.java" in {m.source for m in plan.moved}
+    # git lists nothing, not even the module's pom: no answer from git, so nothing is planned
+    with pytest.raises(nz.Refused, match="`APP/WEB/pom.xml` is not tracked by git"):
+        nz.plan_normalization(root, listing, {"APP/WEB"}, tracked=lambda paths: set())
 
 
 def test_an_uncompiled_symlink_is_refused(tmp_path):

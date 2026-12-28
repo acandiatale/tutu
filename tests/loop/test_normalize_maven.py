@@ -165,6 +165,16 @@ def test_a_backup_copy_stays_and_the_compiled_source_is_moved(mcfg, tmp_path):
     assert '"source": "DEV/src/com/example/bill/Codes.java"' in first
 
 
+def test_a_file_the_ignore_rules_hide_is_copied_and_the_rebuilt_war_holds_it(mcfg, tmp_path):
+    source, target = "DEV/public_html/help/양식.zip", "APP/WEB/src/main/webapp/help/양식.zip"
+    ws = _ws(tmp_path, _layout(_web(), {".gitignore": "target/\n*.zip\n", source: "form"}))
+    _orch, report = _run(mcfg, ws)
+    rec = report.layout_normalization
+    assert rec is not None and rec.state == "normalized" and rec.differences == [], rec
+    assert rec.hidden == [source] and rec.proof["page"] == {"asis": 2, "found": 2}
+    assert (ws.root / source).read_bytes() == (ws.root / target).read_bytes() == b"form"
+
+
 def test_compiler_settings_are_carried_and_the_classes_are_byte_identical(mcfg, tmp_path):
     ws = _ws(tmp_path, _layout(_web("<parameters>true</parameters><debug>false</debug>")))
     _orch, report = _run(mcfg, ws)

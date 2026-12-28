@@ -2618,6 +2618,16 @@ class LayoutNormalization(BaseModel):
     differences: list[str] = Field(default_factory=list)        # 다시 만든 산출물에서 다른 항목(10개까지)
     difference_counts: dict[str, int] = Field(default_factory=dict)   # 옮긴 채로 둔 실행의 종류별 차이 수. 같으면 비어 있다
     commit: str = ""
+    # 프로젝트의 무시 규칙에 걸려 git이 추적하지 않는 원래 파일. 옮기지 않고 복사했고 원래 자리에도 있다
+    hidden: list[str] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def _ser(self, handler: Any) -> dict[str, Any]:
+        # 그런 파일이 없는 실행의 report.json이 달라지지 않도록 키를 뺀다
+        data = handler(self)
+        if isinstance(data, dict) and not data.get("hidden"):
+            data.pop("hidden", None)
+        return data
 
 
 class RunReport(BaseModel):

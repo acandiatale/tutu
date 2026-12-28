@@ -139,6 +139,7 @@ def normalize_lines() -> list[str]:
               nz.stop_reason("APP/WEB", "`DEV/l.xml` is a symbolic link")]
     # v2.1z-fb: the move is kept although the rebuilt artifact differs in a few entries
     kept = kept_record()
+    lines.append(nz.hidden_line("APP/WEB", ["DEV/help/a.zip", "DEV/help/b.zip"]))
     lines.append(nz.differs_line("APP/WEB", nz.proof_why(diffs)))
     lines.append(nz.differs_line("APP/WEB", nz.proof_why(diffs[:1])))
     lines.append(nz.summary_line(kept, ({"app-back/src/main/java": 1}, 0)))
@@ -261,6 +262,38 @@ def test_every_line_has_a_korean_form():
     assert "Maven 표준 빌드가 모듈의 표준 폴더에서" in tr_line("ko", antrun)            # the antrun line, its first half
     dropped = next(x for x in lines if "were not kept" in x)
     assert "파일 거르기 설정(`<excludes>`)은 컴파일러 플러그인 설정으로 옮기지 않았습니다" in tr_line("ko", dropped)
+
+
+def test_files_the_ignore_rules_hide_are_told_once_in_both_languages():
+    # copied, not moved: counted by their own line, not as "copied under another name"
+    zips = [f"DEV/help/양식{i}.zip" for i in range(2)]
+    copies = [{"source": z, "target": z.replace("DEV", "APP/WEB/src/main/webapp"), "source_root": "DEV",
+               "tail": z[4:]} for z in zips]
+    rec = record()
+    before = nz.record_lines(rec, None)
+    rec.copied, rec.hidden = rec.copied + copies, zips
+    lines = nz.record_lines(rec, None)
+    line = ("layout normalized: 2 file(s) were copied into `APP/WEB`, not moved, because the project's git ignore rules "
+            "hide them; the originals stay where they were: `DEV/help/양식0.zip`, `DEV/help/양식1.zip`")
+    assert [x for x in lines if x not in before] == [line] and lines.count(line) == 1
+    assert tr_line("ko", line) == (
+        "`APP/WEB` 모듈로 옮기면서 파일 2개는 복사했습니다. 프로젝트의 `.gitignore` 규칙에 걸려 git에 올라가지 않은 파일이라 "
+        "원래 위치에도 그대로 있습니다: `DEV/help/양식0.zip`, `DEV/help/양식1.zip`.")
+    many = nz.hidden_line("APP/WEB", [f"DEV/{i}.zip" for i in range(9)])
+    assert many.endswith(" (+3 more)") and "9개는 복사했습니다" in tr_line("ko", many)
+    assert tr_line("ko", many).endswith("`DEV/5.zip` 외 3개.")
+    # nothing but hidden files came from outside: the first line still reads, in both languages
+    rec.moved, rec.copied = [], copies
+    first = nz.record_lines(rec, ({}, 0))[0]
+    assert "2 file(s) were taken from them into the module (2 from `DEV`)" in first and "another name" not in first
+    assert "파일 2개를 모듈로 가져왔습니다" in tr_line("ko", first)
+
+
+def test_a_record_without_hidden_files_is_written_as_before():
+    rec = record()
+    assert "hidden" not in rec.model_dump() and "hidden" not in rec.model_dump_json()
+    rec.hidden = ["DEV/a.zip"]
+    assert LayoutNormalization.model_validate_json(rec.model_dump_json()).hidden == ["DEV/a.zip"]
 
 
 def test_no_intermediate_folder_is_named_in_the_lines():

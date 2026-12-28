@@ -4355,6 +4355,11 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: (f"올린 프로젝트의 {m.group('top')} 폴더에서 원래 산출물에 들어 있지 않던 파일 {m.group('n')}개는 그 폴더에 "
                 f"그대로 있습니다. 결과에도 같은 경로에 있습니다({_norm_list_ko(m.group('files'))}). 이관한 빌드에는 "
                 "들어가지 않습니다.")),
+    (rf"^layout normalized: (?P<n>\d+) file\(s\) were copied into (?P<m>{_NORM_CS}), not moved, because the project's "
+     r"git ignore rules hide them; the originals stay where they were: (?P<files>.+)$",
+     lambda m: (f"{m.group('m')} 모듈로 옮기면서 파일 {m.group('n')}개는 복사했습니다. 프로젝트의 `.gitignore` 규칙에 걸려 "
+                "git에 올라가지 않은 파일이라 원래 위치에도 그대로 있습니다: "
+                f"{_norm_list_ko(m.group('files'))}.")),
     (r"^layout normalized: the Ant file (?P<f>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) names folders and files of the upload that were moved "
      r"\((?P<files>.+)\): that Ant build no longer works$",
      lambda m: (f"Ant 파일 {m.group('f')} 안의 경로({_norm_list_ko(m.group('files'))})는 올린 프로젝트에서 옮긴 폴더와 "

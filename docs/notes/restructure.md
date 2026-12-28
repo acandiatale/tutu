@@ -489,3 +489,8 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   with 「자동 변환 실패」 first, because the restructure merges the EAR away; the WARNING lines of other readers
   (build extensions, dependency tree, the rewrite runner) still name the left-out pom; a ZIP whose entry names
   use `\` is refused at intake with the no-pom sentence (reproduced, not known to be a company case).
+
+### A file the ignore rules hide is copied, not refused (2026-12-28, v2.1z-fo).
+- The intake force-adds only ignored jars; any other hidden file of the upload is untracked. The normalisation
+  copies such a source (its undo is a git reset: a moved untracked file would be lost) and accepts a hidden target.
+  One odd file never stops the step.

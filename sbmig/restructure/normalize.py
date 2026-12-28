@@ -118,6 +118,7 @@ class Plan:
     replaced: list[str] = field(default_factory=list)     # 덮어쓸 모듈 파일(내용이 산출물과 다르다)
     already: list[str] = field(default_factory=list)      # 같은 내용이 이미 그 자리에 있는 대상
     tops: list[str] = field(default_factory=list)         # 원래 파일이 있던 최상위 폴더
+    hidden: list[str] = field(default_factory=list)       # git이 추적하지 않아 옮기지 않고 복사하는 원래 파일
 
     @property
     def moved(self) -> list[Move]:
@@ -126,7 +127,8 @@ class Plan:
 
     @property
     def copied(self) -> list[Move]:
-        """복사할 파일만 반환한다. 산출물의 여러 곳에 들어가던 파일이나, 산출물에서 이름이 바뀌던 파일이다."""
+        """복사할 파일만 반환한다. 산출물의 여러 곳에 들어가던 파일, 산출물에서 이름이 바뀌던 파일,
+        git이 추적하지 않는 파일(``hidden``)이다."""
         return [m for m in self.moves if m.op == "copy"]
 
 
@@ -295,7 +297,9 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
                        skip: Iterable[str] = ()) -> Plan | None:
     """원래 산출물 목록에서 정규화 계획을 만든다. 대상 모듈이 없으면 None을 반환한다.
     하지 않을 이유가 있으면 그 한 줄로 Refused를 던진다.
-    ``tracked``는 git이 추적하는 경로를, ``ignored``는 git이 무시하는 경로를 돌려준다.
+    ``tracked``는 git이 추적하는 경로를 돌려준다. 추적하지 않는 원래 파일은 옮기지 않고 복사만 한다.
+    되돌리기가 git reset이라서, 추적하지 않는 파일을 옮기면 되돌릴 때 잃는다.
+    ``ignored``는 받기만 하고 쓰지 않는다. 옮길 위치가 무시 규칙에 걸려도 정규화 커밋이 강제로 추적한다.
     ``java_files``와 ``class_roots``(모듈 폴더를 받아 원래 빌드가 컴파일하는 소스 폴더를 돌려준다)가 있으면
     클래스의 원래 소스가 하나로 정해지는지도 본다.
     ``uncompiled``는 원래 빌드가 컴파일하지 못한 (java 파일, 소스 폴더)다. 소스 폴더 아래 경로 그대로 모듈의
@@ -406,15 +410,17 @@ def plan_normalization(root: Path, listing: dict[str, Any], artifact_modules: se
                 continue
             plan.replaced.append(m.target)
     srcs_l = sorted({m.source for m in plan.moves})
-    if tracked is not None:
+    if tracked is not None and srcs_l:
+        pom = posixpath.join(module, "pom.xml")
         known = tracked(srcs_l)                        # git은 한 번만 묻는다. 파일마다 물으면 프로세스를 파일 수만큼 띄운다
-        missing = [s for s in srcs_l if s not in known]
-        if missing:
-            raise Refused(f"{cs(missing[0])} is not tracked by git in the run's copy")
-    if ignored is not None:
-        hidden = sorted(ignored(sorted({m.target for m in plan.moves})))
-        if hidden:
-            raise Refused(f"{cs(hidden[0])} is a path the project's ignore rules hide")
+        plan.hidden = [s for s in srcs_l if s not in known]
+        if plan.hidden and pom not in tracked([pom]):
+            # 고칠 pom도 추적하지 않는다고 나오면 git의 목록을 얻지 못한 것이다. 모든 파일을 복사로 바꾸지 않는다
+            raise Refused(f"{cs(pom)} is not tracked by git in the run's copy")
+        untracked = set(plan.hidden)
+        for m in plan.moves:
+            if m.source in untracked:
+                m.op = "copy"
     plan.tops = sorted({_top_of(m.source, module) for m in plan.moves})
     if not plan.moves:
         return None
@@ -2109,7 +2115,11 @@ def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
     ``removed_n``은 옮긴 파일 가운데 빌드가 저장소에서 받는 라이브러리라서 최종 빌드 뒤에 지운 jar의 수다.
     ``replaced_n``은 옮긴 파일 가운데 프레임워크 업그레이드가 대신할 설정을 쓰고 지운 파일의 수다."""
     moved = list(getattr(rec, "moved", None) or [])
-    copied = list(getattr(rec, "copied", None) or [])
+    hidden = set(getattr(rec, "hidden", None) or [])
+    # git이 추적하지 않아 복사한 파일은 hidden_line이 따로 알린다. 옮긴 파일이 하나도 없을 때만 여기서 센다
+    copied = [m for m in getattr(rec, "copied", None) or [] if m.get("source") not in hidden]
+    if not moved:
+        moved = list({m["source"]: m for m in getattr(rec, "copied", None) or [] if m.get("source") in hidden}.values())
     groups: dict[str, int] = {}
     for m in moved:
         groups[str(m.get("source_root") or "")] = groups.get(str(m.get("source_root") or ""), 0) + 1
@@ -2148,6 +2158,8 @@ def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
                  removed_n: int = 0) -> list[str]:
     """정규화가 통과한 실행의 인수인계 줄을 기록에서 모두 만든다. 실행 끝에 결과 트리를 알고 나서 호출한다."""
     lines = [summary_line(rec, places, replaced_n, removed_n)]
+    if hidden := list(getattr(rec, "hidden", None) or []):
+        lines.append(hidden_line(rec.module, hidden))
     lines += [uncompiled_line(r) for r in getattr(rec, "removals", None) or []
               if isinstance(r, dict) and r.get("kind") == UNCOMPILED]
     lines += removal_lines(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"),
@@ -2167,6 +2179,12 @@ def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
         lines.append(_fit(f"{DONE_PREFIX}the Ant file {cs(f)} names folders and files of the upload that were moved (",
                           list(hits), "): that Ant build no longer works"))
     return lines
+
+
+def hidden_line(module: str, files: list[str]) -> str:
+    """git이 추적하지 않아 옮기지 않고 복사한 파일을 알리는 인수인계 줄을 만든다. 원래 파일은 제자리에 있다."""
+    return _fit(f"{DONE_PREFIX}{len(files)} file(s) were copied into {cs(module)}, not moved, because the project's git "
+                "ignore rules hide them; the originals stay where they were: ", list(files))
 
 
 def undone_line(module: str, why: str) -> str:
