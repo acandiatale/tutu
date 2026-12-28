@@ -3443,3 +3443,39 @@ Contract: docs/INTERFACES.md "v2.1z-fr".
 | A real framework project; real Maven on a replaced declaration | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fs".
+
+## Status — 2026-12-28, a converted run stays a full migration when a carried library brings the framework (v2.1z-ft)
+
+| Part | State |
+|---|---|
+| `sbmig/loop/orchestrator.py`: the framework check of a converted run never lowers the scope and does not mark the run as a framework project | done |
+| `sbmig/loop/convert.py`, `sbmig/report/i18n.py`: one hand-over line with the library and the framework artifact it reaches, English and Korean | done |
+| `sbmig/analyze/framework_libs.py`: a converted run gets the general library notices | done |
+| Real Maven on a converted project with such a library; a real framework project | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-ft".
+
+## Status — 2026-12-28, the conversion tells the framework's libraries by family and an old build by its jar (v2.1z-fu)
+
+| Part | State |
+|---|---|
+| `sbmig/fwconvert/family.py`: one decision (official group id, pattern, family name, old build) for the whole carry | done |
+| `sbmig/fwconvert/owncarry.py`, `pipeline.py`, `model.py`: the carry uses it; options `framework_group`, `family_prefixes`, `jar_reads` | done |
+| `sbmig/loop/orchestrator.py` `_carry_options` fills the two options | wired by the PM |
+| Korean sentences for the old-build `ref` and the "not confirmed" line | not done |
+| A real framework project | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fu".
+
+## Status — 2026-12-28, three gaps of the general migration's restructure (v2.1z-fv)
+
+| Part | State |
+|---|---|
+| B: the restructure reads a module's main sources from its `<sourceDirectory>` (`_java_dirs`, `_class_taken`) | done |
+| C: `@ServletComponentScan(basePackages = …)` for annotated classes outside the application's package (`servlet_scan.py`) | done |
+| A: an in-house artifact under another group id, decided by the classes of the two jars (`other_group.py`) | done |
+| Korean for the three new hand-over lines | done |
+| `<testSourceDirectory>`, a kept `<classifier>`, an alias and the official name both declared | not done, stated as limits |
+| Real Maven on the results; a started application; a real company repository | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fv".

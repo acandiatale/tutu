@@ -17625,3 +17625,135 @@ a key. INFO, once per candidate: `framework jar <g>:<a>:<v>: <n> of <m> classes 
 **Limits.** Renamed packages do not match. A version-less use managed only outside the project starts nothing. One
 official artifact per old jar; the fix loop's facts ("v2.1z-fp") name others on evidence. A project not detected as a
 framework project never gets here. A `system`-scoped element of a replaced key is left and not named.
+
+## v2.1z-ft — a converted run stays a full migration when a carried library still brings the framework
+
+The analysis after a conversion looks for the framework again, on the generated project. A carried in-house library
+that depends on the framework made that check find it in `dependency:tree`, and with `framework.transitive: apply`
+the converted run became a reduced one: no restructure, no review, no fix loop.
+
+**Rule.** When the conversion replaced the tree in this run (`framework_floor_step.converted(report)`, the flag
+`framework-converted`), `Orchestrator._check_framework` ends in `_converted_still_reached`. The scope is `full` for
+every kind of evidence (direct, parent, bundled, transitive) and for every value of `framework.scope` and
+`framework.transitive`. The plan is the one the same project gets with no framework configured. The dependency tree is
+asked as before. A run that was not converted does not reach this code.
+
+**Record.** `FrameworkUse` keeps its evidence and gets `scope: full`, `way: convert`, `reason: framework artifact …
+found in the converted project → full migration` (`sbmig.loop.convert.keep_full_scope`); `profile.json` is saved
+again. Journal `framework_project` with `scope: full` and `way: convert`; with no evidence `framework_check`, as before.
+One INFO line: `분석: 전환한 프로젝트에 사내 프레임워크가 남아 있음, 전체 이관 유지 (<reason>)`.
+
+**Hand-over.** One line, `sbmig.loop.convert.still_reached_followup(use, own)`, after the first lines
+(`_first_lines_end`): `` framework conversion: the generated project still reaches the in-house framework: `<library
+g:a:v>` brings `<framework g:a v>` — the run stayed a full migration; the owners must replace or upgrade the named
+library with a version that does not depend on the framework ``. The library is the first artifact of `via` that is not
+a module of the project. Other evidence is named by its place (`is declared in`, `is inherited from the parent pom`,
+`lies in the project as`) with `the owners must take the framework out of the named place`. At most 5 items, then
+`and N more`. Korean: `_still_reached_ko` of `sbmig/report/i18n.py`.
+
+**Not a framework run for the reader.** No flag `framework-project`, no `scope=` in `SBMIG-RESULT`, no framework box on
+the page, no framework block in the reports. `framework_libs.framework_run` is False for `way: convert`: the general
+library notices are shown and no line says a library stays because the framework runs on it ("v2.1z-eb"). The flag
+`framework-unchecked` and its line (such a project must not be migrated in full) are not written for a converted run;
+a WARNING says the check could not run.
+
+**Limits.** Maven names one path per artifact and module: a second library that brings the same artifact may show only
+after the first is replaced. An unreadable dependency tree gives a log line and a journal event, no hand-over line.
+
+## v2.1z-fu — in the framework conversion a library is the framework's by family, not by group id, and an old build is recognised by its jar
+
+Before this, one matching artifact under a group id made every artifact of that group id a framework artifact. Teams
+publish the framework under their own group ids beside their own libraries: those were dropped, and the classes using
+them left. An old build with another artifact name was carried into the generated boot pom. Rules: `docs/FW-CONVERT.md` 3.8.
+
+**The decision** (`sbmig/fwconvert/family.py`). `FamilyMatch(group_id, artifact_id) -> bool`, used wherever the carry
+used `ConvertOptions.framework_match`. True when one holds: the group id is the official one; `framework_match`
+accepts it; `Framework.name_matches` (prefix of the core found in the poms, plus `family_prefixes`); it is in
+`old_builds`. `family_of(match, artifacts, own=, official=, prefixes=)` builds it, returns a `FamilyMatch` unchanged and
+None for `match=None` (nothing is the framework). `framework_artifacts`, `transitive_artifacts`, `framework_jar`,
+`framework_types`, `carry_libraries` and `carry_jars` keep their signatures and take either a plain matcher or a
+`FamilyMatch`; with a plain one there is no official group id and no jar is compared.
+
+**Old builds** (`find_old_builds`, called once by `carry_own` before the framework types). Candidates: `<dependency>`
+entries (not management, not profiles, not scope `test`, type jar) that the rules above refuse and `Framework.looks_named`
+accepts; never a module of the tree. Compared with the declared framework artifacts at their declared versions by
+top-level class names (`fwindex.jar_classes`): the file of a resolved `system` dependency, `fwindex.local_jar`, else
+`jar_bytes`. A share of at least `pomplan.OLD_BUILD_MIN_SHARE` (0.5) is an old build. No candidate = no jar read.
+At most `MAX_JARS` 20 and `MAX_SECONDS` 60 (checked before a read), counted in `ConvertOptions.jar_reads` (`JarReads`),
+so the port's later carries reuse the answers and decide the same. Never raises.
+
+**Options** (`ConvertOptions`, passed to `carry_own` when `framework_match` is set): `framework_group: str = ""`
+(`upgrade.group_id`), `family_prefixes: tuple[str, ...] = ()` (`sbmig.loop.upgrade.family_prefixes(cfg)`), `jar_reads`.
+`Orchestrator._carry_options` fills the first two.
+
+**Records.** An old build: row `library:framework` with `ref` = `old build of <g>:<a>`; its packages join
+`FrameworkTypes.packages`. Not decidable (its jar, or a framework jar when the share is below the limit, could not be
+read, or no framework library is declared) and carried: one `skipped` line `framework library: <g>:<a>: looks like the
+framework, not confirmed (<why>); carried as it is`. Below the limit with every jar read: carried, no line.
+
+**Changed for a project without such libraries:** nothing, when its framework sits under the official group id. With
+`upgrade.group_id` empty, a library of the framework's group id whose name is neither matched nor a family name is
+carried now. With it set, a library of the official group id is the framework's also when no core is declared.
+
+**Limits.** Renamed packages do not match. A bundled jar without `pom.properties` counts by its file name as before
+(declared framework name or `framework.artifacts`), not by family name, and is not compared. A dependency declared only in a
+profile is neither carried nor compared.
+
+## v2.1z-fv — the restructure: declared source folders, annotated servlets outside the application's package, in-house artifacts under another group id
+
+Three places where a general migration lost or kept something without saying so. A project without the shape comes out
+byte for byte as before.
+
+### Part B: the main source folder of a module
+`Restructurer._java_dirs(c, module) -> list[str]` (workspace-relative) is the one rule. The first entry is the
+`<build><sourceDirectory>` of the module's pom or of the nearest in-project parent pom that sets one; a leading
+`${basedir}/` or `${project.basedir}/` is stripped (as `_source_roots` does when it moves the folder); any other `${…}`,
+an absolute path, `..`, or no setting = `src/main/java` (`fwupgrade.modules.source_dir(None)`). When the folder is
+another one and `<module>/src/main/java` exists too and is not inside it, that folder is the second entry (a merged
+module may hold both). Users: `_populate_boot`, `_boot_split_moves`, `_boot_split_checks`, `_wrap`, `_keep_boot`,
+`_initializer_followup`, `_boot_dirs`, `_msa_placeholders`, `_lc_sources`, and the name checks of the generated classes
+(`_class_taken`).
+- Files that go to the boot module are written below `src/main/java` by their package when the source folder lies above
+  the default one (`src`, `src/main`).
+- A class found again in the second folder, whose copy was already moved, stays where it is.
+
+### Part C: `@ServletComponentScan`
+`sbmig/restructure/servlet_scan.py`: `annotated_classes(files)`, `plan_scan(base, classes) -> ScanPlan`,
+`metadata_complete(web_xml)`, `not_scanned_followups(plan, registered)`. Only for a generated Application that carries the
+annotation.
+- Every annotated class below the application's package: the bare annotation, as before.
+- Otherwise `@ServletComponentScan(basePackages = {…})`: the application's package first, then the packages of the
+  annotated classes outside it, sorted. No listed package lies inside another one, the application's own included: an
+  overlap would register a class twice.
+- `web.xml` with `metadata-complete="true"`: the container read no annotation, so nothing is widened.
+- A package that reaches an outside `@WebServlet` / `@WebFilter` without a URL pattern (or servlet name) is not
+  listed: Spring Boot maps a registration without patterns to `/*`. A default-package class cannot be scanned. The
+  classes this leaves out, and that `web.xml` does not register, get one hand-over line per reason (Korean in `i18n.py`).
+- `plan_registrations(..., scanned=None)`: tells whether the scan reaches a class. An annotated class of `web.xml` that
+  it does not reach is registered as a bean like any other. `None` (the upgrade flow, and an application class of the
+  project's own) = as before.
+
+### Part A: an in-house artifact under another group id
+`sbmig/restructure/other_group.py adopt_other_groups`, called by `Restructurer.apply` before the mode runs (not for
+`optional_bump` with a `target`; that mode checks optional artifacts only).
+- **Candidates**: elements `PomEditor.artifact_refs` lists whose artifactId is a configured mandatory or optional one
+  and whose resolved group id differs. Never: a configured key or alias, and the project's own modules.
+- **Version**: the element's, resolved through the in-project pom chain; when no element of that `g:a` writes one, the
+  version of the as-is capture (`params["asis_effective"]`).
+- **Official version**: the parent chain's version property (`_spec_property_names`), else the configured version, else
+  the version the chain manages.
+- **Jars**: the local repository first, then `RepositoryLookup.jar_bytes`; cached, at most `MAX_JARS` 20 jars and
+  `MAX_SECONDS` 60 (checked before a read; one slow download can pass it).
+- **Decision** per `g:a`: every declared version is readable and has at least `MIN_SHARE` 0.5 of its top-level classes in
+  the official jar. Then all its elements are renamed. An optional one is bumped by `_bump_optionals`; a mandatory one
+  also gets the configured version at once, and a version property nothing else uses goes.
+- **Left, with one hand-over line per `g:a`**: below the share; a jar not read; no version; a type other than jar;
+  scope `system` / `import`; an optional artifact newer than the official version under `optional_version_policy: floor`.
+- **Log** (INFO, `sbmig.restructure`): `in-house artifact <g2>:<a>:<v>: <n> of <m> classes are in <g>:<a>:<v2>: treated as
+  it`, or `…: left as it is`, or `in-house artifact <g2>:<a>:<v>: not read`.
+
+**Limits.** B: a `<testSourceDirectory>` and a `${property}` in `<sourceDirectory>` are not followed; in a `wrap` layout the
+generated boot module still inherits the root's `<sourceDirectory>`. C: a Boot application's own class is not edited; an
+annotated class inside a library jar is not looked for; a class below the application's package annotated without a URL
+pattern is still scanned. A: the `<classifier>` stays on a bumped artifact; an alias and the official name both declared
+stay two declarations; the `aliases` of a mandatory artifact are not read.

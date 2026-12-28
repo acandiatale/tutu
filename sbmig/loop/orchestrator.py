@@ -1662,6 +1662,13 @@ class Orchestrator:
         out = {"carry_own": True, "framework_packages": tuple(str(p) for p in ccfg.framework_packages or []),
                "framework_match": match if callable(match) else None, "local_repo": local, "jar_bytes": jar_bytes,
                "bundled_jars": self._convert_bundled_jars()}
+        try:
+            # 프레임워크의 공식 groupId와 계열 이름의 앞부분. 옮길 라이브러리가 프레임워크인지 가릴 때 쓴다
+            from sbmig.loop.upgrade import family_prefixes
+            out["framework_group"] = str(getattr(getattr(self.cfg, "upgrade", None), "group_id", "") or "").strip()
+            out["family_prefixes"] = tuple(family_prefixes(self.cfg))
+        except Exception as e:  # noqa: BLE001 - 설정을 읽지 못하면 선언된 groupId와 이름으로만 가린다
+            log.debug("convert: the framework's group id is not known: %s", type(e).__name__)
         if bool(getattr(ccfg, "port", False)):
             # 옮겨 쓰기가 켜져 있을 때만 프레임워크 jar를 받아 실행 폴더에 둔다. 읽을 단계가 없으면 받지 않는다
             from sbmig.loop import convert as cv
@@ -3913,6 +3920,7 @@ class Orchestrator:
         - 찾았으면 플래그 ``framework-project``와 인수인계 줄을 남긴다
         - 부모 pom도 의존성 트리도 읽지 못했으면 플래그 ``framework-unchecked``를 남긴다
         - ``framework.min_supported_version``보다 낮은 버전이면 아무것도 표시하지 않고 True를 반환한다(거절)
+        - 이번 실행이 사내 규정으로 전환한 프로젝트면 무엇을 찾아도 전체 이관을 유지한다(``_converted_still_reached``)
 
         No-op when `profile.framework` is None (no patterns). The tree lookup needs `framework.transitive` !=
         off and no dry run; a failure only adds `transitive: <why>` to `unchecked`; then `decide_scope` again
@@ -3944,6 +3952,9 @@ class Orchestrator:
             # 지원하지 않는 버전이면 프레임워크 실행으로 표시하기 전에 거절한다. 업그레이드가 채운 근거는 판단하지 않는다
             if framework_floor_step.check_analysis(self, report, profile, use):
                 return True
+            if framework_floor_step.converted(report):
+                self._converted_still_reached(report, profile, use)
+                return False
             # 업그레이드할 실행은 근거와 범위를 여기서 정한다. 분석이 근거를 못 찾았어도 프레임워크 실행이다
             use = self._mark_upgraded(report, profile, use)
             self._upgrade_not_applied(report, use)
@@ -3969,6 +3980,35 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001 - 기록이 실패해도 실행은 계속한다
             log.warning("framework check record skipped: %s: %s", type(e).__name__, e)
         return False
+
+    def _converted_still_reached(self, report: RunReport, profile: ProjectProfile, use: Any) -> None:
+        """사내 규정으로 전환한 프로젝트의 프레임워크 검사 결과를 기록한다. 이관 범위는 언제나 전체 이관이다.
+        프레임워크가 남아 있으면 가져오는 라이브러리를 인수인계 줄로 알린다. 프레임워크 프로젝트로 표시하지는 않는다.
+
+        No flag `framework-project` (its help points to a report block a converted run does not have) and no
+        `framework-unchecked` (its line says such a project must not be migrated in full). Journal
+        `framework_project` with scope `full` and way `convert`, else `framework_check`. Contract: docs/INTERFACES.md
+        "v2.1z-ft"."""
+        if use is None:
+            return
+        if not use.found:
+            self.ws.journal({"event": "framework_check", "found": False, "unchecked": list(use.unchecked)})
+            if _framework_undecided(use):
+                log.warning("분석: 전환한 프로젝트에 사내 프레임워크가 남아 있는지 확인하지 못함 (%s)",
+                            "; ".join(use.unchecked)[:300])
+            return
+        from sbmig.loop import convert as cv
+        use = cv.keep_full_scope(use)
+        profile.framework = use
+        self.ws.save_model("profile.json", profile)
+        self.ws.journal({"event": "framework_project", "scope": use.scope, "artifacts": use.keys(),
+                         "evidence": [e.model_dump() for e in use.evidence], "unchecked": list(use.unchecked),
+                         "reason": use.reason, "name": use.name, "fix_loop": bool(use.fix_loop), "way": use.way})
+        own = [f"{p.group_id}:{p.artifact_id}" for p in profile.poms if p.group_id and p.artifact_id]
+        line = cv.still_reached_followup(use, own)
+        log.info("분석: 전환한 프로젝트에 사내 프레임워크가 남아 있음, 전체 이관 유지 (%s)", use.reason)
+        if line and line not in report.manual_followups:
+            report.manual_followups.insert(self._first_lines_end(report), line)
 
     @staticmethod
     def _first_lines_end(report: RunReport) -> int:

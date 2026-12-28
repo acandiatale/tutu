@@ -303,17 +303,20 @@ def dispatcher_mapping_followup(name: str, patterns: list[str]) -> str:
 def plan_registrations(model: WebXmlModel, *, rules: dict[str, SkipRule],
                        lookup: Callable[[str], Optional[ClassInfo]], component_scan: bool,
                        web_path: Callable[[str], str] = lambda p: p, war: bool = False,
-                       facts: Optional[RegistrationFacts] = None) -> RegistrationPlan:
+                       facts: Optional[RegistrationFacts] = None,
+                       scanned: Optional[Callable[[str], bool]] = None) -> RegistrationPlan:
     """web.xml 모델 하나로 등록 계획을 만든다. 선언마다 아래 순서로 정한다.
     - skip 표에 있는 클래스는 Boot에 맡긴다. 설정이 필요하면 Boot 속성이나 인수인계로 남긴다
-    - ``@Web*``이 붙은 클래스는 ``component_scan``일 때 @ServletComponentScan에 맡긴다
+    - ``@Web*``이 붙은 클래스는 ``component_scan``일 때 @ServletComponentScan에 맡긴다. 스캔이 닿지 않는 클래스는 빈으로 만든다
     - 나머지만 Registration 빈으로 만든다
 
     `lookup(fqcn)` finds a class in the project sources; `component_scan` = the Application carries
     @ServletComponentScan; `web_path` maps an as-is web path (JSP location) to its place after the
     front-module move. `facts` decides the rows' `requires:` (a DelegatingFilterProxy that is not the security
     chain becomes a DelegatingFilterProxyRegistrationBean) and enables `plan.properties` (init-params of
-    skipped declarations as Boot keys)."""
+    skipped declarations as Boot keys). `scanned(fqcn)` tells whether the generated scan reaches a class (None:
+    it reaches every annotated class); an annotated class it does not reach is registered like any other, except
+    one in the default package, which no generated class can name."""
     plan = RegistrationPlan()
     src = model.path
     props_on = facts is None or facts.filter_properties
@@ -372,6 +375,12 @@ def plan_registrations(model: WebXmlModel, *, rules: dict[str, SkipRule],
 
     def annotated(kind: str, name: str, cls: str, info: Optional[ClassInfo]) -> bool:
         if info is not None and info.annotated and component_scan:
+            if scanned is not None and not scanned(cls):
+                if "." in cls:
+                    return False
+                plan.notes.append(f"{kind} {name} ({cls}) is annotated but lies in the default package, which "
+                                  "@ServletComponentScan cannot reach; not registered")
+                return True
             plan.annotated.append(cls)
             plan.notes.append(f"{kind} {name} ({cls}) is annotated and registered by @ServletComponentScan")
             return True

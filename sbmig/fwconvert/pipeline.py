@@ -520,6 +520,9 @@ def _carry_plan(src: Path, layout: Layout, options: ConvertOptions, rules: Conve
     if options.jar_file is not None:
         # 함수가 있을 때만 넘긴다. 시험의 대역 carry_own도 그대로 쓸 수 있다
         kw["jar_file"] = options.jar_file
+    if options.framework_match is not None:
+        kw.update(framework_group=options.framework_group, family_prefixes=options.family_prefixes,
+                  jar_reads=options.jar_reads)
     try:
         own, fw = carry_own(src, boot_module=boot, match=options.framework_match, prefixes=options.framework_packages,
                             name=rules.name, local_repo=Path(options.local_repo) if options.local_repo else None,

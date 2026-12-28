@@ -2,6 +2,7 @@
 mappings in the generated controllers, web.xml declarations not carried) have Korean. The English lines are built by the real code."""
 from __future__ import annotations
 
+from sbmig.core.models import FrameworkEvidence, FrameworkUse
 from sbmig.loop import convert as cv
 from sbmig.report.i18n import tr_line
 
@@ -14,9 +15,16 @@ def lines() -> list[str]:
     """Real follow-ups of the conversion step (also fed to tests/report/test_report_i18n.py)."""
     return [cv.SKIPPED_LINE, cv.duplicate_followup(DUPLICATES), cv.duplicate_followup(MANY),
             cv.web_xml_followup(7, WEBXML_COUNTS), cv.web_xml_followup(1, {"unreadable": 1}), cv.FORCED_LINE,
-            *(cv.chosen_skipped_line(r, 3) for r in CHOSEN), LOOK_ALIKE_LINE, *PLACED, STATIC_LINE, *FW_JAR_LINES, BACKUP_WEBXML_LINE]
+            *(cv.chosen_skipped_line(r, 3) for r in CHOSEN), LOOK_ALIKE_LINE, *PLACED, STATIC_LINE, *FW_JAR_LINES,
+            FW_DOUBT_LINE, BACKUP_WEBXML_LINE,
+            cv.still_reached_followup(STILL_REACHED)]
 
 
+# a carried library that still brings the framework into the generated project (v2.1z-ft)
+STILL_REACHED = FrameworkUse(evidence=[
+    FrameworkEvidence(source="transitive", artifact="com.example.fw:example-fw-core", version="1.2.0", where="pom.xml",
+                      via=["com.example.team:team-lib:1.0.0", "com.example.fw:example-fw-core:1.2.0"]),
+    FrameworkEvidence(source="direct", artifact="com.example.fw:example-fw-web", where="pom.xml")])
 CHOSEN = ("nothing to convert", "nothing readable", "carry off", "nothing to carry")
 # the orchestrator's line for a forced conversion with files that only look like framework files (v2.1z-dq)
 LOOK_ALIKE_LINE = cv.forced_unreadable_line(4)
@@ -32,6 +40,8 @@ FW_JAR_LINES = ["framework library: com.example.fw:example-fw-core:1.0.0: no jar
                 "coordinates",
                 "framework library: com.example.fw:example-fw-web: no jar found under its artifact name or coordinates "
                 "(no version to look it up by)"]
+FW_DOUBT_LINE = ("framework library: com.example.team:example-fw: looks like the framework, not confirmed (its jar could "
+                 "not be read); carried as it is")
 CHOSEN_TAIL = " 올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법과 같이 처리했습니다."
 CHOSEN_KO = {
     "nothing to convert": "이 프로젝트에는 사내 프레임워크의 서비스 XML도 SQL 파일도 없고, 이 서버는 그런 프로젝트를 전환하지 "
@@ -116,6 +126,9 @@ def test_static_and_framework_jar_lines():
     assert tr_line("ko", FW_JAR_LINES[0]) == ("프레임워크 라이브러리(com.example.fw:example-fw-core:1.0.0): 아티팩트 이름이나 "
                                              "좌표로 jar 파일을 찾지 못했습니다.")
     assert tr_line("ko", FW_JAR_LINES[1]).endswith("찾지 못했습니다. 버전이 적혀 있지 않아 찾을 수 없었습니다.")
+    assert tr_line("ko", FW_DOUBT_LINE) == ("라이브러리(com.example.team:example-fw): 이름이 사내 프레임워크와 비슷하지만 그 jar "
+                                              "파일을 읽지 못해 프레임워크의 옛 빌드인지 확인하지 못했습니다. 결과 프로젝트에 그대로 "
+                                              "넣었습니다.")
 
 
 def test_backup_web_xml_line():

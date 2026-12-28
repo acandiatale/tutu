@@ -319,3 +319,19 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   reason is a statement about one run; an edit that removes text (a `<version>`) needs to know who then supplies it.
   Still open: a supertype in another jar; a declaration inside a `<profile>`; the flag text says "commented out"
   for a registration that had to stay.
+
+### An in-house artifact declared under another group id is recognised by its classes (2026-12-28, v2.1z-fv).
+- The restructure knew the configured in-house artifacts (`artifacts.mandatory`, `optional`, `aliases`) by exact `g:a`
+  only, while the company repository holds one artifactId under about forty group ids. A team's `lib-auth:1.0` stayed
+  at 1.0 with no line, and a team's `company-core:1.0` stayed in the module while the root got the official one.
+- Now `sbmig/restructure/other_group.py` runs before any file moves: at least half of the declared jar's classes in the
+  official jar = the declaration is renamed in the as-is poms, and every later step sees an ordinary official one.
+  Contract `docs/INTERFACES.md` "v2.1z-fv". Rules that are easy to break:
+  (1) **Never by name alone**: a jar that cannot be read, or a version that is not known, leaves the declaration and
+  writes one hand-over line. (2) **A renamed declaration never keeps a version the official group id may not have**: a
+  mandatory one gets its configured version at once (a nested MSA module is aligned by no later step), and an optional
+  one newer than the configured version is left, because the `floor` policy would keep that version.
+  (3) **Rename first, decide nothing twice**: no later step has a second rule for other group ids. (4) The project's own
+  modules are not candidates, also when a module is called like an in-house artifact.
+- Known: a `<classifier>` stays on the bumped artifact; an alias and the official name both declared give the same
+  `g:a` twice; a mandatory artifact's `aliases` are still not read by the restructure.

@@ -639,6 +639,7 @@ class FrameworkUse(BaseModel):
     # 이 실행에서 빌드 오류 수정 루프를 실행하는지(framework.fix_loop). 줄인 범위가 아니면 뜻이 없다
     fix_loop: bool = False
     # 접수에서 프레임워크를 업그레이드한 실행이면 "upgrade"다. 그때는 레시피 세트와 수정 루프를 upgrade 절에서 정한다
+    # 사내 규정으로 전환한 결과에 프레임워크가 남아 있는 실행이면 "convert"다. 범위는 언제나 full이다
     way: str = ""
 
     @property

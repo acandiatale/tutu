@@ -89,8 +89,10 @@ from .bundled_jars import (
 )
 from .file_accounting import BYPRODUCT_DIRS, SETTINGS_DIR, account, is_byproduct, snapshot
 from .jsp_jakarta import rename_jsp_files
+from .other_group import adopt_other_groups
 from .legacy_apply import LegacyContextMixin
 from .pom_editor import PomEditError, PomEditor, property_ref
+from .servlet_scan import ScanPlan, annotated_classes, metadata_complete, not_scanned_followups, plan_scan
 from .system_jars import bundled_jar_followup, copy_jar_to_module_lib, webinf_left_followup
 from . import webinf_refs
 from .web_resources import classes_sub, classpath_web_resources
@@ -451,6 +453,8 @@ class _Ctx:
     legacy_copied_from: set[str] = field(default_factory=set)
     web_plan_done: bool = False         # 첫 web.xml에 plan_registrations를 실행했다
     web_plan_annotated: bool = False    # 그 결과 @WebServlet / @WebFilter 클래스를 @ServletComponentScan에 맡겼다
+    # 생성한 Application의 @ServletComponentScan이 닿는 범위. Application을 만들지 않았으면 None
+    servlet_scan: ScanPlan | None = None
     asis_final_name: str | None = None
     asis_war_name: str | None = None    # merge할 때 as-is WAR 모듈의 배포 이름
     lc_default_servlet_xml: list[str] = field(default_factory=list)   # <mvc:default-servlet-handler/>가 있는 복사본
@@ -838,6 +842,7 @@ class Restructurer(LegacyContextMixin):
                 c.boot_split = True
             elif mode == "boot_pom" and self._boot_single_split(c):
                 c.boot_split, mode = True, "layout"
+            self._adopt_other_groups(c, mode)
             if mode == "layout":
                 self._layout(c)
             elif mode == "msa_pom":
@@ -868,6 +873,18 @@ class Restructurer(LegacyContextMixin):
         if not result.ok:
             return self._undo_failed(ws, start, result)
         return result
+
+    def _adopt_other_groups(self, c: _Ctx, mode: str) -> None:
+        """다른 groupId로 선언된 사내 아티팩트가 같은 라이브러리면 정식 좌표로 바꾼다(``other_group.py``).
+        파일을 옮기기 전에 한다. 여기서 난 오류로 재구성이 실패하지는 않는다."""
+        if mode == "optional_bump" and c.params.get("target"):
+            return
+        if mode in ("layout", "boot_pom"):             # 두 모드가 곧 같은 값으로 정한다
+            c.base = posixpath.dirname(c.profile.root_pom.path if c.profile.root_pom else "pom.xml")
+        try:
+            adopt_other_groups(self, c, optional_only=mode == "optional_bump")
+        except Exception as e:  # noqa: BLE001 - 확인하지 못하면 선언한 그대로 진행한다
+            log.warning("in-house artifacts under another group id not checked: %s: %s", type(e).__name__, e)
 
     @staticmethod
     def _start_point(ws: Workspace) -> Optional[str]:
@@ -1328,7 +1345,66 @@ class Restructurer(LegacyContextMixin):
         c.note(f"boot split: no front module (layout.front_module: null) — {', '.join(moved)} moved into {boot} at "
                "the as-is paths" + (" (executable WAR: the web root is served from it)" if c.boot_war else ""))
 
-    def _move_users(self, c: _Ctx, src_root: str, dst_root: str, names: set[str],
+    def _java_dirs(self, c: _Ctx, module: str) -> list[str]:
+        """모듈의 main Java 소스 폴더 목록을 워크스페이스 기준 경로로 반환한다. 첫 번째가 빌드가 컴파일하는 폴더다.
+        모듈의 pom이나 프로젝트 안 부모 pom이 정한 ``<sourceDirectory>``를 따르고, 없으면 ``src/main/java``다.
+        다른 폴더를 쓰는 모듈에 ``src/main/java``도 있으면 뒤에 붙인다. 합친 모듈에는 둘 다 있을 수 있다.
+
+        A leading `${basedir}/` is stripped as in `_source_roots`, so the folder named here is the folder that
+        moved; any other `${…}`, an absolute path or `..` counts as the default folder, the rule of
+        `sbmig.fwupgrade.modules.source_dir`."""
+        from sbmig.fwupgrade.modules import source_dir
+
+        default = source_dir(None)
+        sd = default
+        pom = posixpath.normpath(posixpath.join(module, "pom.xml"))
+        if c.ws.exists(pom):
+            for p in pom_chain(c.ws, pom):
+                try:
+                    ed = PomEditor(c.ws.abs(p))
+                except PomEditError:
+                    break
+                build = ed.find("build")
+                raw = ed.text_of(build, "sourceDirectory") if build is not None else None
+                if raw:
+                    sd = clean_pom_dir(raw) or default
+                    break
+        out = [posixpath.normpath(posixpath.join(module, sd))]
+        if sd != default and not default.startswith(sd + "/"):
+            plain = posixpath.normpath(posixpath.join(module, default))
+            if c.ws.abs(plain).is_dir():
+                out.append(plain)
+        return out
+
+    def _java_files(self, c: _Ctx, module: str) -> list[Path]:
+        """모듈의 main 소스 폴더에 있는 ``.java`` 파일을 폴더마다 이름순으로 반환한다."""
+        return [f for d in self._java_dirs(c, module) if c.ws.abs(d).is_dir()
+                for f in sorted(c.ws.abs(d).rglob("*.java"))]
+
+    @staticmethod
+    def _boot_rel_path(root: str, rel: str, text: str) -> str:
+        """소스 폴더 ``root``의 파일을 boot 모듈의 ``src/main/java`` 아래 어디에 둘지 반환한다.
+        ``src``처럼 기본 폴더보다 위를 소스 폴더로 쓰는 모듈은 경로 앞에 붙은 폴더를 떼고 패키지 경로만 남긴다."""
+        if root.endswith(("src/main/java", "src/test/java")):
+            return rel
+        m = PACKAGE_RE.search(text)
+        tail = (m.group(1).replace(".", "/") + "/" if m else "") + posixpath.basename(rel)
+        return tail if rel.endswith("/" + tail) else rel
+
+    def _class_taken(self, c: _Ctx, modules: list[str], pkg: str, cls: str) -> bool:
+        """``modules`` 가운데 하나의 main 소스에 클래스 ``pkg.cls``가 이미 있으면 True를 반환한다."""
+        tail = f"{pkg.replace('.', '/')}/{cls}.java"
+        for d in modules:
+            plain = f"{d}/src/main/java"
+            if c.ws.exists(f"{plain}/{tail}"):
+                return True
+            dirs = [x for x in self._java_dirs(c, d) if x != plain]
+            hit = self._locate_class(c, f"{pkg}.{cls}", dirs) if dirs else None
+            if hit and posixpath.basename(hit) == f"{cls}.java":
+                return True
+        return False
+
+    def _move_users(self, c: _Ctx, src_roots: list[str], dst_root: str, names: set[str],
                     extra: Optional[re.Pattern[str]] = None) -> list[str]:
         """``names`` 중 하나를 코드에서 쓰는 소스를 ``dst_root``로 옮긴다. 옮긴 클래스를 쓰는 소스도 이어서 옮긴다.
         옮긴 클래스의 FQCN 목록을 반환한다.
@@ -1337,21 +1413,26 @@ class Restructurer(LegacyContextMixin):
         `extra` matches on the first pass only. The moved classes join `names` and the walk repeats until
         nothing more moves (a class left behind that names a moved one would not compile)."""
         moved: list[str] = []
-        rabs = c.ws.abs(src_root)
-        while rabs.is_dir():
-            found: list[Path] = []
-            for f in sorted(rabs.rglob("*.java")):
-                text = f.read_text(encoding="utf-8", errors="replace")
-                code = JAVA_NOISE_RE.sub("", text)
-                if (extra is not None and extra.search(code)) or any(
-                        re.search(rf"\b{re.escape(n)}\b", code) for n in names):
-                    found.append(f)
+        while True:
+            found: list[tuple[str, str, Path]] = []
+            for i, root in enumerate(src_roots):
+                rabs = c.ws.abs(root)
+                for f in sorted(rabs.rglob("*.java")) if rabs.is_dir() else []:
+                    text = f.read_text(encoding="utf-8", errors="replace")
+                    code = JAVA_NOISE_RE.sub("", text)
+                    if (extra is not None and extra.search(code)) or any(
+                            re.search(rf"\b{re.escape(n)}\b", code) for n in names):
+                        rel = f.relative_to(rabs).as_posix()
+                        dst = f"{dst_root}/{self._boot_rel_path(root, rel, text)}"
+                        # 컴파일하지 않는 폴더에 남은 같은 클래스는 옮기지 않는다
+                        if i and (c.ws.exists(dst) or any(d == dst for _, d, _ in found)):
+                            continue
+                        found.append((f"{root}/{rel}", dst, f))
             if not found:
                 break
-            for f in found:
-                rel = f.relative_to(rabs).as_posix()
+            for src, dst, f in found:
                 m = PACKAGE_RE.search(f.read_text(encoding="utf-8", errors="replace"))
-                c.move(f"{src_root}/{rel}", f"{dst_root}/{rel}")
+                c.move(src, dst)
                 names.add(f.stem)
                 moved.append(f"{m.group(1)}.{f.stem}" if m else f.stem)
             extra = None
@@ -1369,13 +1450,13 @@ class Restructurer(LegacyContextMixin):
         names = {f.rsplit(".", 1)[-1] for f in moved_main}
         if not names:
             return []
-        users = self._move_users(c, f"{comp}/src/main/java", f"{boot}/src/main/java", set(names))
+        users = self._move_users(c, self._java_dirs(c, comp), f"{boot}/src/main/java", set(names))
         if users:
             cls = ", ".join(sorted(names))
             c.followup(f"boot split: {len(users)} class(es) that use the application class {cls} moved with it to "
                        f"{c.boot_rel} ({', '.join(users[:5])}{' …' if len(users) > 5 else ''}) because "
                        f"{c.comp_rel} cannot depend on the boot module — check that they belong there")
-        tests = self._move_users(c, f"{comp}/src/test/java", f"{boot}/src/test/java",
+        tests = self._move_users(c, [f"{comp}/src/test/java"], f"{boot}/src/test/java",
                                  names | {u.rsplit(".", 1)[-1] for u in users}, extra=BOOT_CONTEXT_TEST_RE)
         if tests:
             res = f"{comp}/src/test/resources"
@@ -1397,8 +1478,7 @@ class Restructurer(LegacyContextMixin):
             if not pkg or not app or EXPLICIT_SCAN_RE.search(JAVA_NOISE_RE.sub("", c.ws.read(app))):
                 continue
             outside: set[str] = set()
-            rabs = c.ws.abs(f"{comp}/src/main/java")
-            for f in sorted(rabs.rglob("*.java")) if rabs.is_dir() else []:
+            for f in self._java_files(c, comp):
                 m = PACKAGE_RE.search(f.read_text(encoding="utf-8", errors="replace"))
                 p = m.group(1) if m else ""
                 if p != pkg and not p.startswith(pkg + "."):
@@ -1413,8 +1493,7 @@ class Restructurer(LegacyContextMixin):
         if web_moved:
             readers: list[str] = []
             for d in (comp, boot):
-                rabs = c.ws.abs(f"{d}/src/main/java")
-                for f in sorted(rabs.rglob("*.java")) if rabs.is_dir() else []:
+                for f in self._java_files(c, d):
                     if REAL_PATH_RE.search(f.read_text(encoding="utf-8", errors="replace")):
                         readers.append(c.ws.rel(f))
             if readers:
@@ -1517,12 +1596,12 @@ class Restructurer(LegacyContextMixin):
 
         jar_modules = [n for n, ed in module_eds.items() if ed.packaging() == "jar"]
         main_dirs: list[str] = []
-        main_roots = {new: c.p(new, "src/main/java") for new in module_eds}
+        main_roots = {new: self._java_dirs(c, c.p(new)) for new in module_eds}
         for fqcn in c.profile.source.main_classes:
-            f = self._locate_class(c, fqcn, list(main_roots.values()))
+            f = self._locate_class(c, fqcn, [r for rs in main_roots.values() for r in rs])
             if f:
-                for new, r in main_roots.items():
-                    if f.startswith(r + "/") and new not in main_dirs:
+                for new, rs in main_roots.items():
+                    if any(f.startswith(r + "/") for r in rs) and new not in main_dirs:
                         if new in war_modules:
                             c.note(f"@SpringBootApplication {fqcn} stays in WAR module {new}")
                         elif new in jar_modules:
@@ -2599,7 +2678,7 @@ class Restructurer(LegacyContextMixin):
         c.note(f"as-is boot module {declared} kept as {kept_rel}{where}: sources untouched, dependencies on merged "
                f"modules ({', '.join(sorted(set(removed))) or 'none'}) replaced by {lib.artifact_id}")
         kept_main = [fqcn for fqcn in c.profile.source.main_classes
-                     if self._locate_class(c, fqcn, [f"{boot}/src/main/java"])]
+                     if self._locate_class(c, fqcn, self._java_dirs(c, boot))]
         if not kept_main:
             c.note(f"kept boot module {kept_rel} has no @SpringBootApplication class; none was generated")
         elif c.boot_war:
@@ -2912,14 +2991,19 @@ class Restructurer(LegacyContextMixin):
                         continue
                     c.move(f, dst)
         moved_main: list[str] = []
-        main_roots = [f"{sd}/src/main/java" for sd in src_dirs]
+        module_dirs = [self._java_dirs(c, sd) for sd in src_dirs]
+        main_roots = [r for ds in module_dirs for r in ds]
+        spare = {r for ds in module_dirs for r in ds[1:]}       # 빌드가 컴파일하지 않는데 남아 있는 src/main/java
         for fqcn in src.main_classes:
             f = self._locate_class(c, fqcn, main_roots)
             if not f:
                 c.note(f"@SpringBootApplication class {fqcn} not found in {', '.join(main_roots)}")
                 continue
             root = next(r for r in main_roots if f.startswith(r + "/"))
-            c.move(f, f"{boot}/src/main/java/{f[len(root) + 1:]}")
+            dst = f"{boot}/src/main/java/{self._boot_rel_path(root, f[len(root) + 1:], c.ws.read(f))}"
+            if root in spare and c.ws.exists(dst):
+                continue
+            c.move(f, dst)
             moved_main.append(fqcn)
         moved_tests: list[str] = []
         test_roots = [f"{sd}/src/test/java" for sd in src_dirs]
@@ -2945,8 +3029,11 @@ class Restructurer(LegacyContextMixin):
                 # SpringBootServletInitializer 하위 클래스는 정책과 상관없이 옮긴다. 외부 Tomcat 배포의 진입점이다
                 is_web = split == "web-layer" and bool(WEB_LAYER_RE.search(text))
                 if is_init or is_web:
-                    rel = f.relative_to(rabs).as_posix()
-                    c.move(f"{r}/{rel}", f"{boot}/src/main/java/{rel}")
+                    old = f.relative_to(rabs).as_posix()
+                    rel = self._boot_rel_path(r, old, text)
+                    if r in spare and c.ws.exists(f"{boot}/src/main/java/{rel}"):
+                        continue                        # 컴파일하는 폴더의 같은 클래스를 이미 옮겼다
+                    c.move(f"{r}/{old}", f"{boot}/src/main/java/{rel}")
                     if is_init:
                         c.note(f"SpringBootServletInitializer subclass {rel} moved to boot-jar")
         return moved_main, moved_tests
@@ -3307,7 +3394,8 @@ class Restructurer(LegacyContextMixin):
         """boot 모듈에 Application 클래스를 생성한다(``templates/Application.java.j2``).
         패키지는 분석에서 찾은 base package다. 모르면 ``com.company.app``을 쓰고 경고를 남긴다.
         - comp에 같은 FQCN이 있으면 이름 앞에 ``Boot``를 붙인다
-        - servlet 케이스면 @ServletComponentScan을 붙인다. boot WAR면 SpringBootServletInitializer를 상속한다
+        - servlet 케이스면 @ServletComponentScan을 붙인다. 이 패키지 밖에 ``@WebServlet`` 등이 붙은 클래스가 있으면
+          그 패키지도 적는다(``servlet_scan.plan_scan``). boot WAR면 SpringBootServletInitializer를 상속한다
         - XML 빈 설정은 시작 XML(web.xml contextConfigLocation이 가리키는 것)만 ``legacy-config/``에 복사한다.
           @ImportResource로 가져온다(``legacy_apply._lc_xml_imports``)
         - 기존 main 클래스는 comp에 남기고 후속 작업으로 알린다"""
@@ -3321,16 +3409,26 @@ class Restructurer(LegacyContextMixin):
         cls = sanitize_identifier(L.application_class_name, "Application")
         pkg_path = pkg.replace(".", "/")
         # comp에 같은 FQCN이 있으면 생성하는 클래스 이름을 바꾼다. 그대로 두면 boot jar와 comp jar에 같은 클래스가 생긴다
-        if any(c.ws.exists(f"{d}/src/main/java/{pkg_path}/{cls}.java") for d in comp_dirs):
+        if self._class_taken(c, comp_dirs, pkg, cls):
             cls = "Boot" + cls
             c.note(f"class {pkg}.{L.application_class_name} already exists in comp-jar; generated {cls}")
         servlet = self._servlet_scan(c)
+        if servlet:
+            # metadata-complete인 WAR는 서버가 어노테이션을 읽지 않았다. 그때는 스캔 범위를 넓히지 않는다
+            self._lc_web_model(c)
+            found = [] if metadata_complete(c.web_xml_text or "") else annotated_classes(
+                f for d in dict.fromkeys([*comp_dirs, boot]) for f in self._java_files(c, d))
+            c.servlet_scan = plan_scan(pkg, found)
+            if c.servlet_scan.packages:
+                c.note("@ServletComponentScan of the generated Application names the packages "
+                       f"{', '.join(c.servlet_scan.packages)}: annotated servlets / filters / listeners lie outside {pkg}")
         imports: list[str] = []
         if L.import_xml_bean_configs and self._lc_in_build(c, src.xml_bean_configs):
             # 시작 XML만 바이트 그대로 복사하고(EUC-KR 선언 유지) 복사본만 고친다
             imports = self._lc_xml_imports(c, boot, comp_dirs)
         self._lc_project_sentences(c, boot, comp_dirs)
         text = render("Application.java.j2", package=pkg, class_name=cls, servlet_component_scan=servlet,
+                      scan_packages=c.servlet_scan.packages if c.servlet_scan else [],
                       servlet_initializer=c.boot_war,
                       servlet_component_scan_fqcn=SERVLET_COMPONENT_SCAN_FQCN, import_resources=imports,
                       case_type=c.profile.case_type.value if isinstance(c.profile.case_type, CaseType)
@@ -3345,6 +3443,9 @@ class Restructurer(LegacyContextMixin):
         - @ServletComponentScan 문구는 스캔에 맡긴 클래스가 있을 때만 붙인다.
           스캔은 web.xml을 읽지 않는다"""
         src = c.profile.source
+        if c.servlet_scan is not None:
+            for line in not_scanned_followups(c.servlet_scan, {r["cls"] for r in c.result.web_xml_registrations or []}):
+                c.followup(line)
         scan_note = ("; its @WebServlet / @WebFilter / @WebListener classes are registered by @ServletComponentScan on "
                      "the generated Application" if self._servlet_scan(c) and c.web_plan_annotated else "")
         mode = c.cfg.layout.web_xml_registrations
@@ -3415,7 +3516,8 @@ class Restructurer(LegacyContextMixin):
                                   filter_properties=bool(LC.filter_properties),
                                   multipart_keys=dict(self._lc_rules(c).multipart_servlet_config))
         plan = plan_registrations(model, rules=rules, lookup=lookup, component_scan=self._servlet_scan(c),
-                                  web_path=web_path, war=c.boot_war, facts=facts)
+                                  web_path=web_path, war=c.boot_war, facts=facts,
+                                  scanned=c.servlet_scan.covers if c.servlet_scan else None)
         c.web_plan_done = True
         c.web_plan_annotated = bool(plan.annotated)
         for n in plan.notes:
@@ -3438,7 +3540,7 @@ class Restructurer(LegacyContextMixin):
         pkg = pkg or sanitize_package(src.base_package) or FALLBACK_PACKAGE
         pkg_path = pkg.replace(".", "/")
         cls = WEB_XML_CLASS
-        if any(c.ws.exists(f"{d}/src/main/java/{pkg_path}/{cls}.java") for d in search):
+        if self._class_taken(c, search, pkg, cls):
             cls = "Sbmig" + cls
         # 버전은 분석이 전환 전 파일에서 읽은 값만 쓴다. 지금 파일의 머리글은 레시피가 고쳐 쓴 것일 수 있다
         asis_spec = src.web_xml_spec if src.web_xml_spec and getattr(src, "web_xml_spec_path", None) == asis else None
@@ -3496,7 +3598,7 @@ class Restructurer(LegacyContextMixin):
         from datetime import date
 
         def taken(name: str) -> bool:
-            return any(c.ws.exists(f"{d}/src/main/java/{pkg_path}/{name}.java") for d in search)
+            return self._class_taken(c, search, pkg, name)
 
         cls = free_class_name(KEEP_OPEN_CLASS, taken)  # 두 이름이 다 있으면 프로젝트 파일을 덮어쓰지 않는다
         rel = f"{boot}/src/main/java/{pkg_path}/{cls}.java" if cls else ""
@@ -3572,7 +3674,7 @@ class Restructurer(LegacyContextMixin):
         cls = ""
         if not why:
             def taken(name: str) -> bool:
-                return any(c.ws.exists(f"{d}/src/main/java/{pkg_path}/{name}.java") for d in search)
+                return self._class_taken(c, search, pkg, name)
             cls = free_class_name(JSP_MAPPING_CLASS, taken)
             if not cls:
                 why = f"the class names {JSP_MAPPING_CLASS} and Sbmig{JSP_MAPPING_CLASS} are both taken in {pkg}"
@@ -4324,9 +4426,8 @@ class Restructurer(LegacyContextMixin):
     def _initializer_followup(self, c: _Ctx, boot: str, mains: list[str]) -> None:
         """boot가 WAR인데 SpringBootServletInitializer를 상속한 클래스가 없으면 후속 작업을 남긴다.
         그대로 외부 Tomcat에 배포하면 앱이 뜨지 않는다."""
-        root = c.ws.abs(f"{boot}/src/main/java")
-        if root.is_dir() and any(SERVLET_INIT_RE.search(f.read_text(encoding="utf-8", errors="replace"))
-                                 for f in root.rglob("*.java")):
+        if any(SERVLET_INIT_RE.search(f.read_text(encoding="utf-8", errors="replace"))
+               for f in self._java_files(c, boot)):
             return
         c.followup(f"{c.boot_rel} is a WAR but {', '.join(mains)} does not extend SpringBootServletInitializer — needed only "
                    "when the WAR is deployed to an external Tomcat (java -jar does not need it): extend it and override "
@@ -6523,15 +6624,15 @@ class Restructurer(LegacyContextMixin):
         names = self._chain_names_for(c, ed, rel)
         if not names:
             return None
+        return next(((n, names[n]) for n in self._spec_property_names(spec) if n in names), None)
+
+    @staticmethod
+    def _spec_property_names(spec: Any) -> list[str]:
+        """사내 아티팩트의 버전을 담을 수 있는 부모 체인 속성 이름을 찾는 순서대로 반환한다."""
         a = spec.artifact_id
         stem = re.sub(r"-(?:starter|bom|parent)$", "", a)
-        for n in [spec.property_name] if spec.property_name else []:
-            if n in names:
-                return n, names[n]
-        for n in dict.fromkeys((f"{a}.version", f"{a}-version", f"{stem}.version")):
-            if n in names:
-                return n, names[n]
-        return None
+        return list(dict.fromkeys([*([spec.property_name] if spec.property_name else []),
+                                   f"{a}.version", f"{a}-version", f"{stem}.version"]))
 
     def _spec_version(self, c: _Ctx, spec: Any, ed: PomEditor, what: str) -> str | None:
         """사내 아티팩트에 쓸 버전을 반환한다.
@@ -7006,7 +7107,7 @@ class Restructurer(LegacyContextMixin):
             if ed.packaging() == "pom":
                 continue
             if ed.has_plugin(*BOOT_PLUGIN, where="build") or any(
-                    self._locate_class(c, fqcn, [f"{d}/src/main/java"]) for fqcn in c.profile.source.main_classes):
+                    self._locate_class(c, fqcn, self._java_dirs(c, d)) for fqcn in c.profile.source.main_classes):
                 out.append(d)
         if out:
             c.note(f"boot_pom: boot module(s) detected by pom / @SpringBootApplication: {', '.join(out)}")
@@ -7341,8 +7442,7 @@ class Restructurer(LegacyContextMixin):
                     ids.append(n)
         for d in dirs:
             res = posixpath.join(d, "src/main/resources") if d else "src/main/resources"
-            if not c.ws.abs(res).is_dir() and not c.ws.abs(
-                    posixpath.join(d, "src/main/java") if d else "src/main/java").is_dir():
+            if not c.ws.abs(res).is_dir() and not any(c.ws.abs(x).is_dir() for x in self._java_dirs(c, d)):
                 continue
             self._write_placeholders(c, res, under=d, others=tuple(o for o in dirs if o != d),
                                      service=tuple(names.get(d, ())))

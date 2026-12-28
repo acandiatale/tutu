@@ -6,15 +6,15 @@ through the caller's reader), returns texts, never writes and never calls Maven.
 
 Framework types (``framework_types``): the framework's artifacts are the as-is dependencies (``<dependencies>`` and
 ``<dependencyManagement>`` of every pom of the tree) that the caller's matcher (``FrameworkConfig.matches``) accepts,
-plus every artifact of the same groupId; an artifact a pom of the tree builds is never one. For each, the jar is read
-from the tree (a bundled ``*.jar`` by file name or by its ``pom.properties``), else the Maven local repository as a
-file, else the caller's ``jar_bytes`` (``RepositoryLookup.jar_bytes``: the repository set, 20 MB cap). The packages of
-the ``.class`` entries are the framework's packages (``ENTRY_CAP`` entries per jar, ``JAR_MAX_BYTES`` per file);
+that lie under the official group id (``upgrade.group_id``), whose name is a family name, or that are an old build of
+the framework (``sbmig.fwconvert.family``); an artifact a pom of the tree builds is never one. For each, the jar is
+read from the tree (a bundled ``*.jar`` by file name or by its ``pom.properties``), else the Maven local repository as
+a file, else the caller's ``jar_bytes`` (``RepositoryLookup.jar_bytes``: the repository set, 20 MB cap). The packages
+of the ``.class`` entries are the framework's packages (``ENTRY_CAP`` entries per jar, ``JAR_MAX_BYTES`` per file);
 ``framework_packages`` prefixes are added. An artifact found nowhere whose pom declares a ``<classifier>`` gets the
 path of ``<a>-<v>-<classifier>.jar`` of the local repository in ``classifier_jars`` (the port's ``javap`` input only,
-never package evidence). Only when no jar was read and nothing is configured the display name
-decides (``FrameworkTypes.by_name``), with ONE skipped line; with no name either nothing is set aside and the line
-says so.
+never package evidence). Only when no jar was read and nothing is configured the display name decides
+(``FrameworkTypes.by_name``), with ONE skipped line; with no name either nothing is set aside and the line says so.
 
 Own classes (``carry_classes``): candidates = ``.java`` files under a main source root of a pom of the tree
 (``<build><sourceDirectory>`` or ``src/main/java``, then the ``compileSourceRoots`` of a ``maven-compiler-plugin``
@@ -36,10 +36,10 @@ UTF-8, a UTF-8 BOM is dropped; both counted in ``reencoded``).
 
 Libraries (``carry_libraries``): ``<dependencies>`` of every pom of the tree (not management, not profiles), in pom
 path order, first declaration of a g:a wins. Silently not carried: a module of the tree, a g:a a generated pom
-declares. Rows: ``framework``, ``container`` (``container_artifacts`` of ``knowledge/fwconvert/carry.yml``), ``test``,
-``system``, ``unreadable`` (a pom that cannot be parsed; ``name`` = the pom). Version: the literal; a ``${…}``
-resolved through the properties of the pom and its parent chain inside the tree; no version: the managed version of
-that chain; else none. A group of ``unversioned_groups`` never gets a version.
+declares. Rows: ``framework`` (``ref`` names an old build as one), ``container`` (``container_artifacts`` of
+``knowledge/fwconvert/carry.yml``), ``test``, ``system``, ``unreadable`` (a pom that cannot be parsed; ``name`` = the
+pom). Version: the literal; a ``${…}`` resolved through the properties of the pom and its parent chain inside the tree;
+no version: the managed version of that chain; else none. A group of ``unversioned_groups`` never gets a version.
 
 Jars (``carry_jars``): every ``*.jar`` of the upload that no pom declares (the caller's list from the analysis' rule,
 else ``bundled_candidates``) is copied byte for byte to ``<boot>/lib/<name>`` as ``CarriedBytes`` and declared
@@ -73,8 +73,9 @@ from sbmig.fwconvert.carry import (
     LibraryDep,
     OwnCarry,
 )
+from sbmig.fwconvert.family import FamilyMatch, family_of, find_old_builds
 from sbmig.fwconvert.inventory import MAX_JAVA_BYTES, SKIP_DIRS
-from sbmig.fwconvert.model import GeneratedFile
+from sbmig.fwconvert.model import GeneratedFile, JarReads
 from sbmig.fwconvert.naming import backup_like
 
 CARRY_FILE = "knowledge/fwconvert/carry.yml"
@@ -507,23 +508,38 @@ def _pom_properties(data: bytes) -> set[str]:
     return out
 
 
+def _declared(tree: PomTree, managed: bool = True) -> list[tuple[str, str, str]]:
+    """원본 pom들이 선언한 의존성을 ``(groupId, artifactId, 버전)``으로 반환한다.
+    ``managed``가 False면 버전 관리 항목과 테스트 의존성과 jar가 아닌 것을 뺀다."""
+    out: list[tuple[str, str, str]] = []
+    for pom in tree.poms:
+        for d in pom.deps + (pom.managed if managed else []):
+            g, a = tree.resolve(pom, d.group_id), tree.resolve(pom, d.artifact_id)
+            if not a or (not managed and (tree.resolve(pom, d.scope) == "test"
+                                          or tree.resolve(pom, d.type) not in ("", "jar"))):
+                continue
+            out.append((g, a, tree.resolve(pom, d.version) or tree.managed_version(pom, f"{g}:{a}")))
+    return out
+
+
+def tree_family(tree: PomTree, match: Callable[[str, str], bool] | None, *, official: str = "",
+                prefixes: Iterable[str] = ()) -> FamilyMatch | None:
+    """원본 pom들이 선언한 core를 기준으로 프레임워크 판단 함수를 만든다. 설정한 판단 함수가 없으면 None이다."""
+    return family_of(match, [(g, a) for g, a, _v in _declared(tree)], own=tree.modules(), official=official,
+                     prefixes=prefixes)
+
+
 def framework_artifacts(tree: PomTree, match: Callable[[str, str], bool] | None) -> list[tuple[str, str, str]]:
     """원본 의존성 가운데 프레임워크 아티팩트를 ``(groupId, artifactId, 버전)``으로 반환한다.
-    패턴에 맞는 것과 같은 groupId의 것을 모두 넣는다. 트리가 직접 만드는 아티팩트는 넣지 않는다."""
-    if match is None:
+    무엇이 프레임워크인지는 ``FamilyMatch``가 정한다. 트리가 직접 만드는 아티팩트는 넣지 않는다."""
+    fam = tree_family(tree, match)
+    if fam is None:
         return []
     own = tree.modules()
     seen: dict[str, str] = {}
-    entries: list[tuple[str, str, str]] = []
-    for pom in tree.poms:
-        for d in pom.deps + pom.managed:
-            g, a = tree.resolve(pom, d.group_id), tree.resolve(pom, d.artifact_id)
-            if a:
-                entries.append((g, a, tree.resolve(pom, d.version) or tree.managed_version(pom, f"{g}:{a}")))
-    groups = {g for g, a, _v in entries if g and f"{g}:{a}" not in own and _safe_match(match, g, a)}
-    for g, a, v in entries:
+    for g, a, v in _declared(tree):
         key = f"{g}:{a}"
-        if key in own or not (g in groups or _safe_match(match, g, a)):
+        if key in own or not fam(g, a):
             continue
         if key not in seen or (not seen[key] and v):
             seen[key] = v
@@ -582,14 +598,6 @@ def _classifier_jars(local_repo: Path, g: str, a: str, v: str, classifiers: Iter
         if stat.S_ISREG(st.st_mode) and st.st_size <= JAR_MAX_BYTES:
             out.append(f)
     return out
-
-
-def _safe_match(match: Callable[[str, str], bool], g: str, a: str) -> bool:
-    """아티팩트가 프레임워크의 것인지 설정한 판단 함수로 확인한다. 설정이 잘못돼 예외가 나도 전환은 계속한다."""
-    try:
-        return bool(match(g, a))
-    except Exception:  # noqa: BLE001 - 잘못된 패턴은 맞지 않는 것으로 본다
-        return False
 
 
 TRANSITIVE_CAP = 50                     # 로컬 저장소 pom을 따라가며 찾는 프레임워크 아티팩트 수의 상한
@@ -670,7 +678,7 @@ def transitive_artifacts(arts: list[tuple[str, str, str]], match: Callable[[str,
     (전체 아티팩트, 메모)를 반환한다. 네트워크와 Maven은 쓰지 않는다. 읽지 못한 pom은 메모에 남긴다.
 
     Followed: dependencies of such a pom and of its parents in the local repository (at most ``TRANSITIVE_DEPTH``
-    parents; a cycle or an unreadable parent is a note) that the matcher accepts or that have a framework groupId.
+    parents; a cycle or an unreadable parent is a note) that ``FamilyMatch`` accepts.
     Version: the literal; a ``${…}`` resolved through the chain's properties, ``${project.version}`` and
     ``${project.parent.version}``; the chain's ``<dependencyManagement>``; else every version folder of that g:a in the
     local repository (newest first, at most ``LOCAL_VERSIONS_CAP``, a note), whose packages are all taken: more
@@ -683,7 +691,7 @@ def transitive_artifacts(arts: list[tuple[str, str, str]], match: Callable[[str,
         # 원본 pom에서도 버전을 몰랐던 아티팩트는 로컬 저장소의 버전을 모두 본다
         vs = [v] if v else (_local_versions(local_repo, g, a, notes) or [""])
         out += [(g, a, x) for x in vs]
-    groups = {g for g, _a, _v in out}
+    fam = family_of(match, [(g, a) for g, a, _v in out])
     seen = {f"{g}:{a}" for g, a, _v in out}
     level = [x for x in out if x[2]]
     for _ in range(TRANSITIVE_DEPTH):
@@ -713,7 +721,7 @@ def transitive_artifacts(arts: list[tuple[str, str, str]], match: Callable[[str,
                 if d.scope in ("test", "provided", "system") or "${" in dg + da:
                     continue
                 key = f"{dg}:{da}"
-                if key in seen or not (dg in groups or (match is not None and _safe_match(match, dg, da))):
+                if key in seen or fam is None or not fam(dg, da):
                     continue
                 dv = fill(d.version) if d.version else managed.get(key, "")
                 versions = [dv] if dv and "${" not in dv else _local_versions(local_repo, dg, da, notes) or [""]
@@ -721,7 +729,6 @@ def transitive_artifacts(arts: list[tuple[str, str, str]], match: Callable[[str,
                     notes.append(f"more than {TRANSITIVE_CAP} framework artifacts, the rest not followed")
                     return out, notes
                 seen.add(key)
-                groups.add(dg)
                 for x in versions:
                     out.append((dg, da, x))
                     if x:
@@ -736,14 +743,15 @@ def framework_jar(data: bytes, name: str, arts: list[tuple[str, str, str]],
                   match: Callable[[str, str], bool] | None) -> bool:
     """프로젝트 안 jar가 프레임워크의 jar면 True를 반환한다. ``pom.properties``의 좌표나 파일 이름으로 판단한다.
     프레임워크 타입과 jar 옮기기가 같은 규칙을 쓴다."""
-    groups = {g for g, _a, _v in arts}
+    fam = family_of(match, [(g, a) for g, a, _v in arts])
     names = {a for _g, a, _v in arts}
     stem = re.sub(r"-\d[\w.\-]*$", "", name[:-4] if name.lower().endswith(".jar") else name)
     for key in _pom_properties(data):
         g, _, a = key.partition(":")
-        if g in groups or (match is not None and _safe_match(match, g, a)):
+        if fam is not None and fam(g, a):
             return True
-    return stem in names or (match is not None and _safe_match(match, "", stem))
+    # 좌표를 모르는 jar는 파일 이름이 선언한 프레임워크 이름이거나 설정한 패턴에 맞을 때만 프레임워크로 본다
+    return stem in names or (fam is not None and fam.base("", stem))
 
 
 def _bundled_jars(root: Path) -> list[tuple[str, Path]]:
@@ -928,6 +936,9 @@ def framework_types(src_root: Path, tree: PomTree, *, match: Callable[[str, str]
             packages |= pkgs
             fw.sources.append(rel)
             fw.jar_files.append(str(path))
+    if isinstance(match, FamilyMatch):
+        # 옛 빌드의 jar는 파일 이름이 달라 위에서 찾지 못했을 수 있다. 비교하며 읽은 패키지를 더한다
+        packages |= match.packages
     fw.packages = frozenset(packages)
     return fw
 
@@ -1859,7 +1870,7 @@ def carry_libraries(tree: PomTree, *, match: Callable[[str, str], bool] | None =
     own = tree.modules()
     gen = set(generated)
     resolved_system = set(resolved_system)
-    fw_groups = {g for g, _a, _v in framework_artifacts(tree, match)}
+    fam = tree_family(tree, match)
     deps: list[LibraryDep] = []
     rows: list[LeftRow] = []
     seen: set[str] = set()
@@ -1882,9 +1893,9 @@ def carry_libraries(tree: PomTree, *, match: Callable[[str, str], bool] | None =
             scope = tree.resolve(pom, d.scope)
             if key in own or key in gen:
                 continue
-            why = ""
-            if g in fw_groups or (match is not None and _safe_match(match, g, a)):
-                why = "framework"
+            why = ref = ""
+            if fam is not None and fam(g, a):
+                why, ref = "framework", fam.old_builds.get(key, "")
             elif key in container:
                 why = "container"
             elif scope == "test":
@@ -1895,7 +1906,7 @@ def carry_libraries(tree: PomTree, *, match: Callable[[str, str], bool] | None =
                 # 찾은 system jar는 다른 프로젝트 안 jar처럼 lib 폴더로 옮긴다. 의존성으로는 넣지 않는다
                 continue
             if why:
-                rows.append(LeftRow(KIND_LIBRARY, key, why, file=pom.path))
+                rows.append(LeftRow(KIND_LIBRARY, key, why, file=pom.path, ref=ref))
                 continue
             version = ""
             if g not in unversioned:
@@ -2035,21 +2046,27 @@ def carry_own(src_root: Path, *, boot_module: str, match: Callable[[str, str], b
               bundled: Iterable[str] | None = None,
               withheld: Mapping[str, str] | None = None,
               backup_words: Iterable[str] | None = None,
-              jar_file: Callable[[str, str, str, str], Any] | None = None) -> tuple[OwnCarry, FrameworkTypes]:
+              jar_file: Callable[[str, str, str, str], Any] | None = None, framework_group: str = "",
+              family_prefixes: Iterable[str] = (), jar_reads: JarReads | None = None
+              ) -> tuple[OwnCarry, FrameworkTypes]:
     """원본의 클래스와 라이브러리를 옮길 내용을 만들어 ``(OwnCarry, FrameworkTypes)``로 반환한다.
     프레임워크 타입을 먼저 정하고, 클래스와 라이브러리를 차례로 판단한다. 파일은 쓰지 않는다.
     ``withheld``는 클래스 전체 이름과 이유다. 그 클래스는 옮기지 않고 그 이유로 남긴다.
-    ``jar_file``은 ``framework_types``에 그대로 넘긴다."""
+    ``jar_file``은 ``framework_types``에 그대로 넘긴다.
+    ``framework_group``은 프레임워크의 공식 groupId, ``family_prefixes``는 계열 이름의 앞부분이다.
+    이름만 프레임워크 같은 라이브러리는 jar를 비교해 옛 빌드인지 먼저 확인하고, 모든 단계가 그 판단을 쓴다."""
     tree = PomTree(read_poms(src_root))
+    found_system, _missing = system_jars(src_root, tree)
+    fam = match = tree_family(tree, match, official=framework_group, prefixes=family_prefixes)
+    if fam is not None:
+        find_old_builds(fam, _declared(tree, managed=False), reads=jar_reads, local_repo=local_repo,
+                        jar_bytes=jar_bytes, files={k: Path(src_root) / rel for k, rel in found_system.items()})
     fw = framework_types(src_root, tree, match=match, prefixes=prefixes, name=name, local_repo=local_repo,
                          jar_bytes=jar_bytes, jar_file=jar_file)
     own = carry_classes(src_root, tree, boot_module=boot_module, fw=fw, converted=converted, taken=taken,
                         withheld=withheld, backup_words=backup_words)
-    found_system, _missing = system_jars(src_root, tree)
     # system 의존성이 프레임워크 아티팩트면 library:framework 행 하나만 남긴다. jar로 다시 판단하지 않는다
-    fw_groups = {g for g, _a, _v in framework_artifacts(tree, match)}
-    found_system = {k: v for k, v in found_system.items()
-                    if not (k.split(":", 1)[0] in fw_groups or (match is not None and _safe_match(match, *k.split(":", 1))))}
+    found_system = {k: v for k, v in found_system.items() if fam is None or not fam(*k.split(":", 1))}
     deps, lib_rows = carry_libraries(tree, match=match, generated=generated_deps, carry_rules=carry_rules,
                                      resolved_system=found_system)
     own.deps = deps
@@ -2066,4 +2083,7 @@ def carry_own(src_root: Path, *, boot_module: str, match: Callable[[str, str], b
     if line:
         own.skipped.append(line)
     own.skipped.extend(f"framework library: {n}" for n in fw.notes)
+    if fam is not None:
+        own.skipped.extend(f"framework library: {k}: looks like the framework, not confirmed ({why}); carried as it is"
+                           for k, why in sorted(fam.doubts.items()) if k in own.libraries or k in found_system)
     return own, fw

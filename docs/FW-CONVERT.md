@@ -473,17 +473,31 @@ told"). Contract: docs/INTERFACES.md "v2.1z-do". `owncarry.py` decides, `ctxcarr
 byte for byte. No LLM; nothing about a carried class is rewritten here (the recipes and the fix loop come later).
 
 **Framework types.** The framework's artifacts are the source poms' dependencies (and management entries) that
-`framework.artifacts` matches, plus every artifact of the same groupId; an artifact a pom of the tree builds is never
-one; the artifacts their own poms in the local Maven repository bring are added, the poms' parents included (no
-network, at most 50, 5 levels; a version nobody names: every version the local repository holds, at most 20). Their
-jars are read from the tree (a bundled `*.jar`, by file name or by its `pom.properties`), else from the Maven local
-repository as a file, else through sbmig's repository client (20 MB per jar); the packages of their `.class` entries
-are the framework's packages (50,000 entries and 64 MB per jar), and `convert.framework_packages` adds prefixes. Every
-jar of the tree that is a framework jar by its `pom.properties` or its name adds its packages as well, before any
-class is judged (the same rule names its `library:framework` row). Only when no jar could be read and nothing is
-configured, the framework's name decides (a package segment equal to the lower-case name, or a class name that starts
-with the name) and one `skipped` line says so; with no name either, no class is set aside for the framework and the
-line says that.
+`framework.artifacts` matches, plus every artifact under the framework's official group id (`upgrade.group_id`), every
+artifact with a family name under any group id (the prefix of the core artifact's name: `example-fw-core` gives
+`example-fw-`; and the prefixes made from `framework.artifacts`) and every old build found as below; an artifact a pom
+of the tree builds is never one. A team's group id under which the framework was published again therefore does not
+make the team's other libraries framework artifacts: they are carried. With `upgrade.group_id` empty no group id is
+official. The artifacts these rules accept among what the framework's own poms in the local Maven repository bring are
+added, the poms' parents included (no network, at most 50, 5 levels; a version nobody names: every version the local
+repository holds, at most 20). Their jars are read from the tree (a bundled `*.jar`, by file name or by its
+`pom.properties`), else from the Maven local repository as a file, else through sbmig's repository client (20 MB per
+jar); the packages of their `.class` entries are the framework's packages (50,000 entries and 64 MB per jar), and
+`convert.framework_packages` adds prefixes. Every jar of the tree that is a framework jar by its `pom.properties` or
+its name adds its packages as well, before any class is judged (the same rule names its `library:framework` row). Only
+when no jar could be read and nothing is configured, the framework's name decides (a package segment equal to the
+lower-case name, or a class name that starts with the name) and one `skipped` line says so; with no name either, no
+class is set aside for the framework and the line says that.
+
+**An old build of the framework** (`sbmig/fwconvert/family.py`). A dependency (not scope `test`, type jar) that none of
+those rules accepts but that is named like the framework in the wide sense (`example-fw`, `example-fw_tag`) is compared
+by its jar: the names of its top-level classes against those of the framework jars the project declares, each at its
+declared version, read from the project (a `system` dependency's file), the local Maven repository, else sbmig's
+repository client. With at least half of its classes there it is an old build: a `library:framework` row whose `ref`
+is `old build of <g>:<a>`, and its packages are framework packages. Below half it is carried like any library. When a
+jar that decides could not be read it is carried and one `skipped` line names it: `framework library: <g>:<a>: looks
+like the framework, not confirmed (<why>); carried as it is`. At most 20 jars and 60 seconds per run, the port's later
+carries included. Without such a dependency no jar is read for this.
 
 **The framework's jar files.** The port's readers (3.9) read only jar FILES, never bytes held in memory. For each
 framework artifact with a version (`<g>:<a>:<v>`) they are looked for in this order: a jar bundled in the project;
@@ -584,7 +598,7 @@ the missing `not-scanned` rows and by the `registered-twice` rows.
 **Libraries.** The `<dependencies>` of every source pom (not management, not profiles), first declaration of a g:a
 wins, are appended to the boot pom as declared (scope, classifier, type, optional, exclusions). Not carried and no
 row: a module of the tree, a g:a a generated pom already declares. Not carried, one row each: the framework's
-artifacts (`framework`), servlet / JSP / EL / Java EE APIs (`container`, `knowledge/fwconvert/carry.yml`), scope `test`
+artifacts (`framework`; an old build says so in `ref`), servlet / JSP / EL / Java EE APIs (`container`, `knowledge/fwconvert/carry.yml`), scope `test`
 and `system`, a pom that cannot be read or a coordinate that cannot be resolved (`unreadable`). The version is the
 literal, a `${…}` resolved through the properties of the pom and its parent chain inside the tree, or the version that
 chain's `<dependencyManagement>` gives; otherwise none is written (the ordinary flow fills or manages it). A groupId
@@ -1025,6 +1039,18 @@ both reports. The two hand-over lines are built only by `carry.carried_line` ("o
 (module {p}-boot)") and `carry.left_line` ("own code not carried over: N items (…); the conversion section lists
 them"); the Korean patterns are written against these two functions.
 
+### 4.3 A carried library that still brings the framework
+
+The analysis after the conversion looks for the framework again, on the generated project (`dependency:tree`
+included). Whatever it finds, the run stays a full migration: the full plan, the restructure, the structure review and
+the fix loop; `framework.scope` and `framework.transitive` lower the scope only of a run that was not converted. The
+run is not marked as a framework project (no flag `framework-project`), and the general library notices are shown.
+One hand-over line names the library, the framework artifact it reaches, and that the owners must replace or upgrade
+that library (`convert.still_reached_followup`). Maven names one path per artifact and module, so a second library
+that brings the same artifact can show up only after the first is replaced. When the dependency tree cannot be read,
+the log and the journal event `framework_check` say so and the run goes on in full.
+Contract: docs/INTERFACES.md "v2.1z-ft".
+
 ## 5. Not ported from the earlier tool
 
 Starting / stopping the application, port checks, opening a browser; its demo paths; Windows-only process handling;
@@ -1118,6 +1144,7 @@ is no three-part gate, a failed build is the run's own failure.
 | `webxml_left.py` | what the source `web.xml` declared and the result does not have (4.1), read by the run before the swap | `collect`, `rows_of`, `capped` |
 | `carry.py` | the shared records and closed code lists of the carry (3.8), the flags and the two hand-over lines | `LeftRow`, `FrameworkTypes`, `OwnCarry`, `LibraryDep`, `ContextCarry`, `cap_rows`, `carried_line`, `left_line` |
 | `owncarry.py` | framework types, own classes, libraries (3.8) | `carry_own`, `framework_types`, `carry_classes`, `carry_libraries`, `read_poms`, `strip_java` |
+| `family.py` | which declared libraries are the framework's: official group id, family name, old build (3.8) | `FamilyMatch`, `family_of`, `find_old_builds` |
 | `ctxcarry.py` | the bean definition and properties files (3.8) | `carry_context` |
 | `port.py` | the pure part of the LLM step (3.9): candidates, the view the answers are put into, the checks, the plan, applying it, blame | `candidates`, `View`, `still_uses`, `bean_mismatch`, `plan`, `apply`, `blame`, `final_result`, `framework_jars` |
 

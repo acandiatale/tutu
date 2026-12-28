@@ -1752,6 +1752,32 @@ def _chosen_why_ko(why: str) -> str:
     return CHOSEN_WHY_KO.get(why, f"이유: {why}.")
 
 
+# 전환한 프로젝트에 남은 프레임워크 항목(sbmig/loop/convert.py still_reached_followup)
+_STILL_REACHED_KO = (
+    (re.compile(r"^`(?P<lib>[^`]+)` brings `(?P<fw>[^`]+)`$"), r"`\g<lib>` 라이브러리가 `\g<fw>` 아티팩트를 가져옵니다"),
+    (re.compile(r"^`(?P<fw>[^`]+)` is declared in `(?P<w>[^`]+)`$"), r"`\g<w>`에 `\g<fw>` 아티팩트가 선언되어 있습니다"),
+    (re.compile(r"^`(?P<fw>[^`]+)` is inherited from the parent pom `(?P<w>[^`]+)`$"),
+     r"부모 pom `\g<w>`에서 `\g<fw>` 아티팩트를 상속합니다"),
+    (re.compile(r"^`(?P<fw>[^`]+)` lies in the project as `(?P<w>[^`]+)`$"),
+     r"프로젝트 안에 `\g<fw>` 아티팩트가 `\g<w>` 파일로 있습니다"),
+    (re.compile(r"^and (?P<n>\d+) more$"), r"이런 항목이 \g<n>건 더 있습니다"))
+
+
+def _still_reached_ko(m: re.Match[str]) -> str:
+    """전환한 프로젝트에 프레임워크가 남아 있다는 인계 줄을 한국어로 만든다. 할 일은 영어 줄에 있는 것만 쓴다."""
+    items = []
+    for item in re.split(r"; (?=`|and \d+ more$)", m.group("items")):
+        hit = next(((rx, ko) for rx, ko in _STILL_REACHED_KO if rx.match(item)), None)
+        items.append(hit[0].sub(hit[1], item) if hit else item)
+    text = ("사내 규정으로 전환한 프로젝트에 사내 프레임워크가 아직 남아 있습니다. " + ". ".join(items)
+            + ". 이관은 범위를 줄이지 않고 전체 이관으로 진행했습니다.")
+    if m.group(2):
+        text += " 담당 팀에서 위 라이브러리를 프레임워크에 의존하지 않는 버전으로 올리거나 다른 라이브러리로 바꿔 주세요."
+    if m.group(3):
+        text += " 담당 팀에서 위에 적힌 위치의 프레임워크를 제거해 주세요."
+    return text
+
+
 def _bean_rule_ko(m: re.Match[str]) -> str:
     """XML 요소를 규칙으로 옮긴 단계의 인계 줄을 한국어 확인 항목으로 만든다. 옮긴 빈이 함께 있으면 그 문장 뒤에 붙인다."""
     from .beanjava import RULE_CHECK_KO, RULE_FORM_KO
@@ -2251,6 +2277,27 @@ def _web_xml_at_ko(m: re.Match[str]) -> str:
     if line.endswith("registered by @ServletComponentScan on the generated Application"):
         out += " @WebServlet / @WebFilter / @WebListener 클래스는 sbmig가 만든 Application의 @ServletComponentScan이 등록합니다."
     return out
+
+
+def _other_group_ko(m: re.Match[str]) -> str:
+    """사내 아티팩트와 이름만 같고 같은 라이브러리로 확인하지 못한 선언을 알리는 줄을 한국어로 바꾼다."""
+    if m.group("n"):
+        why = f"클래스 {m.group('m')}개 가운데 {m.group('n')}개만 사내 jar에 있습니다"
+    elif m.group("v"):
+        why = f"선언한 버전({m.group('v')})이 사내 버전 {m.group('w')}보다 높습니다"
+    else:
+        why = "두 jar의 클래스를 비교하지 못했습니다"
+    return (f"`{m.group('key')}` 의존성은 사내 아티팩트(`{m.group('ga')}`)와 artifactId가 같고 groupId가 다릅니다. {why}. "
+            f"그래서 선언한 그대로 두었습니다. 같은 라이브러리라면 `{m.group('ga')}` 좌표로 바꿔 선언해 주세요.")
+
+
+def _not_scanned_ko(m: re.Match[str]) -> str:
+    """생성한 Application의 스캔이 닿지 않아 등록하지 못한 클래스를 알리는 줄을 한국어로 바꾼다."""
+    why = ("패키지가 없는 클래스는 스캔할 수 없습니다" if m.group(3) else
+           "같은 패키지에 URL 패턴 없이 어노테이션만 붙은 서블릿이나 필터가 있어, 스캔하면 그 클래스가 /*에 매핑됩니다")
+    names = re.sub(r" and (\d+) more$", r" 외 \1개", m.group("names"))
+    return (f"@WebServlet / @WebFilter / @WebListener 클래스 {m.group('n')}개를 등록하지 못했습니다: {names}. {why}. "
+            f"{m.group('base')} 패키지 아래로 옮기거나 빈으로 등록해 주세요.")
 
 
 _WEB_KIND_KO = {"servlet": "서블릿", "filter": "필터", "listener": "리스너"}
@@ -3217,6 +3264,11 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"uploaded and migrated as with the way 'reduced'$",
      lambda m: ("사내 규정으로 전환을 선택했지만 전환하지 않았습니다. " + _chosen_why_ko(m.group("why"))
                 + " 올린 그대로 두고 JDK 21, Jakarta만 적용하는 방법과 같이 처리했습니다.")),
+    # 전환한 프로젝트에 프레임워크를 가져오는 라이브러리가 남은 경우(sbmig/loop/convert.py still_reached_followup)
+    (r"^framework conversion: the generated project still reaches the in-house framework: (?P<items>.+) — the run "
+     r"stayed a full migration(; the owners must replace or upgrade the named library with a version that does "
+     r"not depend on the framework)?(; the owners must take the framework out of the named place)?$",
+     _still_reached_ko),
     # 전환한 프로젝트에 이름만 프레임워크 파일 같은 파일이 있던 경우(Orchestrator._intake_convert)
     (r"^framework conversion: (?P<n>\d+) files look like framework files by name, but none could be read as one; "
      r"nothing was generated from them$",
@@ -3243,6 +3295,10 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: ("프레임워크 라이브러리(" + m.group("k") + "): 아티팩트 이름이나 좌표로 jar 파일을 찾지 못했습니다."
                 + (" 버전이 적혀 있지 않아 찾을 수 없었습니다." if m.group(0).endswith("(no version to look it up by)")
                    else ""))),
+    # 이름은 프레임워크 같은데 jar로 확인하지 못해 그대로 옮긴 라이브러리(sbmig/fwconvert/owncarry.py)
+    (r"^framework library: (?P<k>\S+): looks like the framework, not confirmed \((?P<why>.+)\); carried as it is$",
+     lambda m: ("라이브러리(" + m.group("k") + "): 이름이 사내 프레임워크와 비슷하지만 " + _unconfirmed_family_ko(m.group("why"))
+                + " 프레임워크의 옛 빌드인지 확인하지 못했습니다. 결과 프로젝트에 그대로 넣었습니다.")),
     (r"^framework conversion: duplicate request mappings in the generated controllers \((?P<n>\d+)\): two handlers "
      r"answer the same address and the application does not start until the owners keep one of them — (?P<tail>.+)$",
      lambda m: ("사내 규정 전환으로 만든 컨트롤러에 여러 메서드가 함께 받는 주소가 " + m.group("n") + "건 있습니다. "
@@ -3858,6 +3914,13 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      r"spring.servlet.multipart.*를 설정해 주세요(Boot 기본값은 파일 하나에 1MB)."),
     (r"^web\.xml (?:servlet|filter) (?P<n>\S+): class '(?P<c>[^']*)' is not a valid Java class name — register it by "
      r"hand$", _web_bad_class_ko),
+    (r"^`(?P<key>[^`]+)` has the artifactId of the in-house artifact `(?P<ga>[^`]+)` under another group id and was left "
+     r"as declared: (?:only (?P<n>\d+) of its (?P<m>\d+) classes are in the in-house jar|its version (?P<v>\S+) is newer "
+     r"than the in-house (?P<w>\S+)|the classes of the two jars could not be compared) — if it is the same library, "
+     r"declare `(?P=ga)` instead$", _other_group_ko),
+    (r"^(?P<n>\d+) @WebServlet / @WebFilter / @WebListener class\(es\) not registered: (?P<names>.+?) — (?:(the "
+     r"default package cannot be scanned)|the same package holds a servlet or filter annotated without a URL pattern, "
+     r"which a scan would map to /\*); move them below (?P<base>\S+) or register them as beans$", _not_scanned_ko),
     (r"^web\.xml listener '(?P<c>[^']*)' is not a valid Java class name — register it by hand$", _web_bad_class_ko),
     (r"^web\.xml filter (?P<n>\S+) is mapped to servlet (?P<s>\S+), which Spring Boot replaces \(its DispatcherServlet "
      r"is named dispatcherServlet\) — check the filter mapping$",
@@ -5065,3 +5128,13 @@ ABORT_LABEL = {"ko": "실행 중단: "}
 
 _TAIL_SEPARATORS = ("; repository search for a jakarta build of ", "; the library behind ", "; EOL: ",
                     "; the repository search by the file name ")
+
+
+def _unconfirmed_family_ko(why: str) -> str:
+    """프레임워크의 옛 빌드인지 확인하지 못한 이유를 한국어 구절로 바꾼다. 모르는 이유는 jar를 읽지 못한 것으로 쓴다."""
+    m = re.match(r"^the jar of (?P<x>\S+) could not be read$", why or "")
+    if m:
+        return "비교할 프레임워크 jar 파일을 읽지 못해(" + m.group("x") + ")"
+    if (why or "").startswith("the project declares no framework library"):
+        return "비교할 프레임워크 라이브러리가 프로젝트에 선언되어 있지 않아"
+    return "그 jar 파일을 읽지 못해"

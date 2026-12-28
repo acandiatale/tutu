@@ -277,8 +277,8 @@ unreadable …"). Versions are never guessed.
 **web.xml → `WebXmlRegistrations`** (`layout.web_xml_registrations: generate`): Boot never reads web.xml, so the restructure
 parses it (`sbmig/analyze/webxml.py`) and generates one `ServletRegistrationBean` / `FilterRegistrationBean` /
 `ServletListenerRegistrationBean` per entry plus an `ErrorPageRegistrar` in the boot module; entries Boot already provides
-(`knowledge/config/web_xml_rules.yml`) become follow-ups, annotated classes stay with `@ServletComponentScan`. Flag
-`web-xml-registered`.
+(`knowledge/config/web_xml_rules.yml`) become follow-ups, annotated classes stay with `@ServletComponentScan`, whose
+`basePackages` name the packages of annotated classes outside the application's (`servlet_scan.py`). Flag `web-xml-registered`.
 
 **Spring XML contexts** (`layout.legacy_context`, `legacy_context.py` / `legacy_apply.py`, rules
 `knowledge/config/legacy_context_rules.yml`) and **externalized settings** (`externalized.*`: keys the as-is code reads but no

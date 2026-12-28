@@ -94,6 +94,59 @@ def unreadable_line(candidates: int) -> str:
             "as one: the project was handled without the conversion, as with the way 'reduced'")
 
 
+CONVERTED_WAY = "convert"                         # 전환한 실행의 FrameworkUse.way 값
+STILL_REACHED_HEAD = "framework conversion: the generated project still reaches the in-house framework: "
+STILL_REACHED_LIBRARY = ("the owners must replace or upgrade the named library with a version that does not depend on "
+                         "the framework")
+STILL_REACHED_OTHER = "the owners must take the framework out of the named place"
+STILL_REACHED_SHOWN = 5                           # 이 문장에 보여 주는 항목 수 상한
+
+
+def keep_full_scope(use: Any) -> Any:
+    """전환한 실행의 프레임워크 검사 결과를 전체 이관으로 고정한 복사본을 반환한다. 찾은 근거는 그대로 둔다.
+    전환한 결과는 Spring Boot 프로젝트라서, 라이브러리가 프레임워크를 가져와도 이관 범위를 줄이지 않는다.
+
+    `way` = `convert` tells later readers (`framework_libs.framework_run`) that this is not a framework run.
+    Contract: docs/INTERFACES.md "v2.1z-ft"."""
+    from sbmig.analyze.framework import summary_text
+    return use.model_copy(update={
+        "scope": "full", "way": CONVERTED_WAY,
+        "reason": f"framework artifact {summary_text(use)} found in the converted project → full migration"})
+
+
+def still_reached_followup(use: Any, own: Iterable[str] = ()) -> str:
+    """전환한 프로젝트에 프레임워크를 아직 가져오는 라이브러리와 그 프레임워크 아티팩트를 알리는 인수인계 문장을 만든다.
+    근거가 없으면 빈 문자열이다. ``own``은 프로젝트 자신의 모듈(``g:a``)이다. 모듈은 라이브러리로 적지 않는다.
+
+    The library is the first artifact of `via` that is not a module of the project. The Korean pattern of
+    sbmig/report/i18n.py depends on the exact wording."""
+    modules = set(own)
+    items: list[str] = []
+    library = other = False
+    for e in getattr(use, "evidence", None) or []:
+        fw = f"`{e.artifact}{' ' + e.version if e.version else ''}`"
+        lib = next((c for c in e.via[:-1] if ":".join(c.split(":")[:2]) not in modules), "")
+        if lib:
+            item, library = f"`{lib}` brings {fw}", True
+        elif e.source == "transitive":
+            # 다른 모듈이 직접 선언한 프레임워크다. 경로에 라이브러리가 없으면 그 모듈을 적는다
+            item, other = f"{fw} is declared in `{e.via[-2] if len(e.via) > 1 else e.where}`", True
+        elif e.source == "parent":
+            item, other = f"{fw} is inherited from the parent pom `{e.parent or e.where}`", True
+        elif e.source == "bundled":
+            item, other = f"{fw} lies in the project as `{e.where}`", True
+        else:
+            item, other = f"{fw} is declared in `{e.where}`", True
+        if item not in items:
+            items.append(item)
+    if not items:
+        return ""
+    more = len(items) - STILL_REACHED_SHOWN
+    shown = "; ".join(items[:STILL_REACHED_SHOWN]) + (f"; and {more} more" if more > 0 else "")
+    todo = "; ".join(x for x, on in ((STILL_REACHED_LIBRARY, library), (STILL_REACHED_OTHER, other)) if on)
+    return f"{STILL_REACHED_HEAD}{shown} — the run stayed a full migration; {todo}"
+
+
 DUPLICATE_LINE_HEAD = "framework conversion: duplicate request mappings in the generated controllers"
 FLAG_WEBXML = "webxml-not-carried"               # 주의 코드가 아니다
 WEBXML_LINE_HEAD = "framework conversion: the generated project has no web.xml"

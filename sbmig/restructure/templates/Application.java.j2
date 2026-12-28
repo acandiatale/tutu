@@ -29,7 +29,11 @@ import org.springframework.context.annotation.ImportResource;
  */
 @SpringBootApplication
 {%- if servlet_component_scan %}
-@ServletComponentScan
+@ServletComponentScan{% if scan_packages %}(basePackages = {
+{%- for p in scan_packages %}
+        "{{ p }}"{{ "," if not loop.last }}
+{%- endfor %}
+}){% endif %}
 {%- endif %}
 {%- if import_resources %}
 @ImportResource({

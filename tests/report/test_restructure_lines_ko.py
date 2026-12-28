@@ -117,6 +117,14 @@ LINES = [
      "spring.servlet.multipart.* (Boot's default is 1MB per file)"),
     "web.xml servlet legacy: class 'com.acme.web.Bad-Name' is not a valid Java class name — register it by hand",
     "web.xml filter trim: class 'com..Trim' is not a valid Java class name — register it by hand",
+    ("`com.example.team:lib-auth` has the artifactId of the in-house artifact `com.example:lib-auth` under another group "
+     "id and was left as declared: only 1 of its 4 classes are in the in-house jar — if it is the same library, declare "
+     "`com.example:lib-auth` instead"),
+    ("2 @WebServlet / @WebFilter / @WebListener class(es) not registered: Plain, Old — the default package cannot be "
+     "scanned; move them below com.acme.shop or register them as beans"),
+    ("1 @WebServlet / @WebFilter / @WebListener class(es) not registered: org.beta.C — the same package holds a servlet "
+     "or filter annotated without a URL pattern, which a scan would map to /*; move them below com.acme.shop or "
+     "register them as beans"),
     "web.xml listener 'com.acme.1Listener' is not a valid Java class name — register it by hand",
     ("web.xml filter audit is mapped to servlet action, which Spring Boot replaces (its DispatcherServlet is named "
      "dispatcherServlet) — check the filter mapping"),

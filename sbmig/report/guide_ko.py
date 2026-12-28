@@ -1131,7 +1131,11 @@ def _carry_row_ko(key: str, row: dict[str, str]) -> str:
         parts.append(f"{where} {md_span(row['file'], 200)}")
     if row.get("ref") and row["ref"] not in (row.get("cls"), row.get("name")):
         label = CARRY_WHY_KO.get(key, ("", "", "관련 이름"))[2]
-        parts.append(f"{label} {md_span(row['ref'], 200)}")
+        if str(row["ref"]).startswith("old build of "):
+            # 다른 이름으로 올린 프레임워크의 옛 빌드라서 옮기지 않은 라이브러리다(sbmig/fwconvert/family.py)
+            parts.append(f"{md_span(str(row['ref'])[len('old build of '):], 200)}의 옛 빌드")
+        else:
+            parts.append(f"{label} {md_span(row['ref'], 200)}")
     if row.get("name") == CARRY_WITHHELD:
         # 인증 정보가 있을 수 있어 이름을 쓰지 않은 행이다. 경로처럼 보이지 않게 코드 구간으로 쓰지 않는다
         head = "(인증 정보가 들어 있을 수 있어 이름을 적지 않았습니다)"

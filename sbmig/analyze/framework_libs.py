@@ -6,7 +6,7 @@ Contract: docs/INTERFACES.md "v2.1z-eb". Which libraries the framework runs on i
 that is not such a library changes nothing and is logged once as a warning; an advisory id is not a library
 name. This module only knows how to word them (``LIBRARIES``; a known library without wording gets the generic
 line and the generic fix-prompt section). In a framework run (``profile.framework`` found: the reduced scope and
-the upgrade; a conversion's result holds no framework artifact, so it is not one):
+the upgrade; a converted run, ``way`` = ``convert``, is a general migration and not one):
 
 - ``split_findings`` takes the advisories of those libraries out of the run's findings, so no reader (both
   reports, the hand-over, the page, the plan notes, the fix-loop hints, ``sbmig analyze``) tells the requester
@@ -99,9 +99,10 @@ def known_libraries() -> frozenset[str]:
 
 
 def framework_run(profile: Any) -> bool:
-    """프레임워크 아티팩트를 찾은 실행(줄인 범위, 업그레이드)이면 True를 반환한다. 전환한 실행의 결과에는 프레임워크가 없다."""
+    """프레임워크 아티팩트를 찾은 실행(줄인 범위, 업그레이드)이면 True를 반환한다.
+    사내 규정으로 전환한 실행은 라이브러리가 프레임워크를 가져와도 프레임워크 실행이 아니다."""
     use = getattr(profile, "framework", None)
-    return use is not None and bool(getattr(use, "found", False))
+    return use is not None and bool(getattr(use, "found", False)) and getattr(use, "way", "") != "convert"
 
 
 def runs_on(cfg: Any) -> list[str]:

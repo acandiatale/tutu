@@ -319,6 +319,14 @@ class GeneratedFile:
 
 
 @dataclass
+class JarReads:
+    """옛 빌드를 가려내려고 읽은 jar의 클래스 이름과 쓴 시간. 같은 실행에서 다시 옮길 때 이어서 쓴다.
+    그래서 상한은 실행 전체에 걸리고, 다시 계산해도 판단이 바뀌지 않는다."""
+    classes: dict[tuple[str, str, str], Optional[frozenset[str]]] = field(default_factory=dict)
+    seconds: float = 0.0
+
+
+@dataclass
 class ConvertOptions:
     """전환 한 번에 필요한 값. 설정과 실행 정보에서 호출자가 채운다."""
     source_name: str                # 프로젝트 이름을 만들 이름(입력한 프로젝트 이름이나 올린 파일 이름)
@@ -337,6 +345,11 @@ class ConvertOptions:
     framework_packages: tuple[str, ...] = ()        # 프레임워크 패키지 앞부분(convert.framework_packages)
     # 프레임워크 아티팩트인지 판단하는 함수(groupId, artifactId). 보통 FrameworkConfig.matches다
     framework_match: Optional[Callable[[str, str], bool]] = None
+    # 프레임워크가 공식으로 배포되는 groupId(upgrade.group_id). 이 groupId의 라이브러리는 모두 프레임워크로 본다
+    framework_group: str = ""
+    # 프레임워크 계열 라이브러리 이름의 앞부분. pom에 선언된 core의 이름에서 만든 앞부분에 더한다
+    family_prefixes: tuple[str, ...] = ()
+    jar_reads: JarReads = field(default_factory=JarReads, repr=False, compare=False)
     local_repo: str = ""                            # 로컬 Maven 저장소 폴더. 프레임워크 jar를 파일로 찾는다
     # 저장소에서 jar 바이트를 읽는 함수(groupId, artifactId, version). 없거나 실패하면 None을 반환한다
     jar_bytes: Optional[Callable[[str, str, str], Optional[bytes]]] = None

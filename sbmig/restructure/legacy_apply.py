@@ -161,7 +161,7 @@ class LegacyContextMixin:
 
     # ------------------------------------------------------------------ 소스 모듈 검사
     def _lc_sources(self, c: "_Ctx", comp_dirs: list[str]) -> dict[str, list[str]]:
-        """소스 모듈의 ``src/main/java``에서 Boot로 기동할 때 문제가 되는 코드를 찾는다.
+        """소스 모듈의 main 소스 폴더에서 Boot로 기동할 때 문제가 되는 코드를 찾는다.
         찾는 것은 @EnableWebMvc, WebApplicationInitializer, 기본 서블릿 처리, CommonsMultipartResolver 생성,
         ``/WEB-INF/``를 가리키는 ``@PropertySource``다. 한 번만 검사하고 결과를 재사용한다.
 
@@ -176,10 +176,7 @@ class LegacyContextMixin:
                                                              ("web_initializers", rules.web_initializer_java),
                                                              ("default_servlet", rules.default_servlet_java))}
         for d in comp_dirs:
-            base = c.ws.abs(f"{d}/src/main/java")
-            if not base.is_dir():
-                continue
-            for f in sorted(base.rglob("*.java")):
+            for f in self._java_files(c, d):
                 try:
                     text = f.read_text(encoding="utf-8", errors="replace")
                 except OSError:
