@@ -194,3 +194,7 @@ Select-String -Path "<실행 폴더>\sbmig.log" -Pattern "framework classes:", "
 Get-ChildItem -Path "<실행 폴더>" -Recurse -File | Select-String -Pattern ".{0,90}(holds package|is not published|managed artifacts under).{0,200}" -AllMatches | Select-Object -First 5 | ForEach-Object { $_.Matches | ForEach-Object { $_.Value } }
 Get-ChildItem -Path "<실행 폴더>" -Recurse -Filter pom.xml | Select-String -Pattern "<아티팩트 이름>" -Context 2,0 | ForEach-Object { $_.Path; $_.Context.PreContext; $_.Line }
 ```
+
+## 21. 20번의 둘째 명령은 쓰지 않는다
+
+20번의 둘째 명령은 실행 폴더의 모든 파일(jar, zip, class 파일 포함)을 정규식으로 훑어서 아주 오래 걸린다. 돌리고 있으면 Ctrl+C로 멈춘다. 웹으로 돌린 실행은 LLM에게 보낸 요청 원문을 남기지 않아서(`SBMIG_WORKER_LLM_RECORDS=1`일 때만 남긴다) 찾을 것도 없다. 20번은 첫 명령과 셋째 명령만 쓴다.
