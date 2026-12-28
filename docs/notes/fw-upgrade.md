@@ -338,3 +338,22 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   **Verification.** Ten `fw-upgrade-*` fixtures on real Maven as expected; `fw-upgrade-basic` and
   `fw-upgrade-beanjava` built before and after and started: 225 / 225 and 181 / 181 beans, equal apart from the start
   class's own package.
+
+### In an upgraded run the fix loop keeps the framework under its own group id (2026-12-28, v2.1z-fq).
+- **In an upgraded run the fix loop keeps the framework under its own group id (2026-12-28, v2.1z-fq).** Company run,
+  told by the user: the company repository holds the framework under many group ids (teams uploaded old versions under
+  their own), and the upgraded version is published under one. The pom plan had moved the declarations; then an answer
+  of the LLM named the core artifact under a team's group id at the upgraded version, Maven could not find it, and the
+  LLM answered that the team must publish it. Contract: `docs/INTERFACES.md` "v2.1z-fq".
+  **What it is.** `BuildFixLoop._official_groups` moves what an attempt added to `upgrade.group_id` before the rebuild;
+  the pre-try `sbmig-framework-group` moves a declaration of the project that Maven could not find; when only a pom
+  outside the project declares it, the LLM gets that as a fact.
+  **Rules.** (1) **The group id the upgraded framework is published under is a setting; the LLM is never trusted to
+  remember it**: what it writes is corrected, not explained to it in one more prompt sentence. (2) Move only what was
+  confirmed: the same artifact id under the official group id at the upgraded version, from a jar that was read or a
+  repository listing; a lookup that failed confirms nothing. (3) What the attempt did not write is not its business:
+  an older declaration under another group id that builds stays.
+  **What not to do.** Do not edit an `<exclusion>` (it names what another artifact brings, under the old group id), the
+  property a groupId was written with (others may use it), or a pom outside the project. Do not run this without an
+  applied upgrade: the old versions really are under the other group ids. Do not change how other missing artifacts
+  are triaged.

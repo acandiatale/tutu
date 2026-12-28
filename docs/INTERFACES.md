@@ -17521,3 +17521,45 @@ is not covered. A decline that names a missing library while the index holds the
 classifier is not found. "No framework jar holds" speaks of the jars it lists: a family artifact that was not indexed
 may hold the package, and the log names it. When the framework's jar has a short root such as `com.example`, B also
 covers packages of other in-house libraries under that root.
+
+## v2.1z-fq — in an upgraded run a framework artifact is declared under the framework's own group id
+
+A company repository can hold the framework's artifacts under many group ids, while the upgraded version is published
+under one, `upgrade.group_id` (OFFICIAL). The upgrade's pom plan moves the project's declarations to it; the fix loop
+(`sbmig/loop/fixloop.py`) now keeps them there. **Preconditions**: the framework upgrade was applied in this run
+(`_upgrade_versions()`, with a known version) and `upgrade.group_id` is set. Otherwise nothing changes.
+
+**Twin.** `(g, a)` with `g` other than OFFICIAL has a twin when `Framework.name_matches(g, a)` holds (the project's own
+artifacts never match) and `OFFICIAL:a` exists at the upgraded version: the family index of "v2.1z-fp" read that jar at
+that version, or `RepositoryLookup.versions(OFFICIAL, a)` lists it. A failed or missing lookup is no twin, and without
+a twin nothing is changed (`_official_family`).
+
+**What an attempt writes** (`_official_groups`, after a script or edits were applied, before `_fill_versions`, the
+framework guard and the commit). In every pom the attempt changed, a `<dependency>` of `<dependencies>` or
+`<dependencyManagement>` (profiles included) that the attempt added, or whose groupId or artifactId it changed, and
+that has a twin gets the literal `<groupId>OFFICIAL</groupId>`. When the same list already holds the same
+g:a:type:classifier under OFFICIAL, the attempt's element is removed. "Added" compares the elements as written, per
+list. An `<exclusion>`, a `<parent>` and a plugin's dependency are never read. The version follows the existing rules.
+Attempt note and INFO line, once per pom and artifact: `framework artifact <g>:<a> is declared as <OFFICIAL>:<a>: the
+upgraded framework is published under that group id only`.
+
+**Pre-try `sbmig-framework-group`** (a `TrySource`; after `sbmig-parent`, before `sbmig-version`). For a
+`dependency_resolution` error that says the artifact was not found and whose `artifact` has a twin
+(`_framework_group_misses`; a case with a transfer failure is left out):
+
+- a pom of the project declares `g:a`, managed or not, in any profile, with or without a version: every such
+  declaration is moved with the duplicate rule above, the commit is `fix(sbmig-framework-group): <cluster id>`, and the
+  rebuild scores it. A groupId written as a property gets the literal; the property is not edited, nor is the version.
+  Rationale: `sbmig-framework-group: <g>:<a> is published under <OFFICIAL> only at <v> — no LLM call`. Applied once
+  per `(g, a)` and run; without an improvement it is rolled back and the case goes to the LLM.
+- no pom of the project declares it: no pre-try, and the case's facts say `<g>:<a>:<v> is not published: the upgraded
+  framework is published under <OFFICIAL> only, and no pom of the project declares <g>:<a> (a pom outside the project
+  does)`.
+
+Triage is unchanged: `loop.blocked_policy.artifact_not_found` (2) lets such a case be tried first, which is where the
+pre-tries run. With that key at 0 the case is blocked at once and the pre-try does not run.
+
+**Limits.** A declaration that existed before the fix loop and builds is not touched (the upgrade's pom plan owns it).
+A pom outside the project is never edited. The `as-is build:` fact lines still show the as-is group id. A moved
+declaration keeps an explicit version, so one that names an older version than the upgraded one is moved, fails and is
+rolled back. The operator check lists the move as a replaced library, as it does for any changed coordinates.

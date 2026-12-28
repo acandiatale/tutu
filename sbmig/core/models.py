@@ -107,8 +107,9 @@ EntryStatus = Literal["open", "pom-verify", "resolved", "blocked", "unresolved",
 # - sbmig-*: LLM 없이 sbmig가 직접 고치는 사전 시도. 저장 스크립트는 남지 않는다
 #   version은 빠진 의존성 버전, resources는 필터링 제외 확장자, jakarta는 jakarta 빌드로 교체,
 #   bundled는 프로젝트에 들어 있는 jar 연결, parent는 저장소에 없는 사내 부모 버전을 설정 버전으로 맞춘다
+#   framework-group은 프레임워크 의존성을 공식 groupId로 바꾼다
 TrySource = Literal["kb-script", "llm-new", "llm-augment", "llm-edit", "review", "sbmig-version", "sbmig-resources",
-                    "sbmig-jakarta", "sbmig-bundled", "sbmig-parent"]
+                    "sbmig-jakarta", "sbmig-bundled", "sbmig-parent", "sbmig-framework-group"]
 # sbmig-version은 as-is 빌드의 버전을 쓰고, 없으면 저장소의 최신 릴리스를 쓴다.
 # sbmig-bundled는 저장소에 좌표가 있으면 그 좌표를, 없으면 <module>/lib의 system scope와 includeSystemScope를 쓴다
 TryApplied = Literal["script", "edits", "none"]  # 실제로 적용된 것. 스크립트, 편집 목록, 없음 중 하나

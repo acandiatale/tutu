@@ -3408,3 +3408,15 @@ Contract: docs/INTERFACES.md "v2.1z-fo".
 | A real framework project; a measurement with a real model | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fp".
+
+## Status — 2026-12-28, the fix loop keeps the framework under its own group id (v2.1z-fq)
+
+| Part | State |
+|---|---|
+| `sbmig/loop/fixloop.py`: a framework artifact an attempt adds under another group id is written under `upgrade.group_id` before the rebuild | done |
+| `sbmig/loop/fixloop.py`, `sbmig/core/models.py`: pre-try `sbmig-framework-group` for a framework artifact Maven cannot find under another group id | done |
+| The fact line when no pom of the project declares that artifact | done |
+| A declaration that existed before the fix loop and builds; a pom outside the project; the `as-is build:` fact lines | unchanged on purpose |
+| A real framework project; a measurement with a real model | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fq".

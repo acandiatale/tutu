@@ -12,7 +12,7 @@
 이 문서에 자주 나오는 말은 세 가지입니다.
 - 케이스: 같은 종류의 오류를 묶은 것입니다. L2 서명(`signature_generic`)이 같으면 한 케이스이고, 여러 파일에 걸칠 수 있습니다. `case_id`는 그 서명의 해시입니다.
 - 시도(`FixAttempt`): 케이스 하나에 수정을 한 번 적용한 것입니다. 출처는 저장된 스크립트를 다시 쓴 `kb-script`, LLM이 답한 `llm-new`, `llm-augment`, `llm-edit`,
-  그리고 LLM 없이 sbmig가 먼저 해 보는 사전 시도인 `sbmig-parent` / `sbmig-version` / `sbmig-resources` / `sbmig-bundled` / `sbmig-jakarta`가 있습니다.
+  그리고 LLM 없이 sbmig가 먼저 해 보는 사전 시도인 `sbmig-parent` / `sbmig-framework-group` / `sbmig-version` / `sbmig-resources` / `sbmig-bundled` / `sbmig-jakarta`가 있습니다.
 - 라운드: 같은 빌드 결과를 놓고 케이스마다 한 번씩 시도하는 묶음입니다. 적용된 것이 하나도 없으면 다시 빌드하지 않고 같은 빌드 결과로 한 라운드를 더 돕니다.
 
 ## 흐름 한눈에 보기
@@ -123,8 +123,9 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
-| 1 | `BuildFixLoop._pre_tries` | `sbmig/loop/fixloop.py` | LLM 없이 해 볼 수 있는 사전 시도의 목록을 돌려줍니다. `sbmig-parent`, `sbmig-version`, `sbmig-resources`, `sbmig-bundled`, `sbmig-jakarta` 순서이고, 프레임워크 실행에는 `sbmig-parent`가 없습니다. |
+| 1 | `BuildFixLoop._pre_tries` | `sbmig/loop/fixloop.py` | LLM 없이 해 볼 수 있는 사전 시도의 목록을 돌려줍니다. `sbmig-parent`, `sbmig-framework-group`, `sbmig-version`, `sbmig-resources`, `sbmig-bundled`, `sbmig-jakarta` 순서이고, 프레임워크 실행에는 `sbmig-parent`가 없습니다. |
 | 2 | `BuildFixLoop._parent_attempt` | `sbmig/loop/fixloop.py` | 프로젝트가 쓰던 사내 부모 버전이 저장소에 없으면 설정된 버전으로 맞춥니다. `openrewrite.unresolvable_asis_parent: align`(기본값)일 때만 하고, 부모 좌표마다 실행당 한 번만 합니다. |
+| 2.1 | `BuildFixLoop._framework_group_attempt` | `sbmig/loop/fixloop.py` | 프레임워크를 올린 실행에서만 돕니다. 프로젝트 pom이 프레임워크 아티팩트를 다른 groupId로 선언해 Maven이 찾지 못했고, 올린 버전이 `upgrade.group_id`에 있으면 그 선언의 groupId를 바꿉니다. 아티팩트마다 실행당 한 번만 합니다. |
 | 3 | `BuildFixLoop._version_attempt` | `sbmig/loop/fixloop.py` | 버전이 빠진 의존성에 알맞은 버전을 찾아 적어 줍니다. 원래 빌드에서 쓰던 버전, 목표 Boot BOM의 버전, 저장소의 최신 릴리스 순서로 찾습니다. |
 | 3.1 | `BuildFixLoop._version_plan` | `sbmig/loop/fixloop.py` | 어느 pom의 어느 좌표에 어떤 버전을 쓸지, 그 버전을 어디서 찾았는지 정합니다. 찾지 못한 것은 찾지 못했다는 사실을 프롬프트에 적어 LLM에 알려 줍니다. |
 | 4 | `BuildFixLoop._resources_attempt` | `sbmig/loop/fixloop.py` | 리소스 필터링 때문에 바이너리 파일이 깨진 경우를 고칩니다. 그 확장자를 `<nonFilteredFileExtensions>`에 더합니다. |

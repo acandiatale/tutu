@@ -437,9 +437,10 @@ SBMIG_RESOURCES_SOURCE = "sbmig-resources"           # nonFilteredFileExtensions
 SBMIG_JAKARTA_SOURCE = "sbmig-jakarta"               # javax 시절 의존성을 jakarta 빌드로 바꾸기
 SBMIG_BUNDLED_SOURCE = "sbmig-bundled"               # 프로젝트에 들어 있는 jar 연결
 SBMIG_PARENT_SOURCE = "sbmig-parent"                 # as-is 사내 부모 버전 맞추기
+SBMIG_FRAMEWORK_GROUP_SOURCE = "sbmig-framework-group"   # 프레임워크 의존성을 공식 groupId로 바꾸기
 RESOURCE_FACTS_FILES = 10                             # 리소스 필터링 프롬프트 정보에 이름을 넣는 바이너리 파일 수
 PRE_TRY_SOURCES = frozenset({SBMIG_VERSION_SOURCE, SBMIG_RESOURCES_SOURCE, SBMIG_JAKARTA_SOURCE,
-                             SBMIG_BUNDLED_SOURCE, SBMIG_PARENT_SOURCE})
+                             SBMIG_BUNDLED_SOURCE, SBMIG_PARENT_SOURCE, SBMIG_FRAMEWORK_GROUP_SOURCE})
 # BlockedItem.suggestion과 notes에 남기는 근거 문장의 머리말
 JAKARTA_SEARCH_PREFIX = "repository search for a jakarta build of"
 UNMAPPED_PREFIX = "the library behind"                                # 의존성을 찾지 못한 클래스 문장의 머리말
@@ -3901,6 +3902,7 @@ class BuildFixLoop:
         self._drop_reference_writes(att, pre)
         # 멱등 확인은 버전 채우기보다 먼저 한다. sbmig가 채운 버전을 스크립트의 두 번째 변경으로 오인하지 않기 위해서다
         self._idempotency_check(att, c, code, res)
+        self._official_groups(att, res, pre)           # 버전을 채우기 전에 프레임워크의 groupId를 바로잡는다
         self._fill_versions(att, c, res, pre, st)      # 버전 없는 의존성에 버전을 채워 같은 커밋에 넣는다
         self._shield_seen(att)                         # 멱등 확인의 두 번째 실행까지 이 시도의 쓰기다
         if self._mask_token_rejected(att, pre, list(res.changed_files or []), name):
@@ -4024,6 +4026,7 @@ class BuildFixLoop:
             log.info("적용 실패 (edits %s): %s — 변경 없음", res.status, _first_sentence(res.error or "-", 240))
             return
         self._drop_reference_writes(att, pre)
+        self._official_groups(att, res, pre)           # 버전을 채우기 전에 프레임워크의 groupId를 바로잡는다
         self._fill_versions(att, c, res, pre, st)      # 버전 없는 의존성에 버전을 채워 같은 커밋에 넣는다
         if self._mask_token_rejected(att, pre, list(res.changed_files or []), att.source or "edits"):
             return
@@ -4219,7 +4222,8 @@ class BuildFixLoop:
         except Exception as e:  # noqa: BLE001 - 힌트 때문에 시도가 멈추면 안 된다
             log.debug("case libraries for %s unavailable: %s: %s", c.id, type(e).__name__, e)
         facts = self._version_facts(c, libs) + self._added_facts(libs) + self._chain_property_facts(c, libs) + \
-            self._package_facts(c) + self._resources_facts(c) + self._registration_facts(c, libs)
+            self._package_facts(c) + self._resources_facts(c) + self._registration_facts(c, libs) + \
+            self._framework_group_facts(c)
         try:
             out: list[str] = list(facts)
             javax_case = self._javax_case(c)
@@ -7124,11 +7128,12 @@ class BuildFixLoop:
 
     def _pre_tries(self) -> tuple[_PreTry, ...]:
         """LLM을 호출하지 않는 사전 시도 목록을 반환한다. 순서대로 보고 처음 맞는 하나만 쓴다.
-        사내 부모 버전 맞추기 -> 누락 버전 -> 리소스 필터링 -> 번들 jar -> jakarta 빌드 순서다.
+        사내 부모 버전 맞추기 -> 프레임워크 groupId -> 누락 버전 -> 리소스 필터링 -> 번들 jar -> jakarta 빌드 순서다.
         프레임워크 프로젝트는 자기 부모를 그대로 쓰므로 부모 버전 맞추기가 없다."""
         parent = () if self._reduced_scope() else (
             _PreTry(SBMIG_PARENT_SOURCE, self._parent_targets, self._parent_attempt),)
         return (*parent,
+                _PreTry(SBMIG_FRAMEWORK_GROUP_SOURCE, self._framework_group_targets, self._framework_group_attempt),
                 _PreTry(SBMIG_VERSION_SOURCE, self._version_targets, self._version_attempt),
                 _PreTry(SBMIG_RESOURCES_SOURCE, self._resources_targets, self._resources_attempt),
                 _PreTry(SBMIG_BUNDLED_SOURCE, self._bundled_targets, self._bundled_attempt),
@@ -7228,6 +7233,197 @@ class BuildFixLoop:
                 from sbmig.restructure.asis_parent import loop_aligned_followup
                 self._followup(loop_aligned_followup(m, r.poms))
         return applied
+
+    def _official_family(self) -> Optional[tuple[str, Callable[[str, str], str]]]:
+        """프레임워크를 올린 실행이면 (공식 groupId, 공식 groupId의 같은 아티팩트를 찾는 함수)를 반환한다.
+        그 함수는 다른 groupId로 쓴 계열 아티팩트가 공식 groupId에 올린 버전으로 있으면 그 버전을 반환한다.
+        계열이 아니거나, 없거나, 조회에 실패하면 빈 문자열이다.
+        올린 실행이 아니거나 ``upgrade.group_id``가 비어 있으면 None이다."""
+        up = self._upgrade_versions()
+        if up is None or not up[0]:
+            return None
+        fw, _declared = self._family_framework()
+        if fw is None or not fw.official:
+            return None
+        to, official = up[0], fw.official
+
+        def twin(g: str, a: str) -> str:
+            if not g or g == official or "${" in f"{g}{a}" or not fw.name_matches(g, a):
+                return ""
+            try:
+                idx = self._family_index()
+                if idx is not None and idx.version_of(official, a) == to:
+                    return to
+                repo = self._repository()
+                return to if repo is not None and to in repo.versions(official, a) else ""
+            except Exception as e:  # noqa: BLE001 - 확인하지 못하면 바꾸지 않는다
+                log.debug("framework group of %s:%s unavailable: %s: %s", g, a, type(e).__name__, e)
+                return ""
+        return official, twin
+
+    def _project_poms(self) -> dict[str, Any]:
+        """프로젝트의 pom을 지금 상태로 읽어 ``{경로: PomEditor}``로 반환한다. 읽지 못한 pom은 빠진다."""
+        return {p: ed for p in dict.fromkeys(_norm_path(x) for x in self.ws.pom_files())
+                if (ed := self._pom_editor(p)) is not None}
+
+    @staticmethod
+    def _dependency_ident(ed: Any, el: Any, props: dict[str, str]) -> tuple[str, str, str, str]:
+        """``<dependency>`` 요소의 (groupId, artifactId, type, classifier)를 반환한다. 속성 참조는 ``props``로 푼다."""
+        g, a, t, k = (_resolve_props((ed.text_of(el, n) or "").strip(), props)
+                      for n in ("groupId", "artifactId", "type", "classifier"))
+        return g, a, t or "jar", k
+
+    def _declare_official(self, ed: Any, el: Any, props: dict[str, str], official: str) -> None:
+        """``<dependency>`` 요소의 groupId를 공식 groupId로 바꾼다. 속성 참조였어도 값을 직접 쓴다.
+        같은 목록에 공식 groupId로 된 같은 의존성이 이미 있으면 이 요소를 지운다."""
+        _g, *rest = self._dependency_ident(ed, el, props)
+        twins = [d for d in ed.children(el.getparent(), "dependency")
+                 if d is not el and self._dependency_ident(ed, d, props) == (official, *rest)]
+        if twins:
+            ed.remove_node(el)
+        else:
+            ed.rename_ref(el, official, ed.text_of(el, "artifactId") or "")
+
+    def _official_groups(self, att: FixAttempt, res: ScriptRunResult, pre: str) -> None:
+        """시도가 다른 groupId로 추가한 프레임워크 의존성을 공식 groupId로 바꾼다. 예외를 던지지 않는다.
+        시도가 추가했거나 groupId, artifactId를 바꾼 ``<dependency>``만 본다. 프로필 안도 본다.
+        올린 버전이 공식 groupId에 있을 때만 바꾼다. 원래 있던 선언과 ``<exclusion>``은 그대로 둔다.
+
+        Contract: docs/INTERFACES.md "v2.1z-fq". Runs before `_fill_versions` and the framework guard."""
+        try:
+            self._official_groups_unsafe(att, res, pre)
+        except Exception as e:  # noqa: BLE001 - 바꾸지 못하면 시도가 쓴 대로 빌드한다
+            log.debug("framework group for %s failed: %s: %s", att.id, type(e).__name__, e)
+
+    def _official_groups_unsafe(self, att: FixAttempt, res: ScriptRunResult, pre: str) -> None:
+        """``_official_groups``의 본문이다. 예외를 막지 않는다."""
+        if self._upgrade_versions() is None:
+            return
+        from sbmig.restructure.pom_editor import PomEditor
+        added: list[tuple[str, Any, list[Any]]] = []
+        for p in dict.fromkeys(_norm_path(f) for f in (res.changed_files or []) if f):
+            ed = self._pom_editor(p) if PurePosixPath(p).name == "pom.xml" and self.ws.exists(p) else None
+            if ed is None:
+                continue
+            text = self.ws.file_at(pre, p) if pre else None
+            els = _added_dependencies(PomEditor.from_string(text, p) if text is not None else None, ed)
+            if els:
+                added.append((p, ed, els))
+        family = self._official_family() if added else None
+        if family is None:
+            return
+        official, twin = family
+        eds = self._project_poms()
+        for p, ed, els in added:
+            props = _chain_properties(p, {**eds, p: ed})
+            told: list[str] = []
+            for el in els:
+                g, a, _t, _k = self._dependency_ident(ed, el, props)
+                if not twin(g, a):
+                    continue
+                self._declare_official(ed, el, props, official)
+                told.append(f"framework artifact {g}:{a} is declared as {official}:{a}: the upgraded framework is "
+                            "published under that group id only")
+            if ed.changed:
+                ed.save()
+            for line in dict.fromkeys(told):
+                att.notes.append(line)
+                log.info("%s", line)
+
+    def _framework_group_misses(self, c: ErrorCluster) -> tuple[str, dict[tuple[str, str], tuple[str, str]]]:
+        """Maven이 찾지 못한 아티팩트 가운데 공식 groupId에만 있는 프레임워크 아티팩트를 반환한다.
+        (공식 groupId, {(g, a): (오류에 나온 버전, 공식 groupId에 있는 버전)}) 형식이다. 없으면 빈 dict다.
+        저장소가 응답하지 않은 케이스는 없는 아티팩트인지 알 수 없어 보지 않는다."""
+        from sbmig.triage.blocked import _NOT_FOUND_RE, classify_transfer
+        gone = [e.artifact for e in c.errors
+                if e.kind == ErrorKind.DEPENDENCY_RESOLUTION and e.artifact is not None and e.artifact.group_id
+                and e.artifact.artifact_id and _NOT_FOUND_RE.search(f"{e.message or ''}\n{e.raw or ''}")]
+        if not gone or self._upgrade_versions() is None or classify_transfer(c) is not None:
+            return "", {}
+        family = self._official_family()
+        if family is None:
+            return "", {}
+        official, twin = family
+        out: dict[tuple[str, str], tuple[str, str]] = {}
+        for gav in gone:
+            key = (gav.group_id, gav.artifact_id)
+            if key not in out and (v := twin(*key)):
+                out[key] = (gav.version or "", v)
+        return official, out
+
+    def _framework_group_decls(self, keys: Iterable[tuple[str, str]]) -> list[tuple[str, Any, Any, dict[str, str],
+                                                                                    tuple[str, str]]]:
+        """프로젝트 pom에서 ``keys``의 아티팩트를 선언한 요소를 (pom, 편집기, 요소, 속성, (g, a)) 목록으로 반환한다.
+        ``<dependencies>``와 ``<dependencyManagement>``를 보고 프로필 안도 본다."""
+        from sbmig.fwupgrade.modules import dependency_elements
+        wanted, eds = set(keys), self._project_poms()
+        out = []
+        for p, ed in eds.items():
+            props = _chain_properties(p, eds)
+            for el, _managed in dependency_elements(ed.root):
+                key = self._dependency_ident(ed, el, props)[:2]
+                if key in wanted:
+                    out.append((p, ed, el, props, key))
+        return out
+
+    def _framework_group_plan(self, c: ErrorCluster) -> tuple[str, dict[tuple[str, str], str], list[Any]]:
+        """사전 시도 ``sbmig-framework-group``이 바꿀 것을 (공식 groupId, {(g, a): 버전}, 선언 목록)으로 반환한다.
+        이번 실행에서 이미 시도한 아티팩트와 프로젝트 pom에 선언이 없는 아티팩트는 뺀다."""
+        official, misses = self._framework_group_misses(c)
+        fresh = {k: v for k, (_asked, v) in misses.items()
+                 if (SBMIG_FRAMEWORK_GROUP_SOURCE, ":".join(k), "") not in self._pre_tried}
+        decls = self._framework_group_decls(fresh) if fresh else []
+        found = {d[4] for d in decls}
+        return official, {k: v for k, v in fresh.items() if k in found}, decls
+
+    def _framework_group_targets(self, c: ErrorCluster) -> list[str] | None:
+        """공식 groupId에만 있는 프레임워크 아티팩트를 다른 groupId로 찾다 실패한 케이스면 고칠 pom 목록을 반환한다.
+        그런 케이스가 아니거나 프로젝트 pom에 그 선언이 없으면 None이다."""
+        return list(dict.fromkeys(d[0] for d in self._framework_group_plan(c)[2])) or None
+
+    def _framework_group_attempt(self, pr: PhaseResult, st: _Round, c: ErrorCluster) -> bool:
+        """사전 시도 ``sbmig-framework-group``을 실행한다. 적용하면 True, 바꿀 것이 없으면 False를 반환한다.
+        그 아티팩트를 선언한 모든 pom에서 groupId를 공식 groupId로 바꾼다. 버전은 바꾸지 않는다.
+        커밋은 ``fix(sbmig-framework-group): <cluster id>``다. 아티팩트마다 실행당 한 번만 시도한다."""
+        official, moved, decls = self._framework_group_plan(c)
+        if not decls:
+            return False
+
+        def apply() -> ScriptRunResult:
+            now = self._framework_group_decls(moved)     # 앞 시도를 되돌렸을 수 있어 pom을 다시 읽는다
+            for _p, ed, el, props, _key in now:
+                self._declare_official(ed, el, props, official)
+            eds = {p: ed for p, ed, *_rest in now}
+            for ed in eds.values():
+                ed.save()
+            return ScriptRunResult(status="ok", changed_files=list(eds))
+
+        what = "; ".join(f"{g}:{a} is published under {official} only at {v}" for (g, a), v in moved.items())
+        log.info("sbmig 프레임워크 groupId 바꿈 (LLM 0회): %s", what)
+        return self._pre_attempt(
+            pr, st, c, source=SBMIG_FRAMEWORK_GROUP_SOURCE, apply_fn=apply,
+            notes=[f"framework artifact {g}:{a} is declared as {official}:{a}: the upgraded framework is published "
+                   "under that group id only" for g, a in moved],
+            keys=[(SBMIG_FRAMEWORK_GROUP_SOURCE, f"{g}:{a}", "") for g, a in moved],
+            rationale=f"sbmig-framework-group: {what} — no LLM call",
+            analysis="the build cannot find framework artifacts under a group id the upgraded framework is not "
+                     "published under: " + ", ".join(f"{g}:{a}" for g, a in moved),
+            solution=f"sbmig declares them under {official} in those poms — no LLM call")
+
+    def _framework_group_facts(self, c: ErrorCluster) -> list[str]:
+        """찾지 못한 프레임워크 아티팩트를 프로젝트 pom이 선언하지 않았으면 그 사실을 프롬프트 정보 줄로 만든다.
+        프로젝트 밖의 pom이 옛 groupId로 선언한 경우다. 예외를 던지지 않는다."""
+        try:
+            official, misses = self._framework_group_misses(c)
+            if not misses:
+                return []
+            declared = {d[4] for d in self._framework_group_decls(misses)}
+            return [f"{g}:{a}{':' + asked if asked else ''} is not published: the upgraded framework is published "
+                    f"under {official} only, and no pom of the project declares {g}:{a} (a pom outside the project does)"
+                    for (g, a), (asked, _v) in misses.items() if (g, a) not in declared]
+        except Exception as e:  # noqa: BLE001 - 정보 때문에 시도가 멈추면 안 된다
+            log.debug("framework group facts for %s unavailable: %s: %s", c.id, type(e).__name__, e)
+            return []
 
     def _version_targets(self, c: ErrorCluster) -> list[str] | None:
         """LLM 없이 버전을 채우는 사전 시도(``sbmig-version``)를 이 케이스에 쓸 수 있는지 정한다.
@@ -8513,6 +8709,43 @@ def _resolve_props(value: str, props: dict[str, str]) -> str:
             break
         value = new
     return value
+
+
+def _added_dependencies(before: Any, after: Any) -> list[Any]:
+    """``after`` pom의 ``<dependency>`` 요소 가운데 ``before``에 없던 것을 반환한다. 프로필 안도 본다.
+    groupId나 artifactId를 바꾼 요소도 없던 것으로 본다. ``before``가 None이면 새 pom이라 모두 해당한다.
+
+    Compared as written, per list (profile, managed or not): exact g:a:type:classifier matches are paired first, so
+    a second entry of the same g:a beside an old one is the added one."""
+    from sbmig.fwupgrade.modules import dependency_elements
+
+    def rows(ed: Any) -> list[tuple[Any, tuple[Any, ...], tuple[Any, ...]]]:
+        out = []
+        for el, managed in dependency_elements(ed.root):
+            prof = next((x for x in el.iterancestors() if str(x.tag).rpartition("}")[2] == "profile"), None)
+            g, a, t, k = ((ed.text_of(el, n) or "").strip() for n in ("groupId", "artifactId", "type", "classifier"))
+            key = (ed.text_of(prof, "id") if prof is not None else None, managed, g, a)
+            out.append((el, key, (t or "jar", k)))
+        return out
+
+    old = rows(before) if before is not None else []
+    exact = Counter((key, tail) for _el, key, tail in old)
+    rest = []
+    for el, key, tail in rows(after):
+        if exact[(key, tail)] > 0:
+            exact[(key, tail)] -= 1
+        else:
+            rest.append((el, key))
+    loose: Counter = Counter()
+    for (key, _tail), n in exact.items():
+        loose[key] += n
+    out = []
+    for el, key in rest:
+        if loose[key] > 0:
+            loose[key] -= 1
+        else:
+            out.append(el)
+    return out
 
 
 def _kept_partial(a: FixAttempt) -> bool:
