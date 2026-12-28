@@ -182,3 +182,15 @@ kubectl describe node <워커 노드 이름>
 Get-ChildItem -Path "$env:USERPROFILE\.m2\repository" -Recurse -Filter *.pom | Select-String -Pattern "<아티팩트 이름>" -List | ForEach-Object { $_.Path }
 Get-ChildItem -Path "<프로젝트 폴더>" -Recurse -Filter pom.xml | Select-String -Pattern "<아티팩트 이름>" -List | ForEach-Object { $_.Path }
 ```
+
+## 20. 수정 루프가 프레임워크 아티팩트를 어느 groupId로 잡았는지
+
+수정 루프의 LLM 답변에 프레임워크 아티팩트가 공식 groupId가 아닌 groupId로 나올 때 실행한다. `<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로 바꾼다.
+
+첫 명령은 `sbmig.log`에서 세 가지를 보여 준다. sbmig가 읽은 프레임워크 jar(`framework classes:`), LLM이 다른 groupId로 넣은 것을 공식 groupId로 바꾼 기록(`framework artifact … is declared as …`), LLM 없이 pom의 선언을 바꾼 기록(`groupId 바꿈`)이다. 둘째 명령은 LLM에게 보낸 요청에서 sbmig가 알려 준 사실 줄을 앞뒤로 잘라 보여 준다. `holds package` 줄이 하나인지, groupId만 다른 줄이 둘인지 본다. 셋째 명령은 실행 폴더 안의 pom 가운데 그 아티팩트를 적은 곳과 바로 위 두 줄(groupId)을 보여 준다. `<아티팩트 이름>`을 찾을 artifactId로 바꾼다.
+
+```powershell
+Select-String -Path "<실행 폴더>\sbmig.log" -Pattern "framework classes:", "framework artifact", "groupId 바꿈" | Select-Object -Last 40 | ForEach-Object { $_.Line }
+Get-ChildItem -Path "<실행 폴더>" -Recurse -File | Select-String -Pattern ".{0,90}(holds package|is not published|managed artifacts under).{0,200}" -AllMatches | Select-Object -First 5 | ForEach-Object { $_.Matches | ForEach-Object { $_.Value } }
+Get-ChildItem -Path "<실행 폴더>" -Recurse -Filter pom.xml | Select-String -Pattern "<아티팩트 이름>" -Context 2,0 | ForEach-Object { $_.Path; $_.Context.PreContext; $_.Line }
+```
