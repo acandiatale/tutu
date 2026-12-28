@@ -3396,3 +3396,15 @@ Contract: docs/INTERFACES.md "v2.1z-fn".
 | A whole run with such a file on the cluster; Windows | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fo".
+
+## Status — 2026-12-28, the framework's jars answer a missing package (v2.1z-fp)
+
+| Part | State |
+|---|---|
+| `sbmig/build/fwindex.py`: class names of a jar from its name list, `FamilyIndex` (which jar holds a package, where a class is, which packages are the framework's) | done |
+| `sbmig/loop/fixloop.py`: the index of a framework run (local repository first, repository lookup second, capped), the facts of `_package_facts` | done |
+| `sbmig/loop/fixloop.py`: in an applied upgrade a framework artifact added without a version gets the version of the jar that was read | done |
+| A try without the LLM; `cannot find symbol` in a framework package; rejecting a decline the index contradicts | not done |
+| A real framework project; a measurement with a real model | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fp".

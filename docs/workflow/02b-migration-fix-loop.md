@@ -161,6 +161,7 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 | 2 | `BuildFixLoop._ask_llm` | `sbmig/loop/fixloop.py` | LLM에 보낼 자료(`FixContext`)를 채우고 답을 요청합니다. KB 힌트, 이 실행의 다른 범위에서 해결한 내용, 라이브러리 권고, 병합하다 충돌한 참고 파일, 라이브러리 버전 정보가 들어갑니다. 재구성 뒤의 배치, 이전 시도, 앞 시도가 만든 오류도 함께 넣습니다. |
 | 2.1 | `BuildFixLoop._advisory_hints` | `sbmig/loop/fixloop.py` | 이 오류와 관련된 라이브러리 가운데 지원이 끝난 것이 있으면 그 권고를 힌트로 넣습니다(`hints_for`, `sbmig/advisory/hints.py`). 권고 때문에 차단하지는 않습니다. |
 | 2.2 | `BuildFixLoop._library_hints` | `sbmig/loop/fixloop.py` | 관련 라이브러리의 버전 정보를 프롬프트에 넣을 문장으로 만듭니다. 부모가 관리하는 버전, 원래 버전, 저장소에 있는 버전, jakarta를 지원하는 빌드인지가 들어갑니다. |
+| 2.2.1 | `BuildFixLoop._family_package_facts` | `sbmig/loop/fixloop.py` | 프레임워크 실행에서 없는 패키지가 어느 프레임워크 jar에 있는지 찾아 알려 줍니다. jar의 클래스 이름 목록은 `_family_index`가 처음 쓸 때 한 번 읽습니다(`sbmig/build/fwindex.py`). 어느 jar에도 없으면 의존성을 추가하지 말라고 하고, 클래스가 옮겨 간 위치를 알려 줍니다. |
 | 2.3 | `BuildFixLoop._layout_facts` | `sbmig/loop/fixloop.py` | 재구성으로 프로젝트가 어떻게 바뀌었는지 LLM에 알려 줍니다. 프롬프트의 "Project after the restructure" 절을 재구성 결과로 만듭니다. |
 | 2.4 | `BuildFixLoop._earlier_fix_context` | `sbmig/loop/fixloop.py` | 이 오류가 다른 케이스를 고치다가 생긴 것이면, 앞서 한 그 시도의 diff를 설명하는 절을 만듭니다. |
 | 3 | `LLMFixer.propose_script` | `sbmig/fix/fixer.py` | LLM에서 원인, 해결 방법, edits, 스크립트가 담긴 답을 받습니다. 예외를 던지지 않고, 전송에 실패하면 `llm-error: …`로 돌려줍니다. |

@@ -535,10 +535,12 @@ class _PreTry:
     run: Callable[..., bool]
 VERSION_SOURCE_TEXT = {"asis": "as-is 빌드의 버전", "repository": "저장소의 최신 릴리스",          # 로그, 수정 설명
                        "boot-bom": "목표 Boot BOM 의 버전 (부모 체인이 관리하지 않음)",
-                       "chain-property": "부모 체인의 버전 속성"}
+                       "chain-property": "부모 체인의 버전 속성",
+                       "framework-jar": "내용을 읽은 프레임워크 jar 의 버전"}
 VERSION_SOURCE_NOTE = {"asis": "the as-is build", "repository": "newest release in the repository",   # 시도 메모
                        "boot-bom": "the target Spring Boot BOM, not managed by the parent chain",
-                       "chain-property": "a version property of the parent chain"}
+                       "chain-property": "a version property of the parent chain",
+                       "framework-jar": "the framework jar sbmig read, not managed by the parent chain"}
 
 
 # groupId별 버전 속성 키워드와 하위 그룹 포함 여부다
@@ -553,6 +555,14 @@ CHAIN_PROPERTY_FACTS_MAX = 20                         # 프롬프트당 "parent 
 # "package <p> does not exist"면 <p>를 접두어로 갖는 가장 긴 groupId의 관리 artifactId를 보여 준다
 PACKAGE_FACTS_ARTIFACTS = 25                          # `managed artifacts under <group>` 한 줄의 artifactId 수
 PACKAGE_FACTS_LINES = 5                               # 프롬프트당 그런 줄 수. 없는 패키지마다 한 줄이다
+# 프레임워크 실행에서는 없는 패키지를 프레임워크 jar의 클래스 이름 목록에서 찾는다
+FW_INDEX_MAX_JARS = 40                                # 클래스 이름을 읽을 프레임워크 아티팩트 수
+FW_INDEX_MAX_ASKS = 20                                # 그 가운데 저장소에 jar를 요청하는 횟수
+FW_INDEX_MAX_SECONDS = 60                             # 저장소에 요청하며 쓰는 시간의 합
+FW_FACTS_HOLDERS = 3                                  # 패키지 하나에 알려 주는 아티팩트 수
+FW_FACTS_JARS = 8                                     # 패키지가 없다는 줄에 이름을 쓰는 jar 수
+FW_FACTS_FILES = 20                                   # 쓰는 클래스를 찾으려고 읽는 오류 파일 수
+FW_FACTS_CLASSES = 3                                  # 옮겨 간 위치를 찾아 주는 클래스 수. 클래스마다 찾은 위치도 이만큼만 쓴다
 _PACKAGE_MISSING_RE = re.compile(r"package\s+([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+)\s+does not exist")
 # `cannot find symbol … symbol: class X`에서 X를 찾는다. 패키지는 오류 파일의 import 줄에서 얻는다
 _SYMBOL_CLASS_RE = re.compile(r"symbol:\s+class\s+([A-Za-z_]\w*)")
@@ -6893,6 +6903,12 @@ class BuildFixLoop:
                     continue
                 if own is None:
                     own = self._own_module_keys()
+                if key not in pre_versions and not g.version and key not in local and key not in own and \
+                        (g.type or "jar") == "jar" and not g.classifier and \
+                        (fv := self._family_version(key, module)) is not None:
+                    ed.set_ref_version(el, fv[0])    # 시도가 추가한 프레임워크 아티팩트는 jar를 읽은 버전으로 채운다
+                    filled.append((p, key, *fv))
+                    continue
                 if key in own or (g.scope or "") == "system" or self._is_framework_key(key):
                     continue
                 # 시도가 추가한 사내 의존성은 체인이 관리하면 버전 없이 둔다. 아니면 체인의 버전 속성 ``${prop}``을 쓴다
@@ -6934,7 +6950,7 @@ class BuildFixLoop:
                         continue
                     v, src = r.resolve(key, module)
                 elif self._reported_missing(st, p, aid, key):   # 원래 있었고 빌드가 버전이 없다고 보고했다
-                    v, src = r.resolve(key, module, check_managed=False)
+                    v, src = self._family_version(key, module) or r.resolve(key, module, check_managed=False)
                 else:                                # 원래 있었고 마지막 빌드가 관리 버전으로 풀었다
                     continue
                 if not v:
@@ -7094,7 +7110,9 @@ class BuildFixLoop:
                 self._pre_tried.add(pair)
                 unknown.append(f"{key} (no pom declares it without a version)")
                 continue
-            v, src = r.resolve(key, self._coords(self._pom_editor(pom)), allow_repository=True, check_managed=False)
+            module = self._coords(self._pom_editor(pom))
+            v, src = self._family_version(key, module) or \
+                r.resolve(key, module, allow_repository=True, check_managed=False)
             if not v:
                 self._pre_tried.add(pair)            # 못 찾았으면 한 번만 기억하고 시도 순서로 넘어간다
                 unknown.append(key)
@@ -7424,7 +7442,8 @@ class BuildFixLoop:
         의존성을 추가해야 할 때 LLM이 좌표를 짐작하지 않게 하기 위해서다. 번들 jar 정보 줄이 먼저 온다.
 
         One `managed artifacts under <group> (add the one that holds <p>, version-less): …` line per package
-        (≤ `PACKAGE_FACTS_LINES`, ≤ `PACKAGE_FACTS_ARTIFACTS` names each)."""
+        (≤ `PACKAGE_FACTS_LINES`, ≤ `PACKAGE_FACTS_ARTIFACTS` names each). In a framework run a package the
+        framework's jars answer gets the lines of `_family_package_facts` instead ("v2.1z-fp")."""
         try:
             pkgs: list[str] = []
             for e in c.errors:
@@ -7436,8 +7455,11 @@ class BuildFixLoop:
             bundled = self._bundled_facts(c)
             if not pkgs:
                 return bundled
+            # 프레임워크 실행이면 jar에서 읽은 사실이 먼저다. 읽은 것이 있는 패키지에는 짐작한 목록을 쓰지 않는다
+            family = {p: lines for p in pkgs[:PACKAGE_FACTS_LINES]
+                      if (lines := self._family_package_facts(c, p)) is not None}
             keys = self._managed_keys()
-            if not keys:
+            if not keys and not family:
                 return bundled
             by_group: dict[str, set[str]] = {}
             for k in keys:
@@ -7446,6 +7468,9 @@ class BuildFixLoop:
                     by_group.setdefault(g, set()).add(a)
             out: list[str] = []
             for pkg in pkgs[:PACKAGE_FACTS_LINES]:
+                if pkg in family:
+                    out += [x for x in family[pkg] if x not in out]
+                    continue
                 hits = [g for g in by_group if pkg == g or pkg.startswith(g + ".")]
                 if not hits:
                     continue
@@ -7460,6 +7485,238 @@ class BuildFixLoop:
         except Exception as e:  # noqa: BLE001 - 정보 때문에 시도가 멈추면 안 된다
             log.debug("package facts for %s unavailable: %s: %s", c.id, type(e).__name__, e)
             return []
+
+    def _family_package_facts(self, c: ErrorCluster, pkg: str) -> Optional[list[str]]:
+        """없는 패키지를 프레임워크 jar의 클래스 이름 목록에서 찾아 프롬프트 줄을 만든다. 예외를 던지지 않는다.
+        - 패키지가 든 jar가 있으면 그 아티팩트를 추가하라고 알린다
+        - 프레임워크의 패키지인데 든 jar가 없으면 의존성을 추가하지 말라고 하고, 쓰는 클래스가 옮겨 간 위치를 알린다
+        - 그 밖에는 None이다. 호출하는 쪽이 부모 체인의 관리 목록으로 안내한다
+
+        None also when the project's own sources or a wireable bundled jar hold the package: "do not add a dependency"
+        would be false there. Contract: `docs/INTERFACES.md` "v2.1z-fp"."""
+        try:
+            idx = self._family_index()
+            if idx is None or idx.empty:
+                return None
+            held = idx.holders(pkg)
+            if held:
+                r, module = self._versions(), self._lib_module(c)
+                return [f"framework artifact {g}:{a} holds package {pkg} (read from its jar at {v}): add that artifact to "
+                        "the failing module's pom" +
+                        (", version-less" if r.managed_version(f"{g}:{a}", module) else f" at version {v}")
+                        for g, a, v in held[:FW_FACTS_HOLDERS]]
+            if not idx.covers(pkg) or self._package_in_project(pkg):
+                return None
+            jars = [f"{a} {v}" for _g, a, v, _n in idx.jars]
+            shown = ", ".join(jars[:FW_FACTS_JARS]) + \
+                (f", … (+{len(jars) - FW_FACTS_JARS})" if len(jars) > FW_FACTS_JARS else "")
+            out = [f"no framework jar holds package {pkg} (jars read: {shown}): do not add a dependency for it"]
+            found = [hits for name in self._names_used_from(c, pkg) if (hits := idx.classes_named(name))]
+            for hits in found[:FW_FACTS_CLASSES]:
+                out += [f"class {fq.rpartition('.')[2]} is at {fq} in {g}:{a}: change the import"
+                        for fq, g, a, _v in hits[:FW_FACTS_CLASSES]]
+            return out
+        except Exception as e:  # noqa: BLE001 - 정보 때문에 시도가 멈추면 안 된다
+            log.debug("framework package facts for %s unavailable: %s: %s", c.id, type(e).__name__, e)
+            return None
+
+    def _package_in_project(self, pkg: str) -> bool:
+        """패키지가 프로젝트의 소스나 연결할 수 있는 번들 jar에 있으면 True를 반환한다. 프레임워크의 번들 jar는 세지 않는다."""
+        from sbmig.triage.blocked import is_project_class
+        if is_project_class(self.ws, self.profile, f"{pkg}.X"):
+            return True
+        if not self._bundled_enabled():
+            return False
+        return bool(providers([j for j in self._bundled_wireable() if not self._is_framework_key(j.key)
+                               and not self.cfg.framework.matches_jar(j.path)], pkg))
+
+    def _names_used_from(self, c: ErrorCluster, pkg: str) -> list[str]:
+        """오류가 난 줄에서 그 패키지의 클래스로 쓴 단순 이름을 모은다. 읽지 못한 파일은 건너뛴다."""
+        from sbmig.build.class_provider import MAX_SOURCE_BYTES, line_classes
+        names: list[str] = []
+        texts: dict[str, str] = {}
+        for e in c.errors:
+            missing = _PACKAGE_MISSING_RE.findall(f"{e.message}\n{e.raw or ''}")
+            if not e.file or not e.line or pkg not in missing:
+                continue
+            rel = _norm_path(e.file)
+            if rel not in texts:
+                if len(texts) >= FW_FACTS_FILES:
+                    break                              # 오류 파일이 아주 많아도 읽는 파일 수는 정해 둔다
+                try:
+                    p = self.ws.abs(rel)
+                    texts[rel] = self.ws.read(rel) if p.is_file() and p.stat().st_size <= MAX_SOURCE_BYTES else ""
+                except Exception:  # noqa: BLE001 - 프로젝트 밖이거나 읽지 못하는 파일
+                    texts[rel] = ""
+            for fq in line_classes(texts[rel], int(e.line)):
+                owner, _, name = fq.rpartition(".")
+                if owner == pkg and name not in names:
+                    names.append(name)
+        return names
+
+    def _family_index(self) -> Any:
+        """프레임워크 jar들의 클래스 이름 목록(``FamilyIndex``)을 반환한다. 처음 쓸 때 한 번만 만든다.
+        프레임워크 실행이 아니거나 만들지 못하면 None이다. 그때는 부모 체인의 관리 목록만으로 안내한다."""
+        if "_family_idx" in self.__dict__:
+            return self._family_idx
+        self._family_idx: Any = None
+        try:
+            if self._reduced_scope() and getattr(self.profile, "framework", None) is not None:
+                self._mark("reading the class names of the framework's jars")
+                self._family_idx = self._read_family_index()
+        except Exception as e:  # noqa: BLE001 - 목록이 없어도 루프는 계속한다
+            log.debug("framework classes: no index: %s: %s", type(e).__name__, e)
+        return self._family_idx
+
+    def _read_family_index(self) -> Any:
+        """``_family_index``의 본문이다. 로컬 저장소의 jar를 먼저 읽고, 없으면 저장소에서 받아 메모리에서 읽는다."""
+        from sbmig.build.fwindex import FamilyIndex, jar_classes, local_jar, safe_coordinates
+        try:
+            from sbmig.build.mvn import local_repo_path
+            repo: Optional[Path] = local_repo_path(self.cfg)
+        except Exception:  # noqa: BLE001 - 로컬 저장소를 모르면 저장소에서만 받는다
+            repo = None
+        jars: list[tuple[str, str, str, list[str]]] = []
+        asks, spent = 0, 0.0
+        for g, a, v in self._family_candidates():
+            classes: Optional[list[str]] = None
+            if not v:
+                why = "no version known"
+            elif not safe_coordinates(g, a, v):
+                why = "unusual characters in its coordinates"
+            else:
+                path, state = local_jar(repo, g, a, v) if repo is not None else (None, "absent")
+                if state == "file":
+                    classes, why = jar_classes(path), "its jar in the local repository is not readable"
+                elif state == "other":
+                    why = "its path in the local repository is not a regular file"
+                elif (lookup := self._repository()) is None:
+                    why = "not in the local repository, and the repository lookup is off"
+                elif asks >= FW_INDEX_MAX_ASKS:
+                    why = f"not in the local repository, and {FW_INDEX_MAX_ASKS} jars were asked for already"
+                elif spent >= FW_INDEX_MAX_SECONDS:
+                    why = f"not in the local repository, and {FW_INDEX_MAX_SECONDS} seconds were spent on downloads"
+                else:
+                    asks += 1
+                    t0 = time.monotonic()
+                    try:
+                        data = lookup.jar_bytes(g, a, v)
+                    except Exception as e:  # noqa: BLE001 - 받지 못한 jar는 건너뛴다
+                        log.debug("framework classes: jar lookup failed: %s", type(e).__name__)
+                        data = None
+                    spent += time.monotonic() - t0
+                    classes = jar_classes(data) if data else None
+                    why = "the repository's jar is not readable" if data else "no jar in the local or remote repositories"
+            if classes:
+                jars.append((g, a, v, classes))
+                continue
+            if classes is not None:
+                why = "its jar holds no classes"
+            shown = ":".join(re.sub(r"[^\w.${}-]", "?", x)[:120] for x in (g, a, v or "?"))
+            log.info("framework classes: %s not indexed (%s)", shown, why)
+        idx = FamilyIndex(jars)
+        log.info("framework classes: indexed %d jar(s), %d package(s), %d class(es)", len(jars), idx.package_count,
+                 sum(n for *_gav, n in idx.jars))
+        return idx
+
+    def _family_candidates(self) -> list[tuple[str, str, str]]:
+        """클래스 이름을 읽을 프레임워크 아티팩트를 (groupId, artifactId, 버전)으로 반환한다. 버전을 모르면 빈 문자열이다.
+        core, 프로젝트 pom이 선언한 계열 아티팩트, 부모 체인이 관리하는 계열 아티팩트 순서다.
+        버전은 부모 체인이 관리하는 것, 올린 프레임워크 버전, 프로젝트가 선언한 것 순서로 고른다.
+
+        The company repository holds one artifactId under many group ids: a pair is keyed on `(g, a)`, and the
+        framework's own group ids only come FIRST among the managed keys, before the cut at `FW_INDEX_MAX_JARS`."""
+        fw, declared = self._family_framework()
+        if fw is None:
+            return []
+        order: dict[tuple[str, str], None] = {}
+        if fw.group_id and fw.core:
+            order[(fw.group_id, fw.core)] = None
+        groups = (fw.group_id, fw.official)
+        for k in sorted(declared, key=lambda k: k[0] not in groups):
+            order[k] = None
+        managed = [tuple(k.split(":")[:2]) for k in self._managed_keys() if k.count(":") >= 1]
+        for g, a in sorted(managed, key=lambda k: (k[0] not in groups, k)):
+            if g and fw.name_matches(g, a):
+                order[(g, a)] = None
+        r = self._versions()
+        modules = [m.get("managed") or {} for m in (r.after.get("by_module") or {}).values() if isinstance(m, dict)]
+        up = self._upgrade_versions()
+        out: list[tuple[str, str, str]] = []
+        for g, a in list(order)[:FW_INDEX_MAX_JARS]:
+            key = f"{g}:{a}"
+            v = r.managed_version(key) or next((m[key] for m in modules if m.get(key)), None) or \
+                (up[0] if up is not None else "") or declared.get((g, a)) or ""
+            out.append((g, a, str(v)))
+        if len(order) > FW_INDEX_MAX_JARS:
+            log.debug("framework classes: %d more artifact(s) not looked at", len(order) - FW_INDEX_MAX_JARS)
+        return out
+
+    def _family_framework(self) -> tuple[Any, dict[tuple[str, str], str]]:
+        """프로젝트 pom에서 찾은 프레임워크 정보와, pom이 선언한 계열 아티팩트의 버전을 반환한다.
+        pom에 선언이 없거나 읽지 못하면 분석 단계가 찾은 아티팩트를 쓴다. 그것도 없으면 (None, {})이다.
+
+        The poms are read as they are now, so after an applied upgrade the group id is the one the build uses. The
+        evidence is of the uploaded tree: after an upgrade its group id is replaced by `upgrade.group_id` when set."""
+        from sbmig.fwupgrade import modules as fwm
+        from .upgrade import rules_overlay
+        fcfg = getattr(self.cfg, "framework", None)
+
+        def core_match(g: str, a: str) -> bool:
+            return bool(fcfg is not None and fcfg.matches(g, a))
+
+        declared: dict[tuple[str, str], str] = {}
+        rules: Any = None
+        try:
+            from sbmig.fwupgrade.rules import load_rules
+            name = str(fcfg.display_name() or "") if fcfg is not None else ""
+            rules = load_rules(name or "framework", rules_overlay(self.cfg, getattr(self.ws, "ignored_dirs", ()) or ()))
+            tree = fwm.read_tree(self.ws.root, rules)
+            fw = fwm.find_framework(tree, core_match, rules)
+            if fw.group_id:
+                for rel in sorted(tree.poms):
+                    for el, _managed in fwm.dependency_elements(tree.poms[rel].root):
+                        g, a = (tree.resolve(rel, fwm.text(el, x)) for x in ("groupId", "artifactId"))
+                        if not g or not fw.name_matches(g, a) or (fwm.text(el, "type") or "jar") != "jar":
+                            continue
+                        v = tree.resolve(rel, fwm.text(el, "version"))
+                        declared[(g, a)] = declared.get((g, a)) or v or ""
+                return fw, declared
+        except Exception as e:  # noqa: BLE001 - pom을 읽지 못하면 분석 단계의 근거를 쓴다
+            log.debug("framework classes: the poms were not read: %s: %s", type(e).__name__, e)
+        official = fwm.configured_group(rules)
+        up = self._upgrade_versions()
+        for ev in getattr(self.profile.framework, "evidence", None) or []:
+            g, sep, a = ev.artifact.partition(":")
+            if not sep or ":" in a:
+                continue                               # 좌표를 모르는 번들 jar는 파일 이름만 있다
+            g = official if up is not None and official else g
+            declared[(g, a)] = declared.get((g, a)) or ev.version or ""
+        if not declared:
+            return None, {}
+        g, a = min(declared, key=lambda k: (not k[1].lower().endswith("-core"), k))
+        return fwm.Framework(group_id=g, core=a, prefix=fwm.family_prefix(a), core_match=core_match,
+                             prefixes=fwm.family_prefixes(rules), official=official), declared
+
+    def _family_version(self, key: str, module: Optional[str]) -> Optional[tuple[str, str]]:
+        """프레임워크를 올린 실행에서, 부모 체인이 관리하지 않는 계열 아티팩트의 버전과 출처를 반환한다.
+        jar를 읽어 확인한 버전이다. as-is 빌드의 버전은 올리기 전의 것이라 쓰면 안 된다.
+        올린 실행이 아니거나, 계열이 아니거나, 관리되거나, jar를 읽지 못했으면 None이다. 그때는 원래 규칙으로 정한다."""
+        try:
+            if self._upgrade_versions() is None:
+                return None
+            from .upgrade import family_prefixes
+            g, _, a = key.partition(":")
+            if not self._is_framework_key(key) and not a.startswith(tuple(family_prefixes(self.cfg))):
+                return None
+            if self._versions().managed_version(key, module):
+                return None
+            idx = self._family_index()
+            v = idx.version_of(g, a) if idx is not None else ""
+            return (v, "framework-jar") if v else None
+        except Exception as e:  # noqa: BLE001 - 정하지 못하면 원래 규칙을 쓴다
+            log.debug("framework version of %s unavailable: %s: %s", key, type(e).__name__, e)
+            return None
 
     def _managed_keys(self) -> set[str]:
         """새 부모 체인과 목표 Boot BOM이 관리하는 g:a 집합을 반환한다.

@@ -210,3 +210,20 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   (c) an operator command I hand out (the manual stub pom) must be checked against the deployment's layout: there are
   three local repositories, my first instructions named one. Contracts: `docs/INTERFACES.md` "v2.1z-ax", "v2.1z-ay",
   "v2.1z-az".
+
+### A missing package in a framework run is answered from the framework's jars (2026-12-28, v2.1z-fp).
+- **A missing package in a framework run is answered from the framework's jars (2026-12-28, v2.1z-fp).** A company
+  upgrade run ended `blocked:needs_owner` on `package <p> does not exist` although the class is in the framework's core
+  jar. The prompt line `managed artifacts under <group>` listed the artifacts of the group id that is a prefix of the
+  package name; one of them is managed by a pom and in no repository, the LLM added it, and every attempt was reverted.
+  The user: the framework's libraries are few, read their classes and map them. Now `BuildFixLoop._family_index` reads
+  the class name lists of the framework's jars (`sbmig/build/fwindex.py`) and `_package_facts` names the artifact that
+  holds the package, or says that none does and where the class is now. **Rule: a coordinate offered to the LLM is read
+  from a jar, not derived from a name.** What not to do: (1) do not bring the guessed line back beside a fact; a list
+  with one wrong artifact is what the LLM picks from. (2) Do not key a candidate on the group id or the artifactId
+  alone: the company repository holds one artifactId under many group ids. (3) Do not say "do not add a dependency" for
+  a package the project itself or a bundled jar holds. (4) In an upgraded run the as-is version of a framework artifact
+  is the OLD line: the version filled for one comes from the jar that was read (`_family_version`), never from the
+  resolver's as-is step. (5) A jar's common package counts as the framework's namespace only with three or more
+  segments (`ROOT_MIN_SEGMENTS`): a two-segment prefix is the company's and would tell the LLM not to add the
+  company's other libraries. The guess is still what every other package and every other run gets.

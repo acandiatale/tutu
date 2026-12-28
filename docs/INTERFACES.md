@@ -17462,3 +17462,62 @@ symbolic link, two sources for one target, names that differ only in letter case
 still refuse the module; if a later step moves a copy to another ignored path it is in `result.zip` and not in
 `changes.patch`, as for hidden files that were inside a module from the start. Not verified: a whole run with such
 a file on the cluster, Windows.
+
+## v2.1z-fp — the fix loop reads the framework's jars for a missing package
+
+**The failure.** In an upgraded framework run the verify build failed with `package <p> does not exist` for a class of
+the framework's core jar. `_package_facts` offered `managed artifacts under <group> (add the one that holds <p>,
+version-less): …`: the artifactIds of the managed group id that is a prefix of the package NAME, with no jar looked at.
+One of them is managed by a pom and in no repository; the LLM added it, Maven did not find it, the attempt was
+reverted, and this repeated until `blocked:needs_owner`.
+
+**Now.** In a framework run (`_reduced_scope()` and `profile.framework`) each missing non-javax package is looked up in
+the class names of the framework's jars first. `_package_facts` writes, after the bundled-jar lines:
+
+| case | lines of the prompt section "Dependency versions" |
+|---|---|
+| A. a jar holds classes directly in `<p>` (at most 3 jars) | `framework artifact <g>:<a> holds package <p> (read from its jar at <v>): add that artifact to the failing module's pom, version-less`; when the chain does not manage it for the failing module, the end is `… the failing module's pom at version <v>` |
+| B. no jar does, and `<p>` lies under a package root of a read jar | `no framework jar holds package <p> (jars read: <a> <v>, … (+n)): do not add a dependency for it` (8 names), then for at most 3 classes the failing lines use from `<p>`, at most 3 places each: `class <Name> is at <fqcn> in <g>:<a>: change the import` |
+| C. anything else, no index, or an empty one | the `managed artifacts under …` line as before |
+
+With A or B no `managed artifacts under …` line is written for that package. B is not written (C applies) when the
+project's own sources or a wireable bundled jar that is not the framework's hold `<p>`: "do not add a dependency" would
+be false there. A run that is not a framework run reads no jar and its output is byte-identical.
+
+**`sbmig/build/fwindex.py`** (pure, no import from `sbmig.loop`).
+- `jar_classes(source: Path | bytes) -> list[str] | None`: top-level class names from the ZIP's name list; no entry is
+  opened. Dropped: `META-INF/**`, names with `$`, `module-info`, `package-info`, `..`, absolute names, any segment that
+  is not `[A-Za-z_][A-Za-z0-9_]*`. `None`: not a ZIP, over `JAR_MAX_BYTES` (64 MB, the constant of `owncarry`), over
+  `JAR_MAX_ENTRIES` (100,000, counted before the list is parsed), a link, unreadable. Never raises.
+- `FamilyIndex([(g, a, v, [fqcn, …]), …])`: `holders(package)`, `classes_named(simple)`, `covers(package)`, `jars`,
+  `empty`, `package_count`, `version_of(g, a)`. A jar's root is the longest common package of all its classes, taken
+  with three or more segments (a two-segment prefix such as `com.example` is shared by a company's other libraries
+  and would claim them); `covers` is True for a root and what lies under it.
+- `local_jar(repo, g, a, v) -> (path, "file" | "absent" | "other")` (`os.lstat`), `safe_coordinates(g, a, v)`.
+
+**The index of a run** (`BuildFixLoop._family_index()`): built on first use, once per loop. Candidates, one per
+`(g, a)`, at most `FW_INDEX_MAX_JARS` 40: the core artifact under the group id the poms use now; the family artifacts
+the project's poms declare; the chain's managed keys with a family name (the framework's group ids first). The poms are
+read with `sbmig.fwupgrade.modules`; when they declare no framework, the evidence of the analysis is used (after an
+applied upgrade under `upgrade.group_id` when set). Version: what the chain manages, else the version the framework was
+raised to, else what the project declares. Jar: the regular file in the local Maven repository, else
+`RepositoryLookup.jar_bytes`, at most `FW_INDEX_MAX_ASKS` 20 calls and `FW_INDEX_MAX_SECONDS` 60 seconds summed (the
+time is checked before a call; one slow call can pass it). A link or a folder in place of the local jar is not read and
+not asked for elsewhere, because the lookup would read the same path. Nothing is written to disk.
+
+**Version of a framework artifact added without `<version>`.** `VersionResolver` answers the as-is build's version (the
+old framework line) or the newest release, and an artifact of `framework.artifacts` got none at all. In an applied
+upgrade `BuildFixLoop._family_version` answers first: a family artifact the chain does not manage and whose jar was
+read gets that jar's version, for a dependency the attempt added and for one the build reported without a version
+(there an artifact of `framework.artifacts` is still never written). `version_filled` journal lines and attempt notes
+carry the source `framework-jar`. The resolver's own order is unchanged.
+
+**Log lines** (INFO, `sbmig.loop`, no URL): `framework classes: <g>:<a>:<v> not indexed (<why>)` once per candidate
+without classes, and one `framework classes: indexed <n> jar(s), <p> package(s), <c> class(es)`.
+
+**Limits.** No try without the LLM: the LLM writes the edit from the fact. `cannot find symbol … location: package <p>`
+is not covered. A decline that names a missing library while the index holds the package is not rejected. The
+`managed artifacts under …` line of other packages is not checked against the repository. A jar published only with a
+classifier is not found. "No framework jar holds" speaks of the jars it lists: a family artifact that was not indexed
+may hold the package, and the log names it. When the framework's jar has a short root such as `com.example`, B also
+covers packages of other in-house libraries under that root.
