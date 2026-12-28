@@ -198,3 +198,15 @@ Get-ChildItem -Path "<실행 폴더>" -Recurse -Filter pom.xml | Select-String -
 ## 21. 20번의 둘째 명령은 쓰지 않는다
 
 20번의 둘째 명령은 실행 폴더의 모든 파일(jar, zip, class 파일 포함)을 정규식으로 훑어서 아주 오래 걸린다. 돌리고 있으면 Ctrl+C로 멈춘다. 웹으로 돌린 실행은 LLM에게 보낸 요청 원문을 남기지 않아서(`SBMIG_WORKER_LLM_RECORDS=1`일 때만 남긴다) 찾을 것도 없다. 20번은 첫 명령과 셋째 명령만 쓴다.
+
+## 22. LLM이 프레임워크 아티팩트의 「소유 팀」을 말하며 막힐 때 그 좌표가 어디서 왔는지
+
+LLM 답변이 프레임워크 아티팩트를 공식 groupId가 아닌 groupId로 부르면서 「소유 팀이 jakarta 빌드를 내야 한다」는 식으로 끝날 때 실행한다. sbmig는 오류가 난 줄의 클래스가 어느 jar에 있는지 찾아서 그 좌표를 LLM에게 알려 준다. 그러니 그 좌표의 jar가 빌드의 클래스 경로에 실제로 있다는 뜻이다. 그 jar와 그것을 선언한 pom을 찾는다.
+
+`<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로, `<아티팩트 이름>`을 찾을 artifactId로 바꾼다(꺾쇠까지 지운다). 첫 명령은 sbmig가 LLM에게 보낸 사실 줄의 마지막 두 묶음이다. 둘째 명령은 실행 폴더 안의 pom 가운데 그 아티팩트를 적은 곳과 앞뒤 두 줄(groupId, version)이다. 셋째 명령은 Maven 로컬 저장소에 있는 그 아티팩트의 jar 경로 전부다. 공식 groupId가 아닌 폴더에 올린 버전의 jar가 있는지 본다.
+
+```powershell
+Select-String -Path "<실행 폴더>\journal.jsonl" -Pattern "library_hints" | Select-Object -Last 2 | ForEach-Object { $_.Line }
+Get-ChildItem -Path "<실행 폴더>" -Recurse -Filter pom.xml | Select-String -Pattern "<아티팩트 이름>" -Context 2,2 | ForEach-Object { $_.Path; $_.Context.PreContext; $_.Line; $_.Context.PostContext }
+Get-ChildItem -Path "$env:USERPROFILE\.m2\repository" -Recurse -Filter "<아티팩트 이름>-*.jar" | ForEach-Object { $_.FullName }
+```
