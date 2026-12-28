@@ -3358,3 +3358,14 @@ The user asked to remove `@ImportResource` as far as possible; a real run showed
 | Joining an unlisted pom in a tree with a top pom | not in this step |
 
 Contract: docs/INTERFACES.md "v2.1z-fl".
+
+## Status — 2026-12-28, a pom-only folder does not join through its parent (v2.1z-fm)
+
+| Part | State |
+|---|---|
+| The join asks the pom-only question without the build-folder and `..` doubts (`paths=False`) | done |
+| Rule 1 of v2.1z-ef (`_leave_out_pom_only`) | unchanged |
+| Fallback: no plan without the child, the strict question decides as before | done |
+| A script-only folder, an EAR that depends on the WAR | not in this step |
+
+Contract: docs/INTERFACES.md "v2.1z-fm".

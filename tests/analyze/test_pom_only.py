@@ -582,3 +582,22 @@ def test_z3_the_byproduct_names_are_read_once_per_question(tmp_path, monkeypatch
     counts.update(markers=0, maven=0)
     pom_only_left_out(ws)                                        # one question through the aggregator: one read
     assert counts == {"markers": 1, "maven": 1}
+
+
+def test_a_dotdot_property_in_the_parent_is_a_doubt_for_rule_1_only(tmp_path):
+    """v2.1z-fm: the default question keeps its doubt; `paths=False` (the join through a parent) does not share it."""
+    from sbmig.analyze.pom_parser import parse_poms
+    head = '<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+    for rel, text in {
+            "APP/pom.xml": f"{head}<groupId>g</groupId><artifactId>app</artifactId><version>1</version>"
+                           "<packaging>pom</packaging><properties><D>../../DEV</D></properties>"
+                           "<modules><module>WEB</module></modules></project>",
+            **{f"APP/{m}/pom.xml": f"{head}<parent><groupId>g</groupId><artifactId>app</artifactId><version>1</version>"
+                                   f"</parent><artifactId>{m.lower()}</artifactId></project>" for m in ("WEB", "BATCH")}}.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    ws = PathView(tmp_path)
+    poms, _ = parse_poms(ws)
+    tops = [p for p in poms if p.path in ("APP/pom.xml", "APP/BATCH/pom.xml")]
+    assert po.pom_only_tops(ws, poms, tops) == []
+    assert po.pom_only_tops(ws, poms, tops, paths=False) == ["APP/BATCH/pom.xml"]

@@ -597,11 +597,12 @@ def _joins_outside_reader(ws: Any, link: tuple[str, str], by_path: dict[str, Pom
 
 
 def _parent_links(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo], tops: list[PomInfo],
-                  extra: dict[str, list[str]] | None = None) -> list[tuple[str, str]]:
+                  extra: dict[str, list[str]] | None = None, paths: bool = False) -> list[tuple[str, str]]:
     """``<parent>``가 다른 최상위 pom 아래에 있는 pom 파일인 최상위 pom을 (pom, 부모 pom)으로 반환한다.
     확실하지 않으면 넣지 않는다. 폴더에 pom만 있는 pom도 빌드할 것이 없어 넣지 않는다.
 
-    The parent = `in_tree_parent`; one inside the pom's own reach is no link."""
+    The parent = `in_tree_parent`; one inside the pom's own reach is no link. A pom-only folder is judged with
+    `paths=False` (`pom_only`): a `..` property the parent defines does not give the folder something to build."""
     out: list[tuple[str, str]] = []
     for t in tops:
         par = in_tree_parent(t, by_path)
@@ -609,7 +610,7 @@ def _parent_links(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo], top
             continue
         out.append((t.path, par.path))
     if out:
-        alone = set(pom_only_tops(ws, poms, tops))
+        alone = set(pom_only_tops(ws, poms, tops, paths))
         out = [x for x in out if x[0] not in alone]
     return out
 
@@ -632,9 +633,14 @@ def _join_parent_linked(ws: Any, poms: list[PomInfo], by_path: dict[str, PomInfo
     if len(tops) < 2 or getattr(ws, "parent_linked_poms", "join") == "leave":
         return today
     try:
-        links = [x for x in _parent_links(ws, poms, by_path, tops, extra)
-                 if not _joins_outside_reader(ws, x, by_path, tops, extra, today)]
-        plan = _plan_tops(poms, by_path, tops, extra=extra, links=links, today=today) if links else None
+        plan = None
+        # 다른 계획이 없는 트리에서 pom만 있는 자식까지 빼면 루트 pom을 만들지 못한다. 그때만 규칙 1의 기준으로 다시 본다
+        for paths in (False, True) if today is None else (False,):
+            links = [x for x in _parent_links(ws, poms, by_path, tops, extra, paths)
+                     if not _joins_outside_reader(ws, x, by_path, tops, extra, today)]
+            plan = _plan_tops(poms, by_path, tops, extra=extra, links=links, today=today) if links else None
+            if plan is not None:
+                break
         if plan is None or (today is None and _separate_services(ws, poms)):
             return today
         return plan

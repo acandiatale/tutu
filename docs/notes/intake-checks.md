@@ -209,3 +209,14 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   "Non-resolvable parent POM" offline), so a parent by coordinates alone is not the tree's file.
   **Left.** Joining in a tree with a top pom; a parent-linked pom that builds from folders outside itself; a dead batch whose parent is the aggregator now shows its build errors
   in the run (the line says to remove the folder, the setting switches the rule off).
+
+### A doubt that is safe for one question is unsafe for the next one that reuses it (2026-12-28, v2.1z-fm).
+  `is_pom_only` answers False on any doubt, which is right for rule 1 of v2.1z-ef (the pom stays in the count, today's
+  behaviour). v2.1z-fl reused the answer to decide the join through a `<parent>`, where False means "build it": an
+  aggregator that only defines a `..` property made every pom-only child (a dead batch, an EAR) part of the build.
+  (1) The join asks with `paths=False`: a build folder element or a `..` segment is no doubt there, since
+  `_reads_outside` already keeps a pom that builds from outside its folder out of the join. (2) Rule 1 keeps the
+  strict question. (3) When no plan remains without the child, the strict question decides (the root is not taken
+  away from a project that has one). When an answer is reused, check which side its doubt falls on in the new place.
+  **Left.** The fallback shape; a pom-only pom naming `project.parent.basedir`; a script-only folder still joins; an
+  EAR that depends on the WAR is linked by the dependency as before.

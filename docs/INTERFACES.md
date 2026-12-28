@@ -17334,3 +17334,48 @@ folder byte for byte. A copy of `fw-upgrade-outside-sources` whose `APP/BATCH` i
 Not in this step (named): joining an unlisted pom in a tree WITH a top pom (it would mean editing the project's own
 module list); joining a pom that builds from folders outside itself; a file that both a joined pom and the
 normalised module package (the normalisation refuses as for any two modules); a flag; any change to the left-out lines; a sentence of its own for a conversion.
+
+## v2.1z-fm — a parent-linked pom whose folder holds only its pom stays left out
+
+Found by the question "is a folder with a pom and no sources still skipped?". In a tree without a top pom,
+`_parent_links` dropped a link child only when rule 1 of v2.1z-ef called it pom-only (`pom_only_tops`). That rule
+answers "not pom-only" on any doubt, and one of its doubts is a build folder element or a `..` path segment anywhere
+in the pom or in an in-tree parent. For rule 1 the doubt is the safe side: the pom stays in the count. For the join it
+was the unsafe side: an aggregator that merely defines a property such as `<EX_DEV>../../DEV</EX_DEV>` made every
+child folder that holds only its pom (a batch or an EAR nobody builds) join the generated root and be built.
+
+| Child of the link (folder) | v2.1z-fl | Now |
+|---|---|---|
+| only its pom, no `..` and no build folder in it or its parents | left out | left out |
+| only its pom, a parent defines a `..` property or names a build folder | joined and built | left out |
+| only its pom, it or a parent names `project.parent.basedir` or another `OTHER_FOLDER_PROPERTIES` name | joined | joined (the doubt is kept) |
+| another file beside the pom (a script, a properties file, sources) | joined | joined |
+| builds from a folder outside itself (`_reads_outside`) | left out | left out |
+
+Rule. `pom_only.is_pom_only`, `pom_only_tops`, `builds_elsewhere` and `_parents_build_elsewhere` take `paths`
+(default `True` = rule 1 as it was). `aggregator._parent_links` asks with `paths=False`: a build folder element or a
+`..` segment is then no doubt, because a pom that really builds from outside its folder is kept out of the join by
+`_reads_outside` and a build folder inside a folder that holds only the pom holds nothing. Every other doubt stays
+(a `<module>`, a reference from another pom, an artifactId with `${`, a link, an unreadable pom). Rule 1 itself
+(`_leave_out_pom_only`, `pom_only_left_out`) is unchanged. A pom dropped this way is in `excluded` and named by the
+existing left-out line: no new sentence, flag or journal field.
+
+Fallback. When the tree has no plan without links and none with the narrower question either (the parent is a single
+module without `<modules>` that defines a `..` property, the child is pom-only), the strict question decides as in
+v2.1z-fl and the child joins. Dropping it would take the generated root away from a project that has one today.
+
+No fixture: the change is in the plan alone and the plans of the 22 rootless fixtures are identical to before with
+`join` and `leave`; `tests/analyze` holds the shapes.
+
+Verification. Seven small trees (pom-only batch and EAR under a plain parent, under a parent with a `..` property,
+with the web module building from `DEV`, with only IDE files, with an empty source tree, with only a script and a
+properties file): the three with a `..` property went from joined to left out, the others did not change. Real Maven,
+a copy of `fw-upgrade-outside-sources` with a `..` property in `APP/pom.xml` and a pom-only `APP/BATCH` that inherits
+from it: before, generated root `modules APP, APP/BATCH`, exit 0, build ok; after, `modules APP` with the batch pom
+in the left-out line, exit 0, build ok. The whole suite on the final tree.
+
+Not in this step (named): the fallback shape above; a pom-only pom that names `project.parent.basedir`, `user.dir` or
+the like still joins; a folder with a file Maven never packages beside the pom (a start script) counts as something
+to build and joins; a pom that makes its artifact without files of its own and without a dependency on a module of
+the application (an assembly of outside libraries) is left out like any pom-only folder; an EAR that depends on the
+application's WAR is linked by that dependency as before.

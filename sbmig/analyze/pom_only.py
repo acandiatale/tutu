@@ -26,6 +26,10 @@ A pom is pom-only when ALL hold:
   parent is not in the run (`pom_parser.unreadable_not_in_run`, contract v2.1z-eo part 2): `parse_poms` gives no
   warning for it, so it does not count here, and the run names it once (`UNREADABLE_LINE`).
 The ignore lists are read once per question (Z3).
+
+`paths=False` is the question of the join through a `<parent>` (contract v2.1z-fm): a build folder element or a `..`
+path segment, in the pom or in an in-tree parent, is then no doubt. There a doubt would build an empty module, and a
+pom that builds from outside its folder is kept out by `aggregator._reads_outside`. Everything else stays a doubt.
 """
 from __future__ import annotations
 
@@ -211,20 +215,21 @@ def _parent_paths(project: ET.Element) -> set[int]:
     return {id(c) for p in project if _local(p.tag) == "parent" for c in p if _local(c.tag) == "relativePath"}
 
 
-def builds_elsewhere(project: ET.Element) -> bool:
+def builds_elsewhere(project: ET.Element, paths: bool = True) -> bool:
     """pom이 모듈을 나열하거나 빌드 폴더를 지정하거나 ``..`` 경로를 담고 있으면 True를 반환한다.
-    프로필 안의 요소와 속성 값도 본다. 주석과 부모 pom의 ``relativePath``는 보지 않는다."""
+    프로필 안의 요소와 속성 값도 본다. 주석과 부모 pom의 ``relativePath``는 보지 않는다.
+    ``paths``가 False면 빌드 폴더와 ``..`` 경로는 보지 않는다."""
     skip = _parent_paths(project)
     for el in project.iter():
         if id(el) in skip:
             continue
         name = _local(el.tag)
-        if name in BUILD_FOLDER_TAGS:
+        if paths and name in BUILD_FOLDER_TAGS:
             return True
         if name == "module" and (el.text or "").strip():
             return True
-        if _DOTDOT_RE.search((el.text or "").strip()) or any(_DOTDOT_RE.search(str(v).strip())
-                                                             for v in el.attrib.values()):
+        if paths and (_DOTDOT_RE.search((el.text or "").strip())
+                      or any(_DOTDOT_RE.search(str(v).strip()) for v in el.attrib.values())):
             return True
         if _names_other_folder(el):
             return True
@@ -279,8 +284,9 @@ def _named_by_others(ws: Any, poms: list[PomInfo]) -> Optional[dict[str, set[str
     return out
 
 
-def _parents_build_elsewhere(ws: Any, pom: PomInfo, poms: list[PomInfo]) -> bool:
-    """프로젝트 안의 부모 pom 중 하나라도 빌드 폴더나 ``..`` 경로를 정하면 True를 반환한다. 부모를 읽지 못해도 True다."""
+def _parents_build_elsewhere(ws: Any, pom: PomInfo, poms: list[PomInfo], paths: bool = True) -> bool:
+    """프로젝트 안의 부모 pom 중 하나라도 빌드 폴더나 ``..`` 경로를 정하면 True를 반환한다. 부모를 읽지 못해도 True다.
+    ``paths``가 False면 다른 폴더를 기준으로 삼는 속성만 본다."""
     seen: set[str] = {pom.path}
     cur = pom
     while cur.parent is not None:
@@ -297,7 +303,9 @@ def _parents_build_elsewhere(ws: Any, pom: PomInfo, poms: list[PomInfo]) -> bool
             if id(el) in skip:
                 continue
             name = _local(el.tag)
-            if name in BUILD_FOLDER_TAGS or _DOTDOT_RE.search((el.text or "").strip()) or _names_other_folder(el):
+            if paths and (name in BUILD_FOLDER_TAGS or _DOTDOT_RE.search((el.text or "").strip())):
+                return True
+            if _names_other_folder(el):
                 return True
         cur = nxt
     return False
@@ -305,10 +313,11 @@ def _parents_build_elsewhere(ws: Any, pom: PomInfo, poms: list[PomInfo]) -> bool
 
 def is_pom_only(ws: Any, top: PomInfo, poms: list[PomInfo],
                 named: Optional[dict[str, set[str]]] = None,
-                lists: Optional[tuple[frozenset[str], tuple[str, ...], tuple[str, ...], frozenset[str]]] = None
-                ) -> bool:
+                lists: Optional[tuple[frozenset[str], tuple[str, ...], tuple[str, ...], frozenset[str]]] = None,
+                paths: bool = True) -> bool:
     """최상위 pom ``top``이 규칙 1의 pom만 있는 pom이면 True를 반환한다. 의심스러우면 False다. 예외를 던지지 않는다.
     ``named``는 :func:`_named_by_others`의 결과다. 없으면 여기서 읽는다.
+    ``paths``가 False면 빌드 폴더 지정과 ``..`` 경로를 의심스러운 것으로 보지 않는다.
 
     Referenced = `_referenced` (parent, dependency, managed dependency, plugin) OR any other pom names its
     artifactId in an `artifactId` element outside its own top level and its `<parent>` (PM decision Y1: profiles,
@@ -324,9 +333,9 @@ def is_pom_only(ws: Any, top: PomInfo, poms: list[PomInfo],
         if named is None or any(top.artifact_id in named.get(q.path, set()) for q in poms if q.path != top.path):
             return False
         project = _project(ws, top.path)
-        if project is None or builds_elsewhere(project):
+        if project is None or builds_elsewhere(project, paths):
             return False
-        if _parents_build_elsewhere(ws, top, poms):
+        if _parents_build_elsewhere(ws, top, poms, paths):
             return False
         is_ignored = getattr(ws, "is_ignored", None)
         return only_the_pom(Path(ws.root), _dir(top.path), is_ignored if callable(is_ignored) else None, lists)
@@ -335,12 +344,13 @@ def is_pom_only(ws: Any, top: PomInfo, poms: list[PomInfo],
         return False
 
 
-def pom_only_tops(ws: Any, poms: list[PomInfo], tops: list[PomInfo]) -> list[str]:
+def pom_only_tops(ws: Any, poms: list[PomInfo], tops: list[PomInfo], paths: bool = True) -> list[str]:
     """최상위 pom ``tops`` 중 pom만 있는 pom의 경로를 정렬해서 반환한다.
-    모두 pom만 있는 pom이면 아무것도 빼지 않으므로 빈 목록을 반환한다. 예외를 던지지 않는다."""
+    모두 pom만 있는 pom이면 아무것도 빼지 않으므로 빈 목록을 반환한다. 예외를 던지지 않는다.
+    ``paths``는 :func:`is_pom_only`의 것과 같다."""
     named = _named_by_others(ws, poms)                 # pom마다 한 번만 읽는다
     if named is None:
         return []
     lists = _byproducts()                              # 세지 않는 이름도 한 번만 읽는다
-    out = sorted(t.path for t in tops if t.path != "pom.xml" and is_pom_only(ws, t, poms, named, lists))
+    out = sorted(t.path for t in tops if t.path != "pom.xml" and is_pom_only(ws, t, poms, named, lists, paths))
     return out if len(out) < len(tops) else []

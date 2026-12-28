@@ -444,3 +444,53 @@ def test_a_joined_aggregator_is_judged_by_the_modules_it_lists(tmp_path):
         plan = plan_aggregator(_outside(tmp_path / name, SRC.format("../x"), more={**ops, "APP/OPS/A/pom.xml": a}))
         # two aggregators have no plan without the link
         assert (plan.modules == ["APP", "APP/OPS"] and plan.excluded == ["APP/BATCH/pom.xml"]) if joined else plan is None
+
+
+# v2.1z-fm: a folder that holds only its pom has nothing to build, whatever `..` the parent defines
+BATCH, EAR = "APP/BATCH/pom.xml", "APP/EAR/pom.xml"
+EAR_SRC = "<build><plugins><plugin><configuration><earSourceDirectory>${P}/ear</earSourceDirectory></configuration></plugin></plugins></build>"
+
+
+def _pom_only(root: Path, app: str = UP, *, batch: str = "", ear: str = "", web: str = "",
+              more: dict[str, str] | None = None) -> PathView:
+    """APP lists WEB and holds `app`; APP/BATCH and APP/EAR inherit from it, are listed nowhere and hold only a pom."""
+    end = "</project>"
+    return _tree(root, {
+        "APP/pom.xml": _pom(G, "portal-app", "pom", modules="<module>WEB</module>").replace(end, app + end),
+        "APP/WEB/pom.xml": _child("portal-web", "portal-app", packaging="war").replace(end, web + end),
+        BATCH: _child("portal-batch", "portal-app").replace(end, batch + end),
+        EAR: _child("portal-ear", "portal-app", packaging="ear").replace(end, ear + end), **(more or {})})
+
+
+def test_a_pom_only_child_is_left_out_whatever_its_parent_defines(tmp_path):
+    for i, kw in enumerate((
+            {"app": ""}, {}, {"web": SRC.format("${P}/src")}, {"web": SRC.format("${P}/src"), "ear": EAR_SRC},
+            {"batch": SRC.format("src/java")}, {"app": UP + SRC.format("src/java")})):
+        ws = _pom_only(tmp_path / str(i), **kw)
+        plan, today = _both(ws)
+        assert plan == today and plan.modules == ["APP"] and plan.parent_linked == [], kw
+        assert plan.excluded == [BATCH, EAR] and plan.pom_only == [], kw
+
+
+def test_a_child_folder_with_any_file_still_joins(tmp_path):
+    plan = plan_aggregator(_pom_only(tmp_path, more={"APP/BATCH/run.sh": "#!/bin/sh\n"}))
+    assert plan.modules == ["APP", "APP/BATCH"] and plan.excluded == [EAR]
+
+
+def test_a_pom_only_child_that_names_another_base_folder_still_joins(tmp_path):
+    src = SRC.format("${project.parent.basedir}/batch")
+    for name, kw in (("child", {"batch": src}), ("parent", {"app": UP.replace("${basedir}/../../DEV", "${user.dir}")})):
+        plan = plan_aggregator(_pom_only(tmp_path / name, **kw))
+        assert "APP/BATCH" in plan.modules and BATCH not in plan.excluded, name
+
+
+def test_a_pom_only_child_joins_when_the_tree_has_no_other_plan(tmp_path):
+    """No aggregator: without the link there would be no root pom, and rule 1 of v2.1z-ef keeps its doubt here."""
+    app = _pom(G, "portal-app", "pom").replace("</project>", UP + "</project>")
+    files = {"APP/pom.xml": app, "APP/a.txt": "x", BATCH: _child("portal-batch", "portal-app")}
+    plan, today = _both(_tree(tmp_path / "a", files))
+    assert today is None and plan.modules == ["APP", "APP/BATCH"]
+    # a second child with files gives a plan, so the pom-only one is left out again
+    plan = plan_aggregator(_tree(tmp_path / "b", {**files, "APP/JOB/pom.xml": _child("portal-job", "portal-app"),
+                                                  "APP/JOB/a.txt": "x"}))
+    assert plan.modules == ["APP", "APP/JOB"] and plan.excluded == [BATCH]
