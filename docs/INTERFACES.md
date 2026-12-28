@@ -17563,3 +17563,24 @@ pre-tries run. With that key at 0 the case is blocked at once and the pre-try do
 A pom outside the project is never edited. The `as-is build:` fact lines still show the as-is group id. A moved
 declaration keeps an explicit version, so one that names an older version than the upgraded one is moved, fails and is
 rolled back. The operator check lists the move as a replaced library, as it does for any changed coordinates.
+
+## v2.1z-fr — in an upgraded run the family index names the official group id only
+
+A pom outside the project can still manage a framework artifact under a team's group id at an old version, and its old
+jar is in the local repository. The index of "v2.1z-fp" then named that artifact, "version-less", and the LLM took it.
+Points 1 and 2 apply only when the upgrade was applied and `upgrade.group_id` (OFFICIAL) is set
+(`BuildFixLoop._upgraded_group`); otherwise the candidates and the index are as in "v2.1z-fp".
+
+1. **Candidates** (`_family_candidates`): for every candidate `(g, a)` under another group id, `(OFFICIAL, a)` is a
+   candidate too and comes before it, unless the project itself builds `OFFICIAL:a`. Its version is what the chain
+   manages for `OFFICIAL:a`, else the upgraded version. `FW_INDEX_MAX_JARS` cuts after this ordering.
+2. **Index** (`_read_family_index`): when the jar of `OFFICIAL:a` was read, at any version, the jars of `a` under other
+   group ids are left out. INFO once per jar: `framework classes: <g>:<a>:<v> left out (the upgraded framework is
+   <OFFICIAL>:<a>)`. When it could not be read, the other jar stays.
+3. **Line A** (`_family_package_facts`, every run): one line per artifactId; the first holder in candidate order wins.
+
+So a package that only the old jar holds has no holder, and line B is written: no framework jar holds it, and where the
+class is now.
+
+**Limits.** The added candidates count against `FW_INDEX_MAX_JARS` and `FW_INDEX_MAX_ASKS`: with many artifacts under
+other group ids, fewer different ones are read.

@@ -253,6 +253,71 @@ def test_the_same_artifact_id_under_two_group_ids_is_two_candidates(cfg, tmp_pat
                                          (team, "example-fw-web", "7")]
 
 
+# ------------------------------------------------------------------------- v2.1z-fr: the official group id only
+TEAM = "org.team.upload"
+T_CORE = f"{TEAM}:example-fw-core"
+
+
+def team_loop(cfg, tmp_path, *, official=G, upgraded=True, jars=(), lookup=None, **kw):
+    """A pom outside the project manages the core under a team's group id at the old version; its jar is local."""
+    c = cfg.model_copy(deep=True)
+    c.upgrade.group_id = official
+    loop = fw_loop(c, tmp_path, managed={T_CORE: OLD}, upgraded=upgraded, deps=[(T_CORE, None)], lookup=lookup, **kw)
+    put_jar(tmp_path / "repo", T_CORE, OLD, f"{G}.core.Engine", f"{G}.old.Helper")
+    for key, v, *classes in jars:
+        put_jar(tmp_path / "repo", key, v, *classes)
+    return loop
+
+
+@pytest.mark.parametrize("where", ["local", "lookup"])
+def test_an_upgraded_run_names_the_official_group_id_only(cfg, tmp_path, caplog, where):
+    caplog.set_level(logging.INFO)
+    local = where == "local"
+    loop = team_loop(cfg, tmp_path, jars=[(CORE, NEW, *CORE_CLASSES)] if local else [],
+                     lookup=None if local else Lookup({CORE: classes_jar(*CORE_CLASSES)}))
+    assert loop._family_candidates() == [(G, "example-fw-core", NEW), (TEAM, "example-fw-core", OLD)]
+    assert loop._package_facts(case(f"{G}.core")) == [
+        f"framework artifact {CORE} holds package {G}.core (read from its jar at {NEW}): add that artifact to the "
+        f"failing module's pom at version {NEW}"]
+    # only the old jar holds this one: the LLM is told where the class is now
+    assert loop._package_facts(case(f"{G}.old")) == [
+        f"no framework jar holds package {G}.old (jars read: example-fw-core {NEW}): do not add a dependency for it",
+        f"class Helper is at {G}.util.Helper in {CORE}: change the import"]
+    assert infos(caplog) == [
+        f"framework classes: {T_CORE}:{OLD} left out (the upgraded framework is {CORE})",
+        "framework classes: indexed 1 jar(s), 2 package(s), 2 class(es)"]
+
+
+def test_the_team_jar_stays_when_the_official_one_is_nowhere(cfg, tmp_path, caplog):
+    caplog.set_level(logging.INFO)
+    loop = team_loop(cfg, tmp_path, lookup=Lookup())
+    [line] = loop._package_facts(case(f"{G}.core"))
+    assert line.startswith(f"framework artifact {T_CORE} holds package {G}.core ") and line.endswith(", version-less")
+    assert not any("left out" in x for x in infos(caplog))
+
+
+def test_the_managed_version_of_the_official_key_wins_and_the_cut_comes_last(cfg, tmp_path, monkeypatch):
+    loop = team_loop(cfg, tmp_path)
+    loop._version_resolver = VersionResolver({}, {"managed": {CORE: "2.0.1", T_CORE: OLD, f"{TEAM}:example-fw-web": OLD}})
+    want = [(G, "example-fw-core", "2.0.1"), (TEAM, "example-fw-core", OLD), (G, "example-fw-web", NEW),
+            (TEAM, "example-fw-web", OLD)]
+    assert loop._family_candidates() == want
+    monkeypatch.setattr(fixloop, "FW_INDEX_MAX_JARS", 3)
+    assert loop._family_candidates() == want[:3]
+
+
+@pytest.mark.parametrize("kw", [{"upgraded": False}, {"official": ""}])
+def test_without_an_applied_upgrade_or_the_setting_the_candidates_are_as_declared(cfg, tmp_path, caplog, kw):
+    caplog.set_level(logging.INFO)
+    loop = team_loop(cfg, tmp_path, **kw)
+    assert loop._family_candidates() == [(TEAM, "example-fw-core", OLD)]
+    loop._family_candidates = lambda: [(TEAM, "example-fw-core", OLD), (G, "example-fw-core", NEW)]
+    put_jar(tmp_path / "repo", CORE, NEW, *CORE_CLASSES)
+    assert len(loop._family_index().jars) == 2 and not any("left out" in x for x in infos(caplog))
+    [line] = loop._package_facts(case(f"{G}.core"))                             # one line per artifactId, the first
+    assert line.startswith(f"framework artifact {T_CORE} ")
+
+
 def test_versions_managed_then_upgraded_then_declared(cfg, tmp_path):
     deps = [(CORE, OLD), (WEB, "1.1.0"), (GHOST, None)]
     up = fw_loop(cfg, tmp_path, managed={CORE: "2.0.1"}, deps=deps)

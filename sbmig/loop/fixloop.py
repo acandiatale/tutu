@@ -7684,7 +7684,7 @@ class BuildFixLoop:
 
     def _family_package_facts(self, c: ErrorCluster, pkg: str) -> Optional[list[str]]:
         """없는 패키지를 프레임워크 jar의 클래스 이름 목록에서 찾아 프롬프트 줄을 만든다. 예외를 던지지 않는다.
-        - 패키지가 든 jar가 있으면 그 아티팩트를 추가하라고 알린다
+        - 패키지가 든 jar가 있으면 그 아티팩트를 추가하라고 알린다. artifactId가 같으면 먼저 나온 것 하나만 알린다
         - 프레임워크의 패키지인데 든 jar가 없으면 의존성을 추가하지 말라고 하고, 쓰는 클래스가 옮겨 간 위치를 알린다
         - 그 밖에는 None이다. 호출하는 쪽이 부모 체인의 관리 목록으로 안내한다
 
@@ -7694,7 +7694,10 @@ class BuildFixLoop:
             idx = self._family_index()
             if idx is None or idx.empty:
                 return None
-            held = idx.holders(pkg)
+            first: dict[str, tuple[str, str, str]] = {}
+            for gav in idx.holders(pkg):
+                first.setdefault(gav[1], gav)
+            held = list(first.values())
             if held:
                 r, module = self._versions(), self._lib_module(c)
                 return [f"framework artifact {g}:{a} holds package {pkg} (read from its jar at {v}): add that artifact to "
@@ -7765,7 +7768,8 @@ class BuildFixLoop:
         return self._family_idx
 
     def _read_family_index(self) -> Any:
-        """``_family_index``의 본문이다. 로컬 저장소의 jar를 먼저 읽고, 없으면 저장소에서 받아 메모리에서 읽는다."""
+        """``_family_index``의 본문이다. 로컬 저장소의 jar를 먼저 읽고, 없으면 저장소에서 받아 메모리에서 읽는다.
+        프레임워크를 올린 실행에서 공식 groupId의 jar를 읽었으면, 다른 groupId로 된 같은 아티팩트의 jar는 뺀다."""
         from sbmig.build.fwindex import FamilyIndex, jar_classes, local_jar, safe_coordinates
         try:
             from sbmig.build.mvn import local_repo_path
@@ -7810,15 +7814,29 @@ class BuildFixLoop:
                 why = "its jar holds no classes"
             shown = ":".join(re.sub(r"[^\w.${}-]", "?", x)[:120] for x in (g, a, v or "?"))
             log.info("framework classes: %s not indexed (%s)", shown, why)
+        official = self._upgraded_group()
+        read = {a for g, a, *_rest in jars if g == official} if official else set()
+        for g, a, v, _classes in jars:
+            if a in read and g != official:
+                log.info("framework classes: %s:%s:%s left out (the upgraded framework is %s:%s)", g, a, v, official, a)
+        jars = [j for j in jars if j[1] not in read or j[0] == official]
         idx = FamilyIndex(jars)
         log.info("framework classes: indexed %d jar(s), %d package(s), %d class(es)", len(jars), idx.package_count,
                  sum(n for *_gav, n in idx.jars))
         return idx
 
+    def _upgraded_group(self, fw: Any = None) -> str:
+        """프레임워크를 올린 실행이고 ``upgrade.group_id``를 설정했으면 그 groupId를 반환한다. 아니면 빈 문자열이다."""
+        if self._upgrade_versions() is None:
+            return ""
+        fw = fw or self._family_framework()[0]
+        return fw.official if fw is not None else ""
+
     def _family_candidates(self) -> list[tuple[str, str, str]]:
         """클래스 이름을 읽을 프레임워크 아티팩트를 (groupId, artifactId, 버전)으로 반환한다. 버전을 모르면 빈 문자열이다.
         core, 프로젝트 pom이 선언한 계열 아티팩트, 부모 체인이 관리하는 계열 아티팩트 순서다.
         버전은 부모 체인이 관리하는 것, 올린 프레임워크 버전, 프로젝트가 선언한 것 순서로 고른다.
+        프레임워크를 올린 실행에서는 다른 groupId로 된 아티팩트마다 공식 groupId로 된 것을 그 앞에 넣는다.
 
         The company repository holds one artifactId under many group ids: a pair is keyed on `(g, a)`, and the
         framework's own group ids only come FIRST among the managed keys, before the cut at `FW_INDEX_MAX_JARS`."""
@@ -7835,6 +7853,14 @@ class BuildFixLoop:
         for g, a in sorted(managed, key=lambda k: (k[0] not in groups, k)):
             if g and fw.name_matches(g, a):
                 order[(g, a)] = None
+        official = self._upgraded_group(fw)
+        if official:
+            both: dict[tuple[str, str], None] = {}
+            for g, a in order:
+                if fw.name_matches(official, a):         # 프로젝트가 직접 만드는 아티팩트는 넣지 않는다
+                    both[(official, a)] = None
+                both[(g, a)] = None
+            order = both
         r = self._versions()
         modules = [m.get("managed") or {} for m in (r.after.get("by_module") or {}).values() if isinstance(m, dict)]
         up = self._upgrade_versions()

@@ -226,4 +226,6 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   is the OLD line: the version filled for one comes from the jar that was read (`_family_version`), never from the
   resolver's as-is step. (5) A jar's common package counts as the framework's namespace only with three or more
   segments (`ROOT_MIN_SEGMENTS`): a two-segment prefix is the company's and would tell the LLM not to add the
-  company's other libraries. The guess is still what every other package and every other run gets.
+  company's other libraries. (6) After an upgrade the index answers for the upgraded line: a jar of the same
+  artifactId under another group id is not offered once the official one was read (`docs/INTERFACES.md` "v2.1z-fr").
+  The guess is still what every other package and every other run gets.

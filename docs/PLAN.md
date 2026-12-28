@@ -3420,3 +3420,14 @@ Contract: docs/INTERFACES.md "v2.1z-fp".
 | A real framework project; a measurement with a real model | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fq".
+
+## Status — 2026-12-28, the family index of an upgraded run names the official group id only (v2.1z-fr)
+
+| Part | State |
+|---|---|
+| `sbmig/loop/fixloop.py`: the artifact under `upgrade.group_id` is a candidate before the one under another group id | done |
+| `sbmig/loop/fixloop.py`: a jar under another group id is left out when the official one was read | done |
+| `sbmig/loop/fixloop.py`: one "holds package" line per artifactId, in every framework run | done |
+| A real framework project; a measurement with a real model | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fr".
