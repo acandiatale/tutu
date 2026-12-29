@@ -223,3 +223,14 @@ Select-String -Path "<실행 폴더>\journal.jsonl" -Pattern "framework_project|
 Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "framework classes:" | Select-Object -First 12 | ForEach-Object { $_.Line }
 Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "library_hints" | Select-Object -Last 2 | ForEach-Object { $_.Line }
 ```
+
+## 24. Struts 1 흔적만 있다고 하고 실행이 계속됐을 때 어떤 근거를 찾았는지
+
+Struts 1 프로젝트인데 거절하지 않고 「흔적」이라고만 남긴 뒤 빌드 실패로 끝났을 때 실행한다. sbmig가 Struts 1 근거를 어느 계열(코드, 설정 연결, 빌드)에서 몇 개 찾았고 왜 프로젝트가 아니라고 봤는지, 그리고 수정 루프가 무엇을 이유로 막혔는지를 본다.
+
+`<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로 바꾼다(꺾쇠까지 지운다). 첫 명령은 Struts 1 판정 줄이다. `Struts 1 traces (` 뒤의 이유 문장과 `evidence:` 뒤의 계열 이름, 맨 끝 괄호의 개수를 본다. 둘째 명령은 수정 루프가 막힌 항목의 사유 줄이다.
+
+```powershell
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "Struts 1" | Select-Object -First 3 | ForEach-Object { $_.Line }
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "blocked (" | Select-Object -First 6 | ForEach-Object { $_.Line }
+```
