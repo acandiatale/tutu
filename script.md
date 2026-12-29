@@ -210,3 +210,16 @@ Select-String -Path "<실행 폴더>\journal.jsonl" -Pattern "library_hints" | S
 Get-ChildItem -Path "<실행 폴더>" -Recurse -Filter pom.xml | Select-String -Pattern "<아티팩트 이름>" -Context 2,2 | ForEach-Object { $_.Path; $_.Context.PreContext; $_.Line; $_.Context.PostContext }
 Get-ChildItem -Path "$env:USERPROFILE\.m2\repository" -Recurse -Filter "<아티팩트 이름>-*.jar" | ForEach-Object { $_.FullName }
 ```
+
+## 23. LLM이 저장소에 없는 프레임워크 아티팩트를 계속 넣을 때 sbmig가 무엇을 알려 줬는지
+
+수정 루프의 LLM이 없는 아티팩트(프레임워크 패키지 이름에서 짐작한 groupId와 artifactId)를 pom에 넣고, 저장소가 없다고 해서 되돌리는 일이 되풀이될 때 실행한다. 그 실행이 어느 방식으로 돌았는지, sbmig가 프레임워크 jar를 읽었는지, LLM에게 어떤 사실을 보냈는지를 본다.
+
+`<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로 바꾼다(꺾쇠까지 지운다). 첫 명령은 실행 결과 한 줄이다. 둘째 명령은 프레임워크 프로젝트로 판정했는지와 방식을 적은 기록의 마지막 두 줄이다. 셋째 명령은 프레임워크 jar의 클래스 이름을 읽은 결과다. 한 줄도 나오지 않으면 읽지 않은 것이다. 넷째 명령은 sbmig가 LLM에게 보낸 사실 줄의 마지막 두 묶음이다.
+
+```powershell
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "SBMIG-RESULT" | Select-Object -Last 1 | ForEach-Object { $_.Line }
+Select-String -Path "<실행 폴더>\journal.jsonl" -Pattern "framework_project|framework_check" | Select-Object -Last 2 | ForEach-Object { $_.Line }
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "framework classes:" | Select-Object -First 12 | ForEach-Object { $_.Line }
+Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "library_hints" | Select-Object -Last 2 | ForEach-Object { $_.Line }
+```
