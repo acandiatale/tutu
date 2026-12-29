@@ -229,3 +229,14 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   company's other libraries. (6) After an upgrade the index answers for the upgraded line: a jar of the same
   artifactId under another group id is not offered once the official one was read (`docs/INTERFACES.md` "v2.1z-fr").
   The guess is still what every other package and every other run gets.
+
+### The artifact that holds a missing framework package is added by sbmig, in every run (2026-12-29, v2.1z-fz).
+- **The artifact that holds a missing framework package is added by sbmig, in every run (2026-12-29, v2.1z-fz).** After
+  v2.1z-fp the user saw the LLM still add a framework artifact made up from the package name. Which run it was is not
+  known; the code had two holes: the index existed only in a framework run, and the LLM still wrote the edit. Now the
+  pre-try `sbmig-framework-artifact` writes it, and a full or converted run reads the jars of `upgrade.group_id`.
+  Contract: `docs/INTERFACES.md` "v2.1z-fz". **Rule: what sbmig has read from a jar it writes itself; a fact in a prompt
+  is the second choice.** What not to do: (1) do not say "no framework jar holds package" outside a framework run: there
+  the index knows the official group id only. (2) Do not build the index before a case misses a package: it may
+  download jars. (3) Do not pair a name with another group id than the official one in such a run: the old versions are
+  under the others.

@@ -3492,3 +3492,13 @@ Contract: docs/INTERFACES.md "v2.1z-fv".
 | Real Maven on the results; a real framework project | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fy".
+
+## Status — 2026-12-29, a missing framework package is answered from the framework's jars in every run (v2.1z-fz)
+
+| Part | State |
+|---|---|
+| Pre-try `sbmig-framework-artifact`: the artifact whose jar holds the package is added without the LLM | done |
+| The index in a run that is not a framework run, from the settings and the official group id alone | done |
+| Real Maven, a real framework project, a real LLM | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-fz".

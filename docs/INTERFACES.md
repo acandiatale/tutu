@@ -17798,3 +17798,42 @@ opened, so no content reaches a row.
 plugin excludes are carried. A copy whose folder also holds a pom of another module is read, as the intake keeps it
 visible. An alias of a transaction manager and the ways the framework can still come back into the result are as
 before. D reads neither profiles nor a build inherited from a parent pom.
+
+## v2.1z-fz — a missing framework package is answered from the framework's jars in every run, without the LLM
+
+**Precondition** ("the framework is configured", `_framework_configured`): `upgrade.group_id` (OFFICIAL) is set and
+`upgrade.family_prefixes(cfg)` is not empty. Otherwise every output is as before.
+
+**Pre-try `sbmig-framework-artifact`** (a `TrySource`; the last pre-try, so a bundled jar that provides the package
+wins). For a case with a non-javax `package <p> does not exist` whose `<p>` the family index holds
+(`_framework_artifact_plan`), in any run that has an index:
+- Holders: one per artifactId, in the index's order (the official group id first in an upgraded run). When the failing
+  lines use classes of `<p>` that only some holders have, only those stay; then at most `FW_FACTS_HOLDERS` 3.
+- Target: the pom that owns the failing file (`_bundled_owning_pom`), for each failing file. A holder whose artifactId
+  that pom already declares in `<dependencies>`, under any group id, is skipped. Nothing left = no pre-try.
+- Edit: `<dependency>` `g:a`, version-less when the chain manages it for that module, else with the version of the jar
+  that was read; default scope.
+- Commit `fix(sbmig-framework-artifact): <cluster id>`; rationale `sbmig-framework-artifact: <g>:<a> holds package <p>
+  (read from its jar at <v>) — no LLM call`. Scored by the rebuild; rolled back when it does not help, and the case
+  goes to the LLM with the fact line. Once per (pom, g:a) and run.
+
+**The index of a run that is not a framework run** (a full run, a converted one): `_family_index()` reads the
+candidates of `_configured_candidates()`, each under OFFICIAL only.
+- Names, in this order, at most `FW_INDEX_MAX_JARS` 40: artifactIds a `framework.artifacts` pattern spells without a
+  glob; folder names under `<local repo>/<OFFICIAL>/` (`fwindex.local_artifacts`, real folders); the managed keys; the
+  dependencies of the project's poms. All but the first need a family name; the project's own artifacts are left out.
+- Version: what the chain manages for that key; else the target `upgrade.configured_target` (`upgrade.version`, else
+  the newest release of OFFICIAL's core artifact, asked once; an answer below `upgrade.min_version` counts as none);
+  else the highest release folder of the local repository that holds the jar (`fwindex.local_versions`) and is not
+  below `upgrade.min_version`; else the artifact is no candidate.
+- Jar source, limits and log lines are those of "v2.1z-fp". The index is built at the first case that misses a package.
+- Facts: only line A of "v2.1z-fp", in place of the `managed artifacts under …` line of that package. Line B ("no
+  framework jar holds package …") is written in a framework run only.
+
+In an applied upgrade the first two sources of names are added after the candidates of "v2.1z-fp" / "v2.1z-fr".
+
+**Limits.** Outside a framework run only OFFICIAL is read; a fresh local repository without a target version gives no
+index. A class of another library that is packed into a framework jar counts as held by it. `cannot find symbol …
+location: package <p>` and `class file for … not found` are not covered. The `managed artifacts under …` line of other
+packages is still not checked against the repository. Not verified with a real framework project, real Maven or a real
+LLM.

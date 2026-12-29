@@ -513,6 +513,22 @@ def build_facts(cfg: Any, lookup: Any, summary: Any, rules: Any, local_repo: Pat
     return out
 
 
+def configured_target(cfg: Any, lookup: Callable[[], Any], core: str) -> str:
+    """프로젝트를 보지 않고 설정과 저장소만으로 프레임워크를 올릴 대상 버전을 정한다. 예외를 던지지 않는다.
+    ``upgrade.version``이고, 비어 있으면 공식 groupId로 배포한 core 아티팩트의 최신 릴리스다(``build_facts``와 같다).
+    찾지 못했거나 ``upgrade.min_version``보다 낮으면 빈 문자열이다. ``lookup``은 저장소 조회기를 반환하는 함수다."""
+    from sbmig.build.repo_versions import parse_version
+    from sbmig.loop.convert import newest_release
+    try:
+        ucfg = cfg.upgrade
+        found = str(ucfg.version or "").strip() or newest_release(lookup(), f"{ucfg.group_id.strip()}:{core}")
+        floor = str(ucfg.min_version or "").strip()
+        return "" if found and floor and parse_version(found) < parse_version(floor) else found
+    except Exception as e:  # noqa: BLE001 - 정하지 못하면 대상 버전을 모르는 것으로 본다
+        log.debug("framework target version unavailable: %s: %s", type(e).__name__, e)
+        return ""
+
+
 FAMILY_NAMES_MAX = 20                  # 클래스를 읽을 공식 아티팩트 이름 수의 상한
 OLD_BUILD_MAX_JARS = 40                # 옛 빌드를 비교하려고 한 실행에서 읽는 jar 수의 상한
 OLD_BUILD_MAX_SECONDS = 60             # 그 jar들을 읽고 받는 데 쓰는 시간의 상한. 받기 전에 확인한다

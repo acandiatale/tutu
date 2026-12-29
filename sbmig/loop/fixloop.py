@@ -438,9 +438,11 @@ SBMIG_JAKARTA_SOURCE = "sbmig-jakarta"               # javax 시절 의존성을
 SBMIG_BUNDLED_SOURCE = "sbmig-bundled"               # 프로젝트에 들어 있는 jar 연결
 SBMIG_PARENT_SOURCE = "sbmig-parent"                 # as-is 사내 부모 버전 맞추기
 SBMIG_FRAMEWORK_GROUP_SOURCE = "sbmig-framework-group"   # 프레임워크 의존성을 공식 groupId로 바꾸기
+SBMIG_FRAMEWORK_ARTIFACT_SOURCE = "sbmig-framework-artifact"   # 없는 패키지가 든 프레임워크 아티팩트 추가
 RESOURCE_FACTS_FILES = 10                             # 리소스 필터링 프롬프트 정보에 이름을 넣는 바이너리 파일 수
 PRE_TRY_SOURCES = frozenset({SBMIG_VERSION_SOURCE, SBMIG_RESOURCES_SOURCE, SBMIG_JAKARTA_SOURCE,
-                             SBMIG_BUNDLED_SOURCE, SBMIG_PARENT_SOURCE, SBMIG_FRAMEWORK_GROUP_SOURCE})
+                             SBMIG_BUNDLED_SOURCE, SBMIG_PARENT_SOURCE, SBMIG_FRAMEWORK_GROUP_SOURCE,
+                             SBMIG_FRAMEWORK_ARTIFACT_SOURCE})
 # BlockedItem.suggestion과 notes에 남기는 근거 문장의 머리말
 JAKARTA_SEARCH_PREFIX = "repository search for a jakarta build of"
 UNMAPPED_PREFIX = "the library behind"                                # 의존성을 찾지 못한 클래스 문장의 머리말
@@ -7128,7 +7130,8 @@ class BuildFixLoop:
 
     def _pre_tries(self) -> tuple[_PreTry, ...]:
         """LLM을 호출하지 않는 사전 시도 목록을 반환한다. 순서대로 보고 처음 맞는 하나만 쓴다.
-        사내 부모 버전 맞추기 -> 프레임워크 groupId -> 누락 버전 -> 리소스 필터링 -> 번들 jar -> jakarta 빌드 순서다.
+        사내 부모 버전 맞추기 -> 프레임워크 groupId -> 누락 버전 -> 리소스 필터링 -> 번들 jar -> jakarta 빌드
+        -> 프레임워크 아티팩트 순서다.
         프레임워크 프로젝트는 자기 부모를 그대로 쓰므로 부모 버전 맞추기가 없다."""
         parent = () if self._reduced_scope() else (
             _PreTry(SBMIG_PARENT_SOURCE, self._parent_targets, self._parent_attempt),)
@@ -7137,7 +7140,9 @@ class BuildFixLoop:
                 _PreTry(SBMIG_VERSION_SOURCE, self._version_targets, self._version_attempt),
                 _PreTry(SBMIG_RESOURCES_SOURCE, self._resources_targets, self._resources_attempt),
                 _PreTry(SBMIG_BUNDLED_SOURCE, self._bundled_targets, self._bundled_attempt),
-                _PreTry(SBMIG_JAKARTA_SOURCE, self._jakarta_targets, self._jakarta_attempt))
+                _PreTry(SBMIG_JAKARTA_SOURCE, self._jakarta_targets, self._jakarta_attempt),
+                _PreTry(SBMIG_FRAMEWORK_ARTIFACT_SOURCE, self._framework_artifact_targets,
+                        self._framework_artifact_attempt))
 
     def _pre_try_for(self, c: ErrorCluster, d: TriageDecision) -> tuple[_PreTry | None, list[str]]:
         """이 케이스에 먼저 실행할 사전 시도와 고칠 pom을 반환한다. 맞는 사전 시도가 없으면 (None, [])을 반환한다.
@@ -7425,6 +7430,88 @@ class BuildFixLoop:
             log.debug("framework group facts for %s unavailable: %s: %s", c.id, type(e).__name__, e)
             return []
 
+    def _framework_artifact_plan(self, c: ErrorCluster) -> list[tuple[str, tuple[str, str, str], str]]:
+        """사전 시도 ``sbmig-framework-artifact``가 추가할 것을 (모듈 pom, 아티팩트 좌표, 패키지) 목록으로 반환한다.
+        - 없는 패키지가 든 프레임워크 아티팩트를 jar의 클래스 이름 목록에서 찾는다
+        - 오류가 난 줄에서 쓰는 클래스가 일부 아티팩트에만 있으면 그 아티팩트만 남긴다
+        - 모듈 pom이 artifactId가 같은 의존성을 이미 선언했거나 이번 실행에서 시도한 것은 뺀다
+        ``upgrade.group_id``나 ``framework.artifacts``를 설정하지 않았으면 빈 목록이다."""
+        if not self._framework_configured():
+            return []
+        files: dict[str, list[str]] = {}
+        for e in c.errors:
+            m = _PACKAGE_MISSING_RE.search(e.message or "") or _PACKAGE_MISSING_RE.search(e.raw or "")
+            if m and not m.group(1).startswith("javax."):
+                files.setdefault(m.group(1), []).append(_norm_path(e.file) if e.file else "")
+        idx = self._family_index() if files else None
+        if idx is None or idx.empty:
+            return []
+        poms = [_norm_path(p) for p in self.ws.pom_files()]
+        eds = self._project_poms()
+        plan: list[tuple[str, tuple[str, str, str], str]] = []
+        for pkg, where in files.items():
+            first: dict[str, tuple[str, str, str]] = {}
+            for gav in idx.holders(pkg):
+                first.setdefault(gav[1], gav)
+            used = {f"{pkg}.{n}" for n in self._names_used_from(c, pkg)}
+            exact = {(g, a) for fq in used for f, g, a, _v in idx.classes_named(fq.rpartition(".")[2]) if f == fq}
+            held = [gav for gav in first.values() if gav[:2] in exact] or list(first.values())
+            for pom in dict.fromkeys(self._bundled_owning_pom(f, poms) for f in where):
+                ed = eds.get(pom)
+                if ed is None:
+                    continue
+                props = _chain_properties(pom, eds)
+                there = {_resolve_props(d.artifact_id or "", props) for d in ed.dependencies()}
+                for g, a, v in held[:FW_FACTS_HOLDERS]:
+                    if a in there or (SBMIG_FRAMEWORK_ARTIFACT_SOURCE, pom, f"{g}:{a}") in self._pre_tried:
+                        continue
+                    if not any(p == pom and x[1] == a for p, x, _k in plan):
+                        plan.append((pom, (g, a, v), pkg))
+        return plan
+
+    def _framework_artifact_targets(self, c: ErrorCluster) -> list[str] | None:
+        """프레임워크 아티팩트를 추가하면 풀릴 수 있는 케이스면 고칠 모듈 pom 목록을, 아니면 None을 반환한다."""
+        return list(dict.fromkeys(p for p, _gav, _k in self._framework_artifact_plan(c))) or None
+
+    def _framework_artifact_attempt(self, pr: PhaseResult, st: _Round, c: ErrorCluster) -> bool:
+        """사전 시도 ``sbmig-framework-artifact``를 실행한다. 적용하면 True, 추가할 것이 없으면 False를 반환한다.
+        없는 패키지가 든 프레임워크 아티팩트를 오류 파일의 모듈 pom에 의존성으로 추가한다.
+        부모 체인이 그 모듈에서 관리하면 버전을 쓰지 않고, 아니면 읽은 jar의 버전을 쓴다.
+        커밋은 ``fix(sbmig-framework-artifact): <cluster id>``다. pom과 아티팩트마다 실행당 한 번만 시도한다.
+
+        Contract: docs/INTERFACES.md "v2.1z-fz"."""
+        plan = self._framework_artifact_plan(c)
+        if not plan:
+            return False
+        rows = [(pom, gav, pkg, bool(self._versions().managed_version(
+            f"{gav[0]}:{gav[1]}", self._coords(self._pom_editor(pom))))) for pom, gav, pkg in plan]
+
+        def apply() -> ScriptRunResult:
+            changed: list[str] = []
+            for pom, (g, a, v), _pkg, managed in rows:
+                ed = self._pom_editor(pom)               # 앞 시도를 되돌렸을 수 있어 pom을 다시 읽는다
+                if ed is None:
+                    raise ValueError(f"{pom} is not readable")
+                ed.add_dependency(GAV(group_id=g, artifact_id=a, version=None if managed else v))
+                if ed.changed:
+                    ed.save()
+                    changed.append(pom)
+            return ScriptRunResult(status="ok", changed_files=list(dict.fromkeys(changed)))
+
+        what = "; ".join(dict.fromkeys(f"{g}:{a} holds package {pkg} (read from its jar at {v})"
+                                       for _p, (g, a, v), pkg, _m in rows))
+        log.info("sbmig 프레임워크 아티팩트 추가 (LLM 0회): %s", what)
+        return self._pre_attempt(
+            pr, st, c, source=SBMIG_FRAMEWORK_ARTIFACT_SOURCE, apply_fn=apply,
+            notes=[f"framework artifact {g}:{a} holds package {pkg} (read from its jar at {v}): added to {pom}, "
+                   + ("version-less" if managed else f"version {v}") for pom, (g, a, v), pkg, managed in rows],
+            keys=[(SBMIG_FRAMEWORK_ARTIFACT_SOURCE, pom, f"{g}:{a}") for pom, (g, a, _v), _k, _m in rows],
+            rationale=f"sbmig-framework-artifact: {what} — no LLM call",
+            analysis="the build lacks package(s) that the framework's own jars hold: "
+                     + ", ".join(dict.fromkeys(pkg for _p, _gav, pkg, _m in rows)),
+            solution="sbmig adds the artifact(s) to the failing module's pom: "
+                     + ", ".join(dict.fromkeys(f"{g}:{a}" for _p, (g, a, _v), _k, _m in rows)) + " — no LLM call")
+
     def _version_targets(self, c: ErrorCluster) -> list[str] | None:
         """LLM 없이 버전을 채우는 사전 시도(``sbmig-version``)를 이 케이스에 쓸 수 있는지 정한다.
         의존성 버전이 빠졌다는 오류면 고칠 pom 목록을 반환한다. 오류에 pom 경로가 없으면 빈 목록이다.
@@ -7704,8 +7791,8 @@ class BuildFixLoop:
                         "the failing module's pom" +
                         (", version-less" if r.managed_version(f"{g}:{a}", module) else f" at version {v}")
                         for g, a, v in held[:FW_FACTS_HOLDERS]]
-            if not idx.covers(pkg) or self._package_in_project(pkg):
-                return None
+            if not self._framework_run() or not idx.covers(pkg) or self._package_in_project(pkg):
+                return None                              # 프레임워크 실행이 아니면 없다고 말하지 않는다
             jars = [f"{a} {v}" for _g, a, v, _n in idx.jars]
             shown = ", ".join(jars[:FW_FACTS_JARS]) + \
                 (f", … (+{len(jars) - FW_FACTS_JARS})" if len(jars) > FW_FACTS_JARS else "")
@@ -7755,17 +7842,30 @@ class BuildFixLoop:
 
     def _family_index(self) -> Any:
         """프레임워크 jar들의 클래스 이름 목록(``FamilyIndex``)을 반환한다. 처음 쓸 때 한 번만 만든다.
-        프레임워크 실행이 아니거나 만들지 못하면 None이다. 그때는 부모 체인의 관리 목록만으로 안내한다."""
+        프레임워크 실행이 아니면 설정에 적은 공식 groupId의 jar만 읽는다(``_configured_candidates``).
+        그 설정도 없거나 만들지 못하면 None이다. 그때는 부모 체인의 관리 목록만으로 안내한다."""
         if "_family_idx" in self.__dict__:
             return self._family_idx
         self._family_idx: Any = None
         try:
-            if self._reduced_scope() and getattr(self.profile, "framework", None) is not None:
+            if self._framework_run() or self._framework_configured():
                 self._mark("reading the class names of the framework's jars")
                 self._family_idx = self._read_family_index()
         except Exception as e:  # noqa: BLE001 - 목록이 없어도 루프는 계속한다
             log.debug("framework classes: no index: %s: %s", type(e).__name__, e)
         return self._family_idx
+
+    def _framework_run(self) -> bool:
+        """분석이 프레임워크 프로젝트로 보고 프레임워크를 그대로 두거나 올리는 실행이면 True를 반환한다."""
+        return self._reduced_scope() and getattr(self.profile, "framework", None) is not None
+
+    def _framework_configured(self) -> bool:
+        """설정에 프레임워크의 공식 groupId(``upgrade.group_id``)와 계열 이름이 모두 있으면 True를 반환한다."""
+        from .upgrade import family_prefixes
+        return bool(self._configured_group() and family_prefixes(self.cfg))
+
+    def _configured_group(self) -> str:
+        return str(getattr(getattr(self.cfg, "upgrade", None), "group_id", "") or "").strip()
 
     def _read_family_index(self) -> Any:
         """``_family_index``의 본문이다. 로컬 저장소의 jar를 먼저 읽고, 없으면 저장소에서 받아 메모리에서 읽는다.
@@ -7778,7 +7878,7 @@ class BuildFixLoop:
             repo = None
         jars: list[tuple[str, str, str, list[str]]] = []
         asks, spent = 0, 0.0
-        for g, a, v in self._family_candidates():
+        for g, a, v in self._family_candidates() if self._framework_run() else self._configured_candidates():
             classes: Optional[list[str]] = None
             if not v:
                 why = "no version known"
@@ -7837,6 +7937,7 @@ class BuildFixLoop:
         core, 프로젝트 pom이 선언한 계열 아티팩트, 부모 체인이 관리하는 계열 아티팩트 순서다.
         버전은 부모 체인이 관리하는 것, 올린 프레임워크 버전, 프로젝트가 선언한 것 순서로 고른다.
         프레임워크를 올린 실행에서는 다른 groupId로 된 아티팩트마다 공식 groupId로 된 것을 그 앞에 넣는다.
+        설정과 로컬 저장소의 공식 groupId 폴더에서 찾은 이름은 맨 뒤에 넣는다.
 
         The company repository holds one artifactId under many group ids: a pair is keyed on `(g, a)`, and the
         framework's own group ids only come FIRST among the managed keys, before the cut at `FW_INDEX_MAX_JARS`."""
@@ -7860,6 +7961,8 @@ class BuildFixLoop:
                 if fw.name_matches(official, a):         # 프로젝트가 직접 만드는 아티팩트는 넣지 않는다
                     both[(official, a)] = None
                 both[(g, a)] = None
+            for a in self._official_names(fw, official):
+                both.setdefault((official, a))
             order = both
         r = self._versions()
         modules = [m.get("managed") or {} for m in (r.after.get("by_module") or {}).values() if isinstance(m, dict)]
@@ -7872,6 +7975,75 @@ class BuildFixLoop:
             out.append((g, a, str(v)))
         if len(order) > FW_INDEX_MAX_JARS:
             log.debug("framework classes: %d more artifact(s) not looked at", len(order) - FW_INDEX_MAX_JARS)
+        return out
+
+    def _official_names(self, fw: Any, official: str) -> list[str]:
+        """설정과 로컬 저장소에서 공식 groupId의 프레임워크 artifactId를 찾아 반환한다.
+        ``framework.artifacts``에 ``*`` 없이 쓴 이름이 먼저다. 그다음은 로컬 저장소의 공식 groupId 폴더에 있는 이름이다."""
+        from sbmig.build.fwindex import local_artifacts
+        fcfg = getattr(self.cfg, "framework", None)
+        names = [p.split(":")[1] if ":" in p else p for p in (fcfg.patterns() if fcfg is not None else [])]
+        out = [a for a in names if a and not any(ch in a for ch in "*?[]") and (official, a) not in fw.own]
+        try:
+            from sbmig.build.mvn import local_repo_path
+            found = local_artifacts(local_repo_path(self.cfg), official)
+        except Exception as e:  # noqa: BLE001 - 로컬 저장소를 모르면 설정의 이름만 쓴다
+            log.debug("framework classes: no local repository: %s", type(e).__name__)
+            found = []
+        out += [a for a in found if fw.name_matches(official, a)][:FW_INDEX_MAX_JARS]
+        return list(dict.fromkeys(out))
+
+    def _configured_candidates(self) -> list[tuple[str, str, str]]:
+        """프레임워크 실행이 아닐 때 클래스 이름을 읽을 아티팩트를 (groupId, artifactId, 버전)으로 반환한다.
+        groupId는 설정한 공식 groupId 하나만 쓴다. 이름은 설정, 부모 체인의 관리 목록, 프로젝트 pom의 선언,
+        로컬 저장소의 폴더에서 계열 이름만 모은다.
+        버전은 부모 체인이 관리하는 것, 올릴 대상 버전, 로컬 저장소에 있는 최신 버전 순서로 고른다. 없으면 뺀다.
+
+        Contract: docs/INTERFACES.md "v2.1z-fz". Used for a full run and a converted one."""
+        from sbmig.build.fwindex import local_versions
+        from sbmig.build.repo_versions import is_prerelease, parse_version
+        from sbmig.fwupgrade import modules as fwm
+
+        from .upgrade import configured_target, family_prefixes, rules_overlay
+        official, fcfg = self._configured_group(), self.cfg.framework
+        declared: list[str] = []
+        own: frozenset[tuple[str, str]] = frozenset()
+        try:
+            from sbmig.fwupgrade.rules import load_rules
+            rules = load_rules(str(fcfg.display_name() or "") or "framework",
+                               rules_overlay(self.cfg, getattr(self.ws, "ignored_dirs", ()) or ()))
+            tree = fwm.read_tree(self.ws.root, rules)
+            own = fwm.own_artifacts(tree)
+            declared = [tree.resolve(rel, fwm.text(el, "artifactId")) for rel in sorted(tree.poms)
+                        for el, _managed in fwm.dependency_elements(tree.poms[rel].root)
+                        if (fwm.text(el, "type") or "jar") == "jar"]
+        except Exception as e:  # noqa: BLE001 - pom을 읽지 못하면 다른 곳에서 찾은 이름만 쓴다
+            log.debug("framework classes: the poms were not read: %s: %s", type(e).__name__, e)
+        fw = fwm.Framework(group_id=official, core_match=fcfg.matches, prefixes=tuple(family_prefixes(self.cfg)),
+                           own=own, official=official)
+        managed = sorted(k.split(":")[1] for k in self._managed_keys() if ":" in k)
+        named = self._official_names(fw, official)
+        names = [*named, *(a for a in [*managed, *declared] if fw.name_matches(official, a))]
+        names = list(dict.fromkeys(names))[:FW_INDEX_MAX_JARS]
+        r = self._versions()
+        modules = [m.get("managed") or {} for m in (r.after.get("by_module") or {}).values() if isinstance(m, dict)]
+        core = next((a for a in names if a.lower().endswith("-core")), names[0] if names else "")
+        target = configured_target(self.cfg, self._repository, core)
+        floor = str(getattr(self.cfg.upgrade, "min_version", "") or "").strip()
+        repo: Optional[Path] = None
+        if not target:
+            from sbmig.build.mvn import local_repo_path
+            repo = local_repo_path(self.cfg)
+        out: list[tuple[str, str, str]] = []
+        for a in names:
+            key = f"{official}:{a}"
+            v = r.managed_version(key) or next((m[key] for m in modules if m.get(key)), None) or target
+            if not v and repo is not None:
+                local = [x for x in local_versions(repo, official, a) if not is_prerelease(x)
+                         and (not floor or parse_version(x) >= parse_version(floor))]
+                v = max(local, key=parse_version, default="")
+            if v:
+                out.append((official, a, str(v)))
         return out
 
     def _family_framework(self) -> tuple[Any, dict[tuple[str, str], str]]:

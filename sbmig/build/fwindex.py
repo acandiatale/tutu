@@ -46,6 +46,28 @@ def local_jar(repo: Path, group_id: str, artifact_id: str, version: str) -> tupl
     return path, "file" if stat.S_ISREG(mode) else "other"
 
 
+def _folders(path: Path) -> list[str]:
+    """폴더 바로 아래에 있는 실제 폴더의 이름을 정렬해서 반환한다. 링크는 뺀다. 읽지 못하면 빈 목록이다."""
+    try:
+        with os.scandir(path) as it:
+            return sorted(e.name for e in it if e.is_dir(follow_symlinks=False) and _COORD_RE.fullmatch(e.name))
+    except OSError:
+        return []
+
+
+def local_artifacts(repo: Path, group_id: str) -> list[str]:
+    """로컬 Maven 저장소의 groupId 폴더 바로 아래에 있는 폴더 이름을 반환한다. artifactId의 후보다."""
+    return _folders(repo.joinpath(*group_id.split("."))) if _COORD_RE.fullmatch(group_id or "") else []
+
+
+def local_versions(repo: Path, group_id: str, artifact_id: str) -> list[str]:
+    """로컬 Maven 저장소에 jar가 있는 버전만 반환한다. 순서는 이름순이고 버전의 높고 낮음과 다르다."""
+    if not safe_coordinates(group_id, artifact_id, "0"):
+        return []
+    base = repo.joinpath(*group_id.split("."), artifact_id)
+    return [v for v in _folders(base) if local_jar(repo, group_id, artifact_id, v)[1] == "file"]
+
+
 def jar_classes(source: Path | bytes) -> list[str] | None:
     """jar에 든 최상위 클래스의 전체 이름 목록을 반환한다. jar의 파일 이름 목록만 읽고 내용은 풀지 않는다.
     중첩 클래스, ``META-INF`` 아래의 파일, 자바 이름이 아닌 항목은 뺀다.
