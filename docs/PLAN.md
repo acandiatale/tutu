@@ -3524,7 +3524,8 @@ Contract: docs/INTERFACES.md "v2.1z-ga".
 | The jar file stays; the hand-over names it and asks the owners to remove it | done |
 | A replaced jar is not wired again in the run, and the LLM is told not to re-add it | done |
 | The LLM is told that the version of a system-scope declaration changes nothing | done |
-| A declaration whose coordinates share no word with the class's package; a jar given by compiler arguments or a plugin | not done, stated as limits |
+| A declaration whose coordinates share no word with the class's package is found by the class inside its jar file | done |
+| Two jar files that hold the class; a jar given by compiler arguments or a plugin | not done, stated as limits |
 | Real Maven, a real LLM, the company's project and repository | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gb".

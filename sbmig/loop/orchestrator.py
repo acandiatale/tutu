@@ -9516,6 +9516,9 @@ class Orchestrator:
                 if f not in report.flags:
                     report.flags.append(f)
             report.manual_followups += [f for f in self.loop.followups if f not in report.manual_followups]
+            keep = getattr(self.loop, "without_replaced_wiring", None)
+            if callable(keep):                   # 저장소 의존성으로 바꾼 jar를 올리라는 줄은 뺀다
+                report.manual_followups[:] = keep(report.manual_followups)
         self._classify_bundled_jars(report)      # 보고서용으로 관리되는 g:a의 동봉 jar에 superseded를 붙인다
         # 호출 상한(loop.max_llm_calls > 0)에 닿았거나, -1(플릿 전체 예산 소진)인데 LLM이 필요한 케이스가 있었다
         # 마무리 단계가 마지막 남은 호출을 썼으면 그 단계 전에는 다 쓰지 않았다. 그 실행에는 플래그를 붙이지 않는다

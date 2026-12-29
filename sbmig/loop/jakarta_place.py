@@ -128,6 +128,52 @@ def digest(root: Path, rel: str) -> str:
         return ""
 
 
+def _jar_entries(root: Path, rel: str) -> frozenset[str] | None:
+    """프로젝트 안 jar의 엔트리 이름을 반환한다. 읽지 못했거나 크기 상한을 넘으면 None이다.
+    경로에 심볼릭 링크가 있으면 열지 않는다. 링크가 프로젝트 밖의 파일을 가리킬 수 있기 때문이다."""
+    from sbmig.analyze.packaged import Caps, _open_zip
+    from sbmig.build.class_provider import MAX_JAR_BYTES
+    try:
+        at = root
+        for part in Path(rel).parts:
+            at = at / part
+            if part == ".." or at.is_symlink():
+                return None
+        if not at.is_file() or at.stat().st_size > MAX_JAR_BYTES:
+            return None
+        with at.open("rb") as fp:
+            zf = _open_zip(fp, at.stat().st_size, Caps(archive_bytes=MAX_JAR_BYTES), at.name)
+            try:
+                return frozenset(i.filename for i in zf.infolist())
+            finally:
+                zf.close()
+    except Exception as e:  # noqa: BLE001 - 깨진 jar는 읽지 못한 것으로 둔다
+        log.debug("system jar %s not readable: %s: %s", rel, type(e).__name__, e)
+        return None
+
+
+def system_owner(loop: BuildFixLoop, classes: list[str]) -> tuple[SystemJar | None, str, list[str]]:
+    """클래스가 실제로 들어 있는 jar 파일을 읽는 system 선언을 찾는다. 앞의 클래스부터 본다.
+    (선언, 찾은 클래스, 그 클래스가 든 파일들)을 반환한다. 파일이 둘 이상이면 어느 것인지 알 수 없어 선언은 None이다.
+    jar는 실행에서 한 번만 읽는다. 프로젝트 밖의 파일은 보지 않는다."""
+    from sbmig.build.class_provider import class_entries, is_api_class
+    names = [c for c in dict.fromkeys(classes) if c and not is_api_class(c)]
+    decls = [s for s in system_jars(loop) if s.inside] if names else []
+    cache: dict[str, frozenset[str] | None] = loop.__dict__.setdefault("_system_entries", {})
+    root = Path(loop.ws.root)
+    for s in decls:
+        if s.path not in cache:
+            cache[s.path] = _jar_entries(root, s.path)
+    for cls in names:
+        entries = class_entries(cls)
+        hits = [s for s in decls if any(e in (cache[s.path] or ()) for e in entries)]
+        if hits:
+            files = list(dict.fromkeys(s.path for s in hits))
+            one = len(files) == 1 and len({s.key for s in hits}) == 1
+            return hits[0] if one else None, cls, files
+    return None, "", []
+
+
 def declared_as(loop: BuildFixLoop, lib: GAV, deps: list[tuple[str, GAV]]) -> dict[str, str]:
     """라이브러리를 선언한 pom과 그 pom에 쓰인 g:a를 반환한다. 보통은 라이브러리의 g:a 그대로다.
     어느 pom에도 그 g:a가 없으면 라이브러리의 jar 파일을 읽는 system 선언을 찾는다. 임시 좌표로 선언된 jar다.

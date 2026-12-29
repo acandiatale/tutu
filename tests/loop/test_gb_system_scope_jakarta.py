@@ -16,7 +16,7 @@ from sbmig.loop import jakarta_place
 from sbmig.loop.fixloop import SBMIG_JAKARTA_SOURCE
 from sbmig.report.i18n import tr_line
 from sbmig.restructure.pom_editor import PomEditor
-from sbmig.restructure.system_jars import wire_bundled_jar
+from sbmig.restructure.system_jars import bundled_jar_followup, wire_bundled_jar
 
 from .fakes import FakeFixer, bad_build, journal_events, make_profile, ok_build
 from .test_jakarta_place import dep, pom
@@ -230,3 +230,80 @@ def test_two_modules_reading_one_file_are_both_changed(cfg, tmp_path):
     for p in ("pom.xml", "boot/pom.xml"):
         assert [(g.key, g.version, g.scope) for g in PomEditor(ws.abs(p)).dependencies()] == [(NEW, "2.0.0", None)]
     assert any(s.startswith(f"fix({SBMIG_JAKARTA_SOURCE})") for s in subjects(ws))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# a declaration whose coordinates say nothing about the class: found by the class inside the file
+# ---------------------------------------------------------------------------------------------------------------------
+FAR = dep("com.example.vendor9:zz", "1", "<scope>system</scope><systemPath>${project.basedir}/" + JAR + "</systemPath>")
+
+
+OTHER = "net.vendorfoo.Klass"
+
+
+def test_the_class_in_the_file_maps_a_declaration_with_unrelated_coordinates(cfg, tmp_path, monkeypatch):
+    """End to end: no word of the package is in the declared g:a; the jar holds the class, so the swap runs."""
+    monkeypatch.setitem(globals(), "CLS", OTHER)
+    ws = workspace(tmp_path, pom(deps=FAR.replace("<artifactId>zz<", "<artifactId>ex-sso-client<")))
+    loop, fixer, pr = run(cfg, ws)
+    assert pr.ok and fixer.script_calls == [] and pr.attempts[0].source == SBMIG_JAKARTA_SOURCE
+    assert dep(NEW, "2.0.0") in ws.read("pom.xml") and len(moved(loop)) == 1
+    [m] = [e for e in journal_events(ws) if e["event"] == "library_mapped"]
+    assert m["how"] == f"system jar {JAR}" and m["owner_class"] == OTHER
+
+
+def test_two_files_with_the_class_are_not_mapped_and_the_journal_says_so(cfg, tmp_path, monkeypatch):
+    two = f"{LIB}/copy.jar"
+    monkeypatch.setitem(globals(), "CLS", OTHER)
+    ws = workspace(tmp_path, pom(deps=FAR + FAR.replace("zz<", "yy<").replace(JAR, two)))
+    ws.abs(two).write_bytes(jar_with(OTHER, "net.vendorfoo.More"))
+    loop, _fixer, pr = run(cfg, ws, rounds=2)
+    assert not pr.ok and not any(a.source == SBMIG_JAKARTA_SOURCE for a in pr.attempts)
+    um = [e for e in journal_events(ws) if e["event"] == "library_unmapped"]
+    assert um and um[0]["system_jars"] == [JAR, two]
+
+
+def test_only_files_inside_the_project_are_read_and_each_once(cfg, tmp_path, monkeypatch):
+    outside = tmp_path / "outside.jar"
+    outside.write_bytes(jar_with(OTHER))
+    link = f"{LIB}/link.jar"
+    deps = "".join(FAR.replace("zz<", f"{a}<").replace("${project.basedir}/" + JAR, p) for a, p in
+                   [("aa", str(outside)), ("bb", "${project.basedir}/../../outside.jar"), ("cc", "${project.basedir}/" + link),
+                    ("dd", "${project.basedir}/" + JAR)])
+    ws = workspace(tmp_path, pom(deps=deps))
+    ws.abs(link).symlink_to(outside)
+    read: list[str] = []
+    real = jakarta_place._jar_entries
+    monkeypatch.setattr(jakarta_place, "_jar_entries", lambda root, rel: read.append(rel) or real(root, rel))
+    loop = make_loop(cfg, ws, build(), locator=InTree(), lookup=Lookup())
+    for _ in range(2):
+        assert loop._system_library([OTHER], loop._declared_dependencies()) == (None, "", "", [])
+    assert read == [link, JAR]                                      # the link is refused, the project's jar read once
+    # over the size cap the other jar readers use: not opened
+    monkeypatch.setattr("sbmig.build.class_provider.MAX_JAR_BYTES", 10)
+    assert real(ws.root, JAR) is None
+
+
+def test_a_case_the_names_already_map_reads_no_file(cfg, tmp_path, monkeypatch):
+    monkeypatch.setattr(jakarta_place, "_jar_entries", lambda root, rel: pytest.fail("a jar was read"))
+    ws = workspace(tmp_path, pom(deps=system()))
+    _loop, _fixer, pr = run(cfg, ws)
+    assert pr.ok
+    [m] = [e for e in journal_events(ws) if e["event"] == "library_mapped"]
+    assert m["how"] == "package tokens / local jar"
+
+
+def test_the_publish_line_of_a_replaced_jar_goes_and_every_other_line_stays(cfg, tmp_path):
+    ws = workspace(tmp_path, pom())
+    jar = JarCoordinate(path=JAR, provides=[CLS.rsplit(".", 1)[0]])
+    line = bundled_jar_followup(wire_bundled_jar(ws, cfg, module_pom="pom.xml", jar=jar, repository_has=False))
+    ws._git("add", "-A")
+    ws._git("commit", "-qm", "wire")
+    assert "publish the jar to Nexus" in line
+    others = [line.replace("ex-sso-client-1.0.0.jar", "else-1.0.jar"), line.replace("`pom.xml`", "`b/pom.xml`"), "x"]
+    prof = make_profile()
+    prof.bundled_jars = [jar]
+    loop, _fixer, pr = run(cfg, ws, profile=prof, fixed=lambda t: False)
+    assert not pr.ok and loop.without_replaced_wiring([line, *others]) == [line, *others]     # rolled back: still wired
+    loop, _fixer, pr = run(cfg, ws, profile=prof)
+    assert pr.ok and loop.without_replaced_wiring([line, *others, f"⚠ {line}"]) == others

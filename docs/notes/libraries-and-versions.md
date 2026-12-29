@@ -345,5 +345,6 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   name; (2) the file is never deleted or moved, so the hand-over names every copy of it; (3) a line or a fact about a swap
   is made from the poms as they are now, because a swap can be rolled back.
 - The form of the user's pom was not known when this was written; system scope was the most likely one.
-- Known: the locator gives no coordinates for a jar inside the project, so a declaration whose made-up coordinates share
-  no word with the class's package stays unmapped.
+- The locator gives no coordinates for a jar inside the project, and made-up coordinates may share no word with the
+  class's package. Then the class itself is looked for in the files those declarations read; two files with the class =
+  not mapped, never a guess.

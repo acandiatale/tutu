@@ -4640,8 +4640,24 @@ class BuildFixLoop:
                     continue
         return None
 
+    def _system_library(self, classes: list[Optional[str]], deps: list[tuple[str, GAV]]
+                        ) -> tuple[Optional[GAV], str, str, list[str]]:
+        """이름으로 찾지 못한 클래스를 system 선언이 읽는 jar 파일 안에서 찾는다. 예외를 던지지 않는다.
+        (선언된 의존성, 클래스, 찾은 방법, 후보 파일들)을 반환한다. 후보 파일은 여럿이라 고르지 못했을 때만 채운다."""
+        try:
+            from .jakarta_place import system_owner
+            hit, cls, files = system_owner(self, [x for x in classes if x])
+            if hit is None:
+                return None, "", "", files
+            g = next((g for p, g in deps if p == hit.pom and g.key == hit.key), None)
+            return g, cls, f"system jar {hit.path}", []
+        except Exception as e:  # noqa: BLE001 - 라이브러리 찾기는 보조 정보다. 실패해도 루프는 계속한다
+            log.debug("system jar lookup failed: %s: %s", type(e).__name__, e)
+            return None, "", "", []
+
     def _javax_libraries(self, c: ErrorCluster) -> list[GAV]:
         """javax 케이스와 관련된 라이브러리를 classpath 없이 ``_owner_dependency``로 찾는다. 결과는 클러스터별로 캐시한다.
+        그래도 없으면 system 선언이 읽는 jar 파일에 그 클래스가 있는지 본다(``_system_library``).
         찾지 못하면 저널 ``library_unmapped``를 남긴다. 프롬프트에 저장소 줄이 없는 이유를 저널에서 알 수 있다."""
         if c.id in self._javax_owner_libs:
             return self._javax_owner_libs[c.id]
@@ -4666,14 +4682,19 @@ class BuildFixLoop:
                 if g is not None:
                     owner = other
                     self._javax_owner[c.id] = owner
+            how, several = "package tokens / local jar", []
+            if g is None:
+                g, cls, how, several = self._system_library([owner, *(getattr(cand, "owner_classes", None) or [])], deps)
+                if g is not None:
+                    owner = self._javax_owner[c.id] = cls
             if g is not None:
                 out.append(g)
                 self.ws.journal({"event": "library_mapped", "case": c.case_id or c.id, "owner_class": owner,
-                                 "key": g.key, "version": g.version, "how": "package tokens / local jar"})
+                                 "key": g.key, "version": g.version, "how": how})
                 log.info("javax 라이브러리 귀속(폴백): %s → %s", owner, g.coordinates)
             else:
                 self.ws.journal({"event": "library_unmapped", "case": c.case_id or c.id, "owner_class": owner,
-                                 "declared": len(deps)})
+                                 "declared": len(deps), **({"system_jars": several} if several else {})})
                 log.info("javax 라이브러리 귀속 실패: %s 를 선언된 의존성 %d개와 맞추지 못함 (classpath · 패키지 토큰 · 로컬 jar)",
                          owner or "?", len(deps))
         self._javax_owner_libs[c.id] = out
@@ -5434,6 +5455,17 @@ class BuildFixLoop:
         for line in lines:
             self._followup(line)
         self._system_lines = tuple(lines)
+
+    def without_replaced_wiring(self, lines: list[str]) -> list[str]:
+        """저장소 의존성으로 바꾼 jar를 Nexus에 올리라는 인수인계 줄을 뺀 목록을 반환한다. 빌드가 더는 쓰지 않는 jar다.
+        재구성이나 수정 루프가 jar를 연결할 때 쓴 줄(``bundled_jar_followup``)이 대상이다."""
+        try:
+            done = [(f"bundled jar `{PurePosixPath(w['path']).name}` (",
+                     f" wired into `{w['pom']}` as a system dependency `{w['old']}:") for w in self._system_swapped()]
+        except Exception as e:  # noqa: BLE001 - 보고서를 만드는 길이다. 읽지 못하면 줄을 그대로 둔다
+            log.debug("replaced wiring not read: %s: %s", type(e).__name__, e)
+            return list(lines)
+        return [x for x in lines if not any(a in x and b in x for a, b in done)]
 
     def _system_jar_facts(self, c: ErrorCluster, libs: list[GAV]) -> list[str]:
         """jar 파일을 읽는 system 선언에 대해 프롬프트에 알리는 줄을 만든다. 예외를 던지지 않는다.

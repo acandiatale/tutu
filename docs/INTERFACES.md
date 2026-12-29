@@ -17908,6 +17908,14 @@ declares that `g:a`, by the file: the system-scope declaration whose resolved `s
 `<module>/lib/<file name>`). Never by a similar name. A declaration whose own or found `g:a` is a framework artifact or a
 configured in-house artifact is not swapped.
 
+**Mapping the class to the declaration** (`_javax_libraries`, `_system_library`, `jakarta_place.system_owner`). The locator
+gives no coordinates for a jar inside the project. When neither the words of the class's package nor a jar of the local
+repository name a declared dependency, the files the system-scope declarations read are opened, and the declaration whose
+file holds the owner class is the library: journal `library_mapped` with `how: system jar <path>`. Read are only files at a
+resolved `systemPath` inside the project, with no symbolic link in the path, up to `class_provider.MAX_JAR_BYTES`, each once
+per run. When several files hold the class nothing is mapped, and `library_unmapped` lists them in `system_jars`. A case the
+words already map opens no file.
+
 **The edit** (`plan_item`, `apply_item`). New `g:a` and version by the place rules of v2.1z-fd, the build's classifier when
 it has one; `<scope>`, `<systemPath>`, the file's `<classifier>` and the comment `wire_bundled_jar` wrote before the
 declaration are removed. Such a declaration is planned also when its version already names the build. Every pom that
@@ -17920,7 +17928,8 @@ declares the library is changed. The item carries `system` (`SystemJar`: pom, ke
 no longer on the build path: `<pom>` takes `<g:a:v>` from the repository instead of the javax-era file. The file is still in
 the tree, and when the build packages its folder, two builds of one library ship together: remove the file`. It names every
 jar of the tree with the same content, because the wired copy under `lib/` leaves the original where it was. The line of a
-swap that was rolled back is taken out again.
+swap that was rolled back is taken out again. The line written when sbmig wired that jar ("publish the jar to Nexus …", by the
+restructure or the loop) is left out of the final report (`without_replaced_wiring`, called in `_finalize`).
 
 **After a swap** `_bundled_wireable` leaves the file out, so `sbmig-bundled` does not wire it again in the run, and the
 prompt says not to re-add the old jar (`_system_jar_facts`).
@@ -17932,10 +17941,9 @@ repository build. The last part is left out for a configured in-house artifact; 
 **Limits.**
 - Only `<scope>system</scope>` declarations in `<dependencies>` and `<dependencyManagement>` of the project's own poms, not
   those inside a `<profile>`. A jar that reaches the compiler another way (compiler arguments, a plugin) is not covered.
-- A library is matched to its declaration as before: by words the class's package shares with the declared `g:a`, by a jar
-  in the local repository, or by a bundled jar. A system-scope declaration whose coordinates share no word with the package
-  stays unmapped (`library_unmapped`): no swap and no fact.
+- The class evidence below serves a case whose error text names a javax type. A generated registration whose error names
+  none (v2.1z-ff) still looks at declared, bundled and classpath jars only.
+- Two system-scope files that hold the class, or one file declared under two `g:a`, stay unmapped.
 - The old file stays in the tree and in whatever the build packages from its folder. No pom edit for packaging.
-- A hand-over line written when the jar was wired ("publish the jar to Nexus …") is not taken out.
 - `includeSystemScope` stays on the Spring Boot plugin.
 - Not verified with the company's project, its repository or a real LLM.
