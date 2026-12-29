@@ -419,6 +419,8 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     # the abort reason of a refusal that rests on a jar of the tree, and a version Maven resolved
     jar = ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "bundled", "web/WEB-INF/lib/example-fw-core-1.0.0.jar")
     lines.append(ffl.abort_reason(ffl.judge([jar], "2", "analysis"), "Example"))
+    team = ffl.FloorItem("com.example.team:example-fw-core", "1.0", ffl.OTHER_GROUP, "web/pom.xml")
+    lines.append(ffl.abort_reason(ffl.judge([team], "4", "analysis"), "Example"))
     resolved = ffl.FloorItem("com.example.fw:example-fw-core", "1.0.0", "direct", "pom.xml", maven=True)
     lines.append(ffl.refusal_followup(ffl.judge([resolved], "2", "analysis"), "Example"))
 
@@ -899,6 +901,8 @@ LEFT_OUT = {("^source encoding written: ", "p"),
             ("^(?P<n>\\d+) JSP\\(s\\) under /WEB-INF/ keep", "rest"),
             # the framework floor's abort reason: the requester's Korean names the version, not where it was read
             ("^the project uses the (?P<name>", "where"),
+            # the same reason that names the artifact: the word before the pom's path becomes Korean
+            ("^the project uses (?P<art>", "where"),
             # "in-house" (no framework name) becomes 사내: the abort reasons of tests/report/test_abort_reasons_ko.py
             # (taken into handover_lines) hold one such reason
             ("^the project uses the (?P<name>", "name")}

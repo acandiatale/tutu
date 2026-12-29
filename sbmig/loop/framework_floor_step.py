@@ -8,7 +8,7 @@ intake answer; every other run of flow `full` is judged at analysis. The answer 
 written once (journal `framework_floor`, one log line); the report side (flag, lines) is applied again when the
 analysis runs a second time on a report restored to its state before the first analysis. With
 `framework.min_supported_version` empty or `framework.artifacts` empty nothing here writes anything.
-Contract: docs/INTERFACES.md "v2.1z-dn".
+Contract: docs/INTERFACES.md "v2.1z-dn", "v2.1z-gd".
 """
 from __future__ import annotations
 
@@ -81,6 +81,7 @@ def check_intake(orch: Any, report: Any) -> bool:
         asked = _intake_capture_judge(orch, floor_value(orch))
         if asked is not None:
             res = asked
+    res = _widen(orch, res)
     orch._fw_floor_intake = res
     if res.result != "below":
         return False
@@ -120,6 +121,36 @@ def _intake_capture_judge(orch: Any, floor: str) -> ff.FloorResult | None:
     return res
 
 
+def _widen(orch: Any, res: ff.FloorResult, poms: list[Any] | None = None,
+           capture: dict | None = None) -> ff.FloorResult:
+    """설정한 아티팩트만으로 답이 없으면 넓은 근거를 더해 다시 판단한다. 답이 있으면 그대로 반환한다.
+    - 같은 이름을 다른 groupId로 선언한 것을 먼저 더한다
+    - 그래도 항목이 하나도 없고 업그레이드할 실행이면 업그레이드가 올릴 선언으로 판단한다
+    예외를 던지지 않는다. 넓은 근거를 읽지 못하면 받은 답을 그대로 쓴다.
+
+    `poms` None = intake: the poms are read here, and the floor's own capture when the answer came from it."""
+    if not ff.undecided(res):
+        return res
+    try:
+        if poms is None:
+            from sbmig.analyze.pom_parser import parse_poms
+            from sbmig.build.effective import load_effective
+            poms = parse_poms(orch.ws)[0]
+            capture = load_effective(orch.ws, FLOOR_CAPTURE_FILE) if res.capture else None
+        more = ff.other_group_items(orch.ws, orch.cfg, poms, capture)
+        pending = getattr(orch, "_upgrade_pending", None)
+        if not more and not res.items and pending is not None:
+            more = ff.upgrade_family_items(orch.ws, orch.cfg, poms, capture, pending.rules, pending.core_match)
+    except Exception as e:  # noqa: BLE001 - 판단하지 못하면 거절하지 않는다
+        log.warning("framework floor: the wider evidence was not read: %s", type(e).__name__)
+        return res
+    if not more:
+        return res
+    wide = ff.judge([*res.items, *more], res.floor, res.checked)
+    wide.capture = res.capture
+    return wide
+
+
 def after_convert(orch: Any, report: Any, ok: bool = True) -> None:
     """전환이 트리를 바꿨거나 전환 단계에서 실행이 끝났으면 접수의 답을 최종 답으로 기록한다.
     트리를 바꾸지 않고 계속하는 실행은 분석이 다시 판단한다."""
@@ -142,7 +173,8 @@ def check_analysis(orch: Any, report: Any, profile: Any, use: Any) -> bool:
     """분석기가 찾은 프레임워크 근거(``use``)로 판단한다. 거절하면 True를 반환한다. 예외를 던지지 않는다.
     업그레이드가 근거를 채우기 전에, 실행을 프레임워크 실행으로 표시하기 전에 호출한다.
     - 전환이 트리를 바꾼 실행은 판단하지 않는다
-    - 항목이 없는데 업그레이드할 실행이면 버전을 모르는 것(unknown)으로 본다
+    - 설정한 아티팩트만으로 답이 없으면 넓은 근거를 더 본다(``_widen``)
+    - 그래도 항목이 없는데 업그레이드할 실행이면 버전을 모르는 것(unknown)으로 본다
     - 분석을 두 번 해도 답과 기록은 한 번이다
 
     Items are the analyzer's evidence (the transitive lookup included); `direct` only from the poms of the build
@@ -169,7 +201,7 @@ def check_analysis(orch: Any, report: Any, profile: Any, use: Any) -> bool:
         except Exception as e:  # noqa: BLE001 - 판단하지 못하면 거절하지 않는다
             log.warning("framework floor at analysis skipped: %s", type(e).__name__)
             return False
-        res = ff.judge(items, floor, "analysis")
+        res = _widen(orch, ff.judge(items, floor, "analysis"), poms, capture)
         if res.result == "not-found" and orch.upgrade_planned:
             res.result = "unknown"                # 업그레이드할 실행인데 판단할 버전이 없다
         orch._fw_floor_analysis = res

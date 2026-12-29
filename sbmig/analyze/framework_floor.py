@@ -5,16 +5,19 @@ The setting is `framework.min_supported_version` (a company value; empty = no ch
 for "lower": the leading numeric dot-separated components, as many as the floor names, compared as numbers; a
 qualifier never makes a version lower. It deliberately does not use `sbmig.plan.versions.parse_version` (Maven's
 qualifier ordering would call `4.0.0-SNAPSHOT` lower than `4`). `judge` takes the items of one moment (intake for
-mode `convert`, analysis otherwise) and the LOWEST readable version decides. Only artifacts the patterns of
-`framework.artifacts` accept are items (never the framework's whole group), and an artifact a pom of the tree
-builds is never one. Contract: docs/INTERFACES.md "v2.1z-dn".
+mode `convert`, analysis otherwise) and the LOWEST readable version decides. The artifacts the patterns of
+`framework.artifacts` accept are the items (never the framework's whole group), and an artifact a pom of the tree
+builds is never one. Only when those give no answer (`undecided`) are two wider readings taken: the same artifact
+name under another group id (`other_group_items`), and, with no item at all, the declarations a planned upgrade
+raises (`upgrade_family_items`). Contract: docs/INTERFACES.md "v2.1z-dn", "v2.1z-gd".
 """
 from __future__ import annotations
 
+import fnmatch
 import logging
 import posixpath
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -28,6 +31,10 @@ SETTING = "framework.min_supported_version"
 LINE_ITEMS = 5                                 # 인수인계 줄에 적는 항목 수
 JOURNAL_ITEMS = 20                             # 저널에 적는 항목 수
 IN_HOUSE = "in-house"                          # 프레임워크 이름을 모를 때 영어 문장에 쓰는 말
+OTHER_GROUP = "direct-other-group"             # 설정한 아티팩트를 다른 groupId로 선언한 항목
+UPGRADE_FAMILY = "upgrade-family"              # 업그레이드가 올릴 계열 아티팩트의 선언
+UPGRADE_PARENT = "upgrade-family-parent"       # 업그레이드가 올릴 계열 부모 pom
+_WIDER = (OTHER_GROUP, UPGRADE_FAMILY, UPGRADE_PARENT)
 
 _MAX_LEN = 64
 _MAX_DIGITS = 9
@@ -93,9 +100,11 @@ class FloorItem:
     def place(self) -> str:
         """어디서 찾았는지를 ``<출처>: <위치>`` 꼴로 반환한다. 부모에서 온 항목은 ``parent of <위치>``다.
         부모에서 온 항목의 위치는 그것을 물려받은 pom이다."""
-        if self.source == "parent":
+        if self.source in ("parent", UPGRADE_PARENT):
             return f"parent of {self.where}"
-        return f"{self.source}: {self.where}" + (", resolved by Maven" if self.maven else "")
+        # 넓게 찾은 선언도 pom의 직접 선언이다. 어떻게 찾았는지는 저널의 source에만 남긴다
+        source = "direct" if self.source in _WIDER else self.source
+        return f"{source}: {self.where}" + (", resolved by Maven" if self.maven else "")
 
     def text(self) -> str:
         """인수인계 줄에 쓰는 ``<g:a> <버전> (<찾은 곳>)`` 꼴의 문자열을 반환한다."""
@@ -237,20 +246,118 @@ def analysis_items(use: Any, cfg: Any, poms: Iterable[Any], capture: dict | None
             continue
         if e.source == "direct" and facts is not None and (e.where, e.artifact) in facts.test_only:
             continue
-        version, why, maven, written = e.version, "", False, None
+        module = _module_of(e, paths, poms, in_build)
         if e.source == "direct":
-            resolved = _capture_version(capture, key_of.get(e.where), e.artifact, e.where)
-            if resolved:
-                version = resolved
-                # Maven이 정한 버전이 선언에 쓰인 글과 다르면 그렇게 적는다
-                if facts is not None and (e.where, e.artifact) in facts.own_text:
-                    own = facts.own_text[(e.where, e.artifact)]
-                    maven = own is None or own.strip() != resolved
-            elif facts is not None:
-                why = facts.doubts.get((e.where, e.artifact), "")
-                written = facts.written.get((e.where, e.artifact))
-        out.append(_unread(FloorItem(artifact=e.artifact, version=version, source=e.source, where=e.where, why=why,
-                                     module=_module_of(e, paths, poms, in_build), maven=maven, written=written)))
+            out.append(_declared(e.source, e.artifact, e.version, e.where, module, key_of.get(e.where), capture, facts))
+        else:
+            out.append(_unread(FloorItem(artifact=e.artifact, version=e.version, source=e.source, where=e.where,
+                                         module=module)))
+    return out
+
+
+def _declared(source: str, artifact: str, text_version: str | None, where: str, module: str, module_key: str | None,
+              capture: dict | None, facts: TextFacts | None) -> FloorItem:
+    """pom의 선언 하나를 판단 항목으로 만든다. 캡처에 Maven이 정한 버전이 있으면 그 값을, 없으면 pom을 읽은 값을 쓴다.
+    pom을 읽은 값은 profile이나 ``.mvn/maven.config``가 바꿀 수 있으면 읽지 못한 것으로 둔다."""
+    version, why, maven, written = text_version, "", False, None
+    resolved = _capture_version(capture, module_key, artifact, where)
+    if resolved:
+        version = resolved
+        # Maven이 정한 버전이 선언에 쓰인 글과 다르면 그렇게 적는다
+        if facts is not None and (where, artifact) in facts.own_text:
+            text = facts.own_text[(where, artifact)]
+            maven = text is None or text.strip() != resolved
+    elif facts is not None:
+        why = facts.doubts.get((where, artifact), "")
+        written = facts.written.get((where, artifact))
+    return _unread(FloorItem(artifact=artifact, version=version, source=source, where=where, why=why, module=module,
+                             maven=maven, written=written))
+
+
+# ------------------------------------------------------------------ 설정한 아티팩트로 답이 없을 때의 넓은 근거
+def undecided(res: FloorResult) -> bool:
+    """설정한 아티팩트만으로 답이 나오지 않았으면 True를 반환한다. 이때만 넓은 근거를 더 본다.
+    이미 통과하거나 거절한 답은 넓은 근거로 바꾸지 않는다."""
+    return res.result in ("unknown", "not-found")
+
+
+def _other_group(fw: Any, group_id: str, artifact_id: str) -> bool:
+    """설정한 패턴과 artifactId는 같고 groupId만 다르면 True를 반환한다.
+    artifactId 부분이 ``*``뿐인 패턴은 모든 이름에 맞으므로 보지 않는다."""
+    if not artifact_id or fw.matches(group_id, artifact_id):
+        return False
+    names = [p.split(":", 1)[1].strip() for p in fw.patterns() if ":" in p]
+    return any(n.strip("*") and fnmatch.fnmatchcase(artifact_id, n) for n in names)
+
+
+def other_group_items(ws: Any, cfg: Any, poms: Iterable[Any], capture: dict | None) -> list[FloorItem]:
+    """설정한 프레임워크 아티팩트를 다른 groupId로 선언한 것을 판단 항목으로 반환한다.
+    빌드에 드는 pom의 ``<dependencies>``만 본다. 트리가 만드는 아티팩트와 test 범위 선언은 뺀다.
+    버전은 직접 선언(direct)과 같은 방법으로 읽는다.
+
+    The company repository holds one artifactId under many group ids. Detection does not change: these exist only
+    inside the floor check."""
+    fw = getattr(cfg, "framework", None)
+    if fw is None:
+        return []
+    poms = list(poms or [])
+    own = _tree_keys(poms)
+    rows: dict[tuple[str, str], str | None] = {}
+    for p in intake_poms(ws, poms)[0]:
+        for d in p.dependencies:
+            if d.key not in own and _other_group(fw, d.group_id or "", d.artifact_id or ""):
+                rows.setdefault((p.path, d.key), d.version)
+    if not rows:
+        return []
+    return _wider_items(ws, cfg, poms, capture, rows, OTHER_GROUP)
+
+
+def upgrade_family_items(ws: Any, cfg: Any, poms: Iterable[Any], capture: dict | None, rules: Any,
+                         core_match: Callable[[str, str], bool]) -> list[FloorItem]:
+    """업그레이드가 올릴 프레임워크 계열의 선언을 판단 항목으로 반환한다. 다른 항목이 하나도 없을 때만 부른다.
+    업그레이드와 같은 함수로 찾고, 빌드에 드는 pom의 선언과 프로젝트 밖의 계열 부모 pom을 본다.
+    관리 항목과 test 범위 선언은 뺀다. profile 안에만 있는 선언은 켜질지 알 수 없어 읽지 못한 것으로 둔다."""
+    from sbmig.fwupgrade.modules import family_deps, find_framework, read_tree
+    poms = list(poms or [])
+    tree = read_tree(Path(ws.root), rules)
+    fam = find_framework(tree, core_match, rules)
+    if not fam.group_id or not fam.used:
+        return []
+    in_build = {p.path for p in intake_poms(ws, poms)[0]}
+    versions = {(p.path, d.key): d.version for p in poms for d in p.dependencies}
+    rows: dict[tuple[str, str], str | None] = {}
+    parents: list[FloorItem] = []
+    for rel in sorted(tree.poms):
+        if rel not in in_build:
+            continue
+        for d in family_deps(tree, rel, fam):
+            if not d.managed:
+                key = (rel, f"{d.group_id}:{d.artifact_id}")
+                rows.setdefault(key, versions.get(key) or d.resolved or d.version or None)
+        tp = tree.poms[rel]
+        if tp.parent_gav is not None and not tp.parent:
+            g, a, v = (tree.resolve(rel, x) for x in tp.parent_gav)
+            if fam.member(g, a):
+                parents.append(_unread(FloorItem(artifact=f"{g}:{a}", version=v or tp.parent_gav[2] or None,
+                                                 source=UPGRADE_PARENT, where=rel, module=rel)))
+    return (_wider_items(ws, cfg, poms, capture, rows, UPGRADE_FAMILY) if rows else []) + parents
+
+
+def _wider_items(ws: Any, cfg: Any, poms: list[Any], capture: dict | None,
+                 rows: dict[tuple[str, str], str | None], source: str) -> list[FloorItem]:
+    """넓게 찾은 선언(pom 경로와 g:a, pom에서 읽은 버전)을 판단 항목으로 만든다. test 범위 선언은 뺀다."""
+    names = {key for _, key in rows}
+    facts = text_facts(ws, cfg, lambda g, a: f"{g}:{a}" in names)
+    key_of = {p.path: f"{p.group_id}:{p.artifact_id}" for p in poms if p.group_id and p.artifact_id}
+    out: list[FloorItem] = []
+    for (where, artifact), version in rows.items():
+        if (where, artifact) in facts.test_only:
+            continue
+        item = _declared(source, artifact, version, where, where, key_of.get(where), capture, facts)
+        if (where, artifact) not in facts.own_text and _capture_version(capture, key_of.get(where), artifact,
+                                                                         where) is None:
+            item.why = f"a <profile> declares or manages {artifact}"      # profile 밖에는 선언이 없다
+        out.append(item)
     return out
 
 
@@ -441,12 +548,13 @@ def _config_props(ws: Any) -> set[str]:
     return {_prop_name(p) for p in cfgs.properties if _prop_name(p)} if cfgs is not None else set()
 
 
-def text_facts(ws: Any, cfg: Any) -> TextFacts:
+def text_facts(ws: Any, cfg: Any, wanted: Callable[[str, str], bool] | None = None) -> TextFacts:
     """트리의 pom을 읽어 프레임워크 아티팩트 선언 가운데 버전을 pom 글로 믿을 수 없는 것과 test 범위인 것을 모은다.
     - 버전 글이 거치는 속성을 그 pom이나 트리 안 조상 pom의 ``<profile>``이 정하면 믿을 수 없다(활성 조건과 관계없이)
     - 그 pom들의 ``<profile>``이 같은 아티팩트를 선언하거나 관리해도 믿을 수 없다
     - ``.mvn/maven.config``가 그 속성을 ``-D``로 정해도 믿을 수 없다
     - 그 pom의 같은 아티팩트 선언이 모두 test 범위면 판단 항목이 아니다
+    ``wanted``를 주면 설정한 패턴 대신 그 함수가 고른 아티팩트의 선언을 본다.
     예외를 던지지 않는다. 읽지 못한 것은 없는 것으로 본다.
 
     A literal version with no such profile stays readable. The maven.config reader is `sbmig.build.mvn`'s (the
@@ -471,7 +579,7 @@ def text_facts(ws: Any, cfg: Any) -> TextFacts:
         matching = []
         for d in r.deps:
             g, a = pp.interpolate(d.group_id, props) or "", pp.interpolate(d.artifact_id, props) or ""
-            if fw.matches(g, a):
+            if (wanted or fw.matches)(g, a):
                 matching.append((f"{g}:{a}", d))
         if not matching:
             continue
@@ -540,6 +648,11 @@ def abort_reason(res: FloorResult, name: str) -> str:
         return (f"the project holds a jar of the {n} framework {res.lowest} that no pom declares ({low.where}); {n} "
                 f"framework projects are supported from version {res.floor} — replace the jar with version "
                 f"{res.floor} or later, or remove it when it is a leftover, and submit again ({SETTING})")
+    if low is not None and low.source in _WIDER:
+        # 설정한 이름 그대로가 아닌 선언이다. 무엇을 보고 거절했는지 아티팩트를 적는다
+        return (f"the project uses {low.artifact} {res.lowest} ({low.place()}), an artifact of the {n} framework; {n} "
+                f"framework projects are supported from version {res.floor} — raise the framework to {res.floor} or "
+                f"later and submit again ({SETTING})")
     where = low.place() if low is not None else "?"
     return (f"the project uses the {n} framework {res.lowest} ({where}); {n} framework projects are supported from "
             f"version {res.floor} — raise the framework to {res.floor} or later and submit again ({SETTING})")

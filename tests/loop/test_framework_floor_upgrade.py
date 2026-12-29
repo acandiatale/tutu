@@ -38,8 +38,21 @@ def test_the_core_below_the_floor_is_refused_before_anything_is_marked(cfg, tmp_
     assert report.profile.framework.way == ""                      # _mark_upgraded never ran
 
 
-def test_nothing_found_by_the_analyzer_is_unknown_not_the_groups_lowest_version(cfg, tmp_path):
+def test_nothing_found_by_the_analyzer_judges_the_declarations_the_upgrade_raises(cfg, tmp_path):
+    """The declaration itself is judged (1.0.0 here), never the evidence `_mark_upgraded` would fill in."""
+    ws = _ws(tmp_path)
+    report = _run_orch(_floor(cfg, "2"), ws, profile=_fw_profile(evidence=False)).run()
+    assert {"aborted", "framework-version-unsupported"} <= set(report.flags)
+    ev = _events(ws, "framework_floor")
+    assert [(e["result"], e["lowest"], {i["source"] for i in e["items"]}) for e in ev] == [
+        ("below", "1.0.0", {"upgrade-family"})]
+    assert not report.profile.framework.evidence and report.profile.framework.way == ""
+
+
+def test_nothing_found_and_nothing_to_judge_is_unknown(cfg, tmp_path, monkeypatch):
     """The upgrade would fill in the core's name with the group's lowest version (1.0.0 here): never judged."""
+    from sbmig.analyze import framework_floor as ff
+    monkeypatch.setattr(ff, "upgrade_family_items", lambda *a: [])
     ws = _ws(tmp_path)
     report = _run_orch(_floor(cfg, "2"), ws, profile=_fw_profile(evidence=False)).run()
     assert "aborted" not in report.flags and "framework-version-unsupported" not in report.flags

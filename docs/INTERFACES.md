@@ -17998,3 +17998,41 @@ runnable and each task object as an unnamed bean of its own, the Java form build
 a moved scheduler is not looked for: the XML definition always won, two Java definitions are decided by their order. A cron
 expression is not checked: one that Spring refuses stops the start in both forms. Not verified with a real model or the
 company's project.
+
+## v2.1z-gd — the framework version floor judges what the upgrade is about to raise
+
+Extends "v2.1z-dn". Applies only with `framework.min_supported_version` and `framework.artifacts` set, in flow `full`.
+
+**Order.** The items of the configured artifacts are judged as before. `ok` and `below` are final. On `unknown` or
+`not-found` (`framework_floor.undecided`) the step `framework_floor_step._widen` adds wider items and judges again:
+
+1. `other_group_items`: a dependency in a pom of the build whose artifactId matches the artifactId part of a
+   `group:artifact` pattern while its group id does not. Left out: an artifact the tree builds, a declaration whose scope is
+   `test`, a pattern whose artifact part is only `*`. At analysis in every way, and at intake in mode `convert` (after the
+   floor's capture was asked, with that capture's versions).
+2. `upgrade_family_items`: only with no item at all and an upgrade planned (`_upgrade_pending`). The non-managed family
+   declarations of the poms of the build, found by `sbmig.fwupgrade.modules` (`find_framework`, `family_deps`), and a family
+   `<parent>` outside the tree. A declaration that only a `<profile>` holds is unreadable unless the capture has its version.
+
+Versions are read as for `direct`: the as-is capture for that module and `g:a`, else the pom text with the doubts of
+`text_facts` (new optional argument `wanted`, a matcher used instead of the configured patterns). A reading that fails logs a
+warning and leaves the first answer. `unknown` never refuses.
+
+**Journal** `framework_floor.items[].source`, new values: `direct-other-group`, `upgrade-family`, `upgrade-family-parent`. The
+log line and the hand-over lines show them as `direct: <pom>` and `parent of <pom>`.
+
+**Abort reason** when such an item decides (Korean pattern in `sbmig/report/i18n.py`): `the project uses <g:a> <version>
+(<place>), an artifact of the <Name> framework; <Name> framework projects are supported from version <floor> — raise the
+framework to <floor> or later and submit again (framework.min_supported_version)`. Flags, exit code 3 and the first hand-over
+line are those of v2.1z-dn.
+
+**Corrected.** `analysis_items` failed at the declaration after one whose version only Maven's capture gave; the check was
+skipped without a journal line and the project went on.
+
+**Unchanged.** Detection (`detect_framework`), the scope and the way; every output with the setting empty; every answer the
+configured artifacts give.
+
+**Limits.** A supported configured artifact in one module hides the same name at a lower version under another group id in
+another module. An artifact of another product with a configured artifactId is judged as the framework. A framework under
+another group id that comes only from a parent pom's dependencies or transitively is not seen. Not verified with the company's
+project or real Maven.

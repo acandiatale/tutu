@@ -330,7 +330,7 @@ pom이 프레임워크를 선언하지 않으면 여기서는 아무것도 정�
 | 2.1 | `transitive_evidence` | `sbmig/analyze/framework.py` | 다른 라이브러리가 프레임워크를 끌고 오는지 `mvn dependency:tree -Dincludes=…`를 한 번 실행해 확인합니다. 앞에서 근거를 찾지 못했고 `framework.transitive`가 `off`가 아닐 때만 합니다. 미리 보기 실행(dry run)이거나, 실제 Maven이 아니거나, 업그레이드 예정이면 하지 않습니다. |
 | 2.1.1 | `_tree_targets` | `sbmig/analyze/framework.py` | 의존성 트리를 어느 pom에서 읽을지 정합니다. MSA에서 루트 집계 pom이 모든 서비스를 묶지 않으면 서비스마다 따로 실행합니다. |
 | 2.2 | `decide_scope` | `sbmig/analyze/framework.py` | 간접 근거를 더한 뒤 범위를 다시 정하고 `profile.json`을 다시 씁니다. `transitive` 근거는 `framework.transitive: apply`일 때만 적용됩니다. |
-| 2.3 | `check_analysis` | `sbmig/loop/framework_floor_step.py` | 프로젝트의 프레임워크 버전이 하한보다 낮은지 판단합니다. 전환이 트리를 바꾼 실행은 판단하지 않습니다. 업그레이드 예정인데 판단할 항목이 없으면 `unknown`입니다. |
+| 2.3 | `check_analysis` | `sbmig/loop/framework_floor_step.py` | 프로젝트의 프레임워크 버전이 하한보다 낮은지 판단합니다. 전환이 트리를 바꾼 실행은 판단하지 않습니다. 설정한 아티팩트로 답이 없으면 groupId만 다른 선언을 보고, 그래도 항목이 없으면 업그레이드가 올릴 선언을 봅니다. 그것도 없으면 `unknown`입니다. |
 | 2.3.1 | `analysis_items` | `sbmig/analyze/framework_floor.py` | 분석이 찾은 근거에서 버전을 판단할 항목을 만듭니다. `direct` 근거는 빌드에 드는 pom의 것만 넣습니다. 버전은 캡처에 Maven이 정한 값이 있으면 그 값을 씁니다. |
 | 2.3.2 | `_warn_upgrade_floor` | `sbmig/loop/framework_floor_step.py` | 하한 설정이 잘못되어 올릴 수 있는 프로젝트가 모두 거절될 때 경고합니다. 하한이 `upgrade.min_version`보다 낮지 않으면 그렇게 됩니다. 경고는 실행마다 한 번만 합니다. |
 | 2.4 | `Orchestrator._mark_upgraded` | `sbmig/loop/orchestrator.py` | 업그레이드 예정인 실행이라고 프로필에 표시합니다. `way=upgrade`, `fix_loop=upgrade.fix_loop`, `scope=jdk-jakarta`로 적습니다. 분석이 근거를 찾지 못했으면 접수가 찾은 core 아티팩트를 근거로 넣습니다. |

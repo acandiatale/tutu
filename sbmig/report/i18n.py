@@ -2569,6 +2569,14 @@ def _floor_abort_ko(m: re.Match[str]) -> str:
             f"{f} 버전부터 지원합니다. 프레임워크를 {f} 버전 이상으로 올린 뒤 다시 신청해 주세요.")
 
 
+def _floor_named_abort_ko(m: re.Match[str]) -> str:
+    """설정한 이름 그대로가 아닌 선언을 보고 거절한 중단 사유를 한국어로 만든다. 무엇을 보았는지 아티팩트를 적는다."""
+    f = m.group("floor")
+    return (f"이 프로젝트가 쓰는 {_floor_name_ko(m.group('name'))} 프레임워크 버전은 지원하지 않습니다"
+            f"(`{m.group('art')}` {m.group('v')}, {_floor_items_ko('(' + m.group('where') + ')')[1:-1]}). "
+            f"{f} 버전부터 지원합니다. 프레임워크를 {f} 버전 이상으로 올린 뒤 다시 신청해 주세요.")
+
+
 def _floor_refusal_ko(m: re.Match[str]) -> str:
     """지원하지 않는 프레임워크 버전으로 거절한 인수인계 첫 줄을 한국어로 만든다."""
     more = f" 외 {m.group('more')}건" if m.group("more") else ""
@@ -3654,6 +3662,9 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
     (r"^the project uses the (?P<name>.+?) framework (?P<v>\S+) \((?P<where>.*)\); (?P=name) framework projects are "
      r"supported from version (?P<floor>\S+) — raise the framework to (?P=floor) or later and submit again "
      r"\(framework\.min_supported_version\)$", _floor_abort_ko),
+    (r"^the project uses (?P<art>[^\s:]+:\S+) (?P<v>\S+) \((?P<where>.*)\), an artifact of the (?P<name>.+?) framework; "
+     r"(?P=name) framework projects are supported from version (?P<floor>\S+) — raise the framework to (?P=floor) or "
+     r"later and submit again \(framework\.min_supported_version\)$", _floor_named_abort_ko),
     (r"^framework version not supported: (?P<name>.+?) framework below version (?P<floor>\S+) found at: "
      r"(?P<items>.+?)(?: and (?P<more>\d+) more)?$", _floor_refusal_ko),
     (r"^framework version not judged: the (?P<name>.+?) framework version could not be read(?: at: (?P<items>.+?)"

@@ -3541,3 +3541,16 @@ Contract: docs/INTERFACES.md "v2.1z-gb".
 | A real model, the company's project | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gc".
+
+## Status — 2026-12-29, the framework version floor judges what the upgrade is about to raise (v2.1z-gd)
+
+| Part | State |
+|---|---|
+| The configured artifact declared under another group id is judged, at analysis and at intake | done |
+| With no item at all, the declarations a planned upgrade raises are judged | done |
+| The check no longer fails on two declarations whose versions only Maven gives | done |
+| The journal says where an item came from; the refusal names the artifact, also in Korean | done |
+| An answer the configured artifacts already give, and every run with the setting empty | unchanged |
+| Real Maven, the company's project; whether the setting is filled in on that PC | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-gd".

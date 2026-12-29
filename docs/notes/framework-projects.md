@@ -114,7 +114,8 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   as-is effective pom is captured once (its own file, never `logs/effective-depmgmt.json`). Maven failing never
   refuses and never raises out of the check.
   (4) **Only the artifacts of `framework.artifacts` are items**: never the framework's whole group (the upgrade's
-  own evidence carries the lowest version of the group), never an artifact the tree builds.
+  own evidence carries the lowest version of the group), never an artifact the tree builds. Widened by v2.1z-gd
+  (its entry below) for a project these artifacts give no answer for.
   (5) **A jar in the tree decides only for a module in which Maven knows no framework item**; a jar outside every
   module of the build is judged only when Maven knows none at all. A refusal that rests on a jar has its own
   sentence (the poms may all show a supported version).
@@ -133,6 +134,32 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the one-way rule: text may refuse, the build system passes. An environment value for a version went through
   YAML and `4.10` became 4.1 without a word: a version is never a number. A sentence that tells the requester
   what to do must be true for the evidence that decided ("raise the framework" was wrong for a leftover jar).
+
+### The framework version floor judges what the upgrade is about to raise (2026-12-29, v2.1z-gd).
+- **The framework version floor judges what the upgrade is about to raise (2026-12-29, v2.1z-gd).** A company run
+  upgraded a project from framework 1.0 although versions below 4 are not supported. Three ways past the check of
+  v2.1z-dn were reproduced (which one that run took, or whether the setting was empty there, is not known): the
+  framework's artifact declared under another group id; a family artifact no pattern names; and a crash. In the
+  first two the upgrade knew the version (it finds the framework wider than the analyzer) while the floor said
+  "could not be read" and let the run go on. Contract `docs/INTERFACES.md` "v2.1z-gd". Rule 4 of v2.1z-dn now reads:
+  (1) **The artifacts of `framework.artifacts` answer first, and an `ok` or `below` they give is final.** Wider
+  evidence is read only when they answer `unknown` or `not-found`.
+  (2) **First the same artifact name under another group id** (journal `source` `direct-other-group`), in every way
+  of handling and at intake in mode `convert`. A pattern whose artifact part is only `*` names nothing here.
+  (3) **Then, only with no item at all and an upgrade planned, the declarations the upgrade raises**
+  (`upgrade-family`, `upgrade-family-parent` for a parent pom outside the tree), found by the upgrade's own finders.
+  With one item, even an unreadable one, the family is not judged: a member may be on another version line.
+  (4) **Detection does not change**: these items exist only inside the floor check. Rules 3 and 6 of v2.1z-dn hold
+  for them: a profile makes a version unreadable, and "cannot tell" never refuses.
+  (5) The refusal names the artifact, because it is not the configured one.
+  Known limits: a module on the configured artifact at a supported version hides another module's 1.0 under another
+  group id (rule 1); an artifact of another product that has the same artifactId as a pattern is judged as the
+  framework; a framework under another group id that arrives only through a parent pom's dependencies or
+  transitively is not seen.
+  **Lessons:** two parts that answer "which framework version is this" with different finders disagree exactly where
+  it matters, so the check must also ask the part that acts. The crash (a variable reused inside a loop, reached with
+  two declarations whose versions Maven gives) sat behind "an exception never refuses": a net that turns a bug into a
+  pass needs a test that the check really answered, not only that nothing was refused.
 
 ### A framework run never tells a requester to remove what the framework runs on (2026-12-14, v2.1z-eb).
 - **A framework run never tells a requester to remove what the framework runs on (2026-12-14, v2.1z-eb).** A

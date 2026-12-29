@@ -80,6 +80,12 @@ CASES = [
      "(framework.min_supported_version)",
      "이 프로젝트가 쓰는 사내 프레임워크 버전(3.9.9-RELEASE)은 지원하지 않습니다. 4.2 버전부터 지원합니다. 프레임워크를 "
      "4.2 버전 이상으로 올린 뒤 다시 신청해 주세요."),
+    # the same artifact under another group id, or a declaration the upgrade would raise: the artifact is named
+    ("the project uses com.example.team:example-fw-core 1.0 (direct: web/pom.xml), an artifact of the Example framework; "
+     "Example framework projects are supported from version 4 — raise the framework to 4 or later and submit again "
+     "(framework.min_supported_version)",
+     "이 프로젝트가 쓰는 Example 프레임워크 버전은 지원하지 않습니다(`com.example.team:example-fw-core` 1.0, 직접 선언: "
+     "web/pom.xml). 4 버전부터 지원합니다. 프레임워크를 4 버전 이상으로 올린 뒤 다시 신청해 주세요."),
     # a refusal that rests on a jar of the tree no pom declares: the jar is named, not the setting
     ("the project holds a jar of the Example framework 1.0.0 that no pom declares (web/src/main/webapp/WEB-INF/"
      "lib/example-fw-core-1.0.0.jar); Example framework projects are supported from version 2 — replace the jar with "
@@ -142,6 +148,9 @@ def test_the_framework_floor_sentence_is_built_by_the_module():
     res = ff.judge([ff.FloorItem("com.example.fw:example-fw-core", "3.9.9-RELEASE", "parent", "APP/WEB/pom.xml")],
                    "4.2", "analysis")
     assert ff.abort_reason(res, "") in [c[0] for c in CASES]
+    for source in (ff.OTHER_GROUP, ff.UPGRADE_FAMILY):
+        res = ff.judge([ff.FloorItem("com.example.team:example-fw-core", "1.0", source, "web/pom.xml")], "4", "analysis")
+        assert ff.abort_reason(res, "Example") in [c[0] for c in CASES]
     jar = ff.FloorItem("com.example.fw:example-fw-core", "1.0.0", "bundled",
                        "web/src/main/webapp/WEB-INF/lib/example-fw-core-1.0.0.jar")
     assert ff.abort_reason(ff.judge([jar], "2", "analysis"), "Example") in [c[0] for c in CASES]
