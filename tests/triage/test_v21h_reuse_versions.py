@@ -71,8 +71,9 @@ def test_reuse_versions_three_runs_the_next_stored_versions_first(cfg):
     st = plan_script_step(c, tried, store, cfg)
     assert (st.mode, st.version) == ("reuse", 5)       # no proven left: the newest unverified
     tried.append(script_att("reuse", 5, "apply_failed", c.id, code="c5"))
-    st = plan_script_step(c, tried, store, cfg)        # 3 stored versions used → the LLM extends the last one
-    assert st.mode == "augment" and st.base_version == 5 and st.stored_used == 3
+    # 3 stored versions used → the LLM extends the last one that has ever helped (v5 never did: not extended)
+    st = plan_script_step(c, tried, store, cfg)
+    assert st.mode == "augment" and st.base_version == 2 and st.stored_used == 3
     assert "이번 실행에서 v5 실패" in st.kb_line
 
 

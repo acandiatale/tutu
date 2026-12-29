@@ -62,14 +62,14 @@
 전 위치 합쳐 한도의 2배까지다. 프롬프트 이력은 전 위치 것을 받는다.
 
 1. **KB 탐색 → 저장본 재사용**(출처 `kb-script`, LLM 0회): KB의 best 버전(실행과 같은 범위 우선, 그 안에서 proven 최신, 없으면 unverified 최신;
-   retired·non_idempotent·round_trip 제외)을 그대로 돌린다. 위치 집합당 `script.reuse_versions`(1)개까지. `script.reuse: false`면 건너뛴다.
-   **새 위치의 첫 칸**: 여기서 한 시도가 없고 이번 실행의 다른 위치에서 저장 버전을 **실행해** `improved` / `build_ok`가 됐으면 그 버전(최근
-   것)을 best보다 먼저 돌린다(LLM 0회, `KB 탐색: 이번 실행의 v<N> (<시도>, <위치>에서 해결) → <위치>에 다시 실행`). 그 위치의 재사용으로
-   세고, 제외 조건은 같다(코드가 없어도 제외).
+   retired·non_idempotent·round_trip, 해결 없이 실패만 한 버전 제외)을 돌린다. 위치 집합당 `script.reuse_versions`(1)개까지. `script.reuse: false`면 건너뛴다.
+   **새 위치의 첫 칸**: 여기서 한 시도가 없고 이번 실행의 다른 위치에서 저장 버전이 `improved` / `build_ok`가 됐으면 그 버전(최근
+   것)을 먼저 돌린다(LLM 0회, `KB 탐색: 이번 실행의 v<N> (<시도>, <위치>에서 해결) → <위치>에 다시 실행`). 재사용으로
+   세고, 제외 조건은 같다.
    다른 범위(`full` ↔ `jdk-jakarta`)의 버전은 같은 범위 버전이 없을 때만, 실행당 하나까지 돌린다.
 2. **LLM 보강**(`augment` → `llm-augment`): 이 실행에서 그 케이스의 마지막 스크립트(실패한 저장본이나 LLM 스크립트)를 LLM이 늘린 **완전한** 새
    스크립트. 실패한 시도는 되돌린 뒤 묻는다(프롬프트에도 적힘). 케이스당 `script.max_augments_per_case`(15)번.
-3. **LLM 신규**(`new` → `llm-new`): 늘릴 스크립트가 없거나 보강을 다 썼을 때. 답의 `<edits>`를 바로 적용하고 `<script>`는 unverified로 저장.
+3. **LLM 신규**(`new` → `llm-new`): 늘릴 스크립트가 없거나(해결한 적 없는 저장본의 실패 포함) 보강을 다 썼을 때. 답의 `<edits>`를 바로 적용하고 `<script>`는 unverified로 저장.
 4. **차단**: 케이스의 LLM 요청(신규 + 보강)이 `script.max_llm_tries_per_case`(20)에 닿으면 `repeated_failure` → 보고서 「진행하지 않은 항목」.
 
 그 밖의 규칙:

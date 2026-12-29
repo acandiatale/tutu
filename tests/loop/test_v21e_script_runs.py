@@ -99,7 +99,7 @@ def test_an_augment_from_a_stored_version_takes_the_stores_last_failure(cfg, ws)
     store says of it."""
     cfg.script.reuse = False
     kb = FakeKB()
-    sc = kb.cases.seed(CASE, write_script({"notes.txt": "x"}).code, status="unverified", successes=0, failures=1)
+    sc = kb.cases.seed(CASE, write_script({"notes.txt": "x"}).code, status="unverified", successes=1, failures=1)
     sc.last_failure = "regressed: 2 new error(s) in touched files"
     fixer = FakeFixer(scripts=[answer(code=write_script({FOO: FIXED}).code)])
     assert make_loop(cfg, ws, fixer, kb=kb).run(Phase.VERIFY, "package", 3).ok

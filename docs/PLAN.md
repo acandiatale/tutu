@@ -3502,3 +3502,15 @@ Contract: docs/INTERFACES.md "v2.1z-fy".
 | Real Maven, a real framework project, a real LLM | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fz".
+
+## Status — 2026-12-29, a stored fix script that has only failed is not run again and not extended (v2.1z-ga)
+
+| Part | State |
+|---|---|
+| Picks (`best`, `latest`, `stored_next`, `stored_best`) skip a version that has failed and has never helped | done |
+| A failed reuse of a version that has never helped leads to a new fix, not to an augment | done |
+| The KB search line names the unusable versions and their failure counts | done |
+| A version that helped once and fails ever since; retiring spent versions by itself | not done, stated as limits |
+| Real Maven, a real LLM, the company's KB | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-ga".

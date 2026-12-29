@@ -70,6 +70,7 @@ def test_stored_best_skips_a_marked_best_of_a_store_that_does_not(store):
 
 def test_a_cleared_version_is_reused_again(store):
     store.add_script(CID, L2, CODE1, run_id="r1", project="maker")
+    store.credit(CID, 1, "improved", project="maker", run_id="r0", round=1, n=1)      # it has helped once
     store.credit(CID, 1, ROUND_TRIP, project="maker", run_id="r1", round=1, n=1, reason=WHY)
     assert stored_best(store, CID) is None
     store.activate(CID, 1)

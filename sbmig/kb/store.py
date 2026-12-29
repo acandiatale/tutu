@@ -30,7 +30,7 @@ from typing import Any, Iterable, Optional
 from sbmig.core.config import Config
 from sbmig.core.models import CaseAction, CaseHit, ErrorCluster, ErrorEntry, KBMatch, utcnow
 from sbmig.errors.cases import (CASES_DIR, CASES_MD, KB_ERRORS, SCOPE_FULL, SCOPE_REDUCED, SCOPE_UPGRADED, CaseStore,
-                                is_completion_case, scope_of)
+                                is_completion_case, scope_of, is_spent)
 from sbmig.errors.common import atomic_write, case_id_of
 from sbmig.errors.resign import ResignReport, current_version
 
@@ -105,6 +105,7 @@ class FileKnowledgeBase:
         """이 빌드 오류를 고친 적이 있는지 KB에서 찾는다. 수정 루프가 라운드마다 호출한다.
         아는 케이스면 지난번 해결 내용을 힌트로 반환한다. 쓸 수 있는 저장 스크립트가 있으면 그 스크립트도 반환한다.
         처음 보는 오류면 빈 결과다.
+        가장 새 저장 버전이 해결한 적 없이 실패만 한 케이스는 해결 내용을 힌트로 넘기지 않는다.
         사람이 차단해 둔 케이스는 스크립트 대신 차단 결정을 반환한다.
         조회에 실패해도 예외를 던지지 않는다. 수정 루프는 계속돼야 한다.
 
@@ -144,7 +145,10 @@ class FileKnowledgeBase:
                                                  errors=errs, pinned=True))
                     continue
                 # 지난번 해결 내용을 힌트로 넘긴다. LLM이 새 스크립트를 쓸 때 프롬프트에 들어간다
-                if case.last_solution:
+                # 가장 새 버전이 해결 없이 실패만 했으면 그 해결 내용도 실패한 수정이다. 힌트로 넘기지 않는다
+                newest = max((s for s in case.scripts if s.status != "retired"), key=lambda s: s.version, default=None)
+                hinted = bool(case.last_solution) and not (newest is not None and is_spent(newest))
+                if hinted:
                     text = " ".join(case.last_solution.split())[:HINT_CHARS]
                     # 이관 범위가 다른 실행에서 나온 해결 내용이면 어느 범위였는지 표시한다
                     came = scope_of(self.cases.extra(cid).get("solution_scope"))
@@ -159,7 +163,7 @@ class FileKnowledgeBase:
                 out.case_hits.append(CaseHit(case_id=cid, name=case.name,
                                              status="active" if s.status == "proven" else "candidate",
                                              action=CaseAction(kind="script", script_version=s.version),
-                                             errors=errs, hints=out.hints[-1:] if case.last_solution else []))
+                                             errors=errs, hints=out.hints[-1:] if hinted else []))
             out.hints = out.hints[:MAX_MATCH_HINTS]
         except Exception as e:  # noqa: BLE001 - KB 조회 실패로 수정 루프를 멈추지 않는다
             log.warning("kb.match failed for %s: %s: %s", getattr(cluster, "id", "?"), type(e).__name__, e)

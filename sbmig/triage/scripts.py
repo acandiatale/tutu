@@ -17,6 +17,7 @@ made there the stored version whose run resolved the case at another place in th
 
 1. **KB search → stored script** (`reuse`, source `kb-script`) — the store's best version (`kb.cases.best(case_id)`:
    proven newest, else unverified newest) that did not run in this run yet: its code runs again, no LLM call.
+   A spent version (`sbmig.errors.cases.is_spent`: no run on record helped, at least one did not) is never picked.
    At most `script.reuse_versions` stored versions per case and run (default 1). With more than 1, a stored
    version that FAILED here (every reuse of this run failed: no_change / regressed / reverted / apply_failed /
    inconclusive) is followed by the next one in the same order — proven newest first, then unverified newest;
@@ -27,7 +28,8 @@ made there the stored version whose run resolved the case at another place in th
    scope per case and run.
 2. **LLM augment** (`augment`) — there is a script to extend and `script.max_augments_per_case` (15) augment steps
    are not used up: this run's last try of the case that had code (a stored version that failed here, or an
-   LLM script), else — reuse switched off — the stored version. The prompt gets the script and what it did;
+   LLM script), else — reuse switched off — the stored version. A stored version that failed here and has never
+   helped on record is not extended: the step is `new`. The prompt gets the script and what it did;
    the answer is a new version (source `llm-augment`) or, when the LLM says the fix cannot be a script
    (`no_script_reason`), edits applied directly (`llm-edit`).
 3. **LLM new** (`new`) — nothing to extend, or the augments are used up (a fresh start): the LLM answers with
@@ -50,6 +52,7 @@ from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
 from sbmig.core.models import DecisionKind, ErrorCluster, FixAttempt
+from sbmig.errors.cases import has_helped, is_spent
 
 log = logging.getLogger("sbmig.triage")
 
@@ -130,7 +133,7 @@ def stored_best(store: Any, case_id: str, scope: Optional[str] = None) -> Option
     """KB 저장소의 ``best(case_id)``에서 (CaseScript, 코드)를 가져온다.
     저장된 스크립트가 없으면 None을 반환한다. 코드가 비었거나, 사람이 끈 retired 버전이거나, 저장소 오류여도 None이다.
     ``scope``가 있으면 같은 범위의 버전을 먼저 고른다.
-    비멱등이나 왕복(``round_trip``)으로 표시된 버전이면 다음 저장 버전을 쓴다.
+    비멱등이나 왕복(``round_trip``)으로 표시된 버전, 해결한 적 없이 실패만 한 버전이면 다음 저장 버전을 쓴다.
 
     `store` = a `CaseScripts` adapter or a `CaseStore`. With `scope` and a `best` answer (None stays None:
     nothing usable, or a case id held by another signature), the order is `stored_next`'s (same scope, proven,
@@ -160,7 +163,7 @@ def stored_best(store: Any, case_id: str, scope: Optional[str] = None) -> Option
             return ranked
     # 여러 번 실행하면 결과가 달라지는 버전, 다른 케이스와 서로 되돌린 버전은 재사용하지 않는다. 다음 저장 버전을 쓴다
     # CaseStore.best는 이미 건너뛰지만 다른 저장소 구현에 대비한다
-    if getattr(meta, "non_idempotent", False) or getattr(meta, "round_trip", False):
+    if getattr(meta, "non_idempotent", False) or getattr(meta, "round_trip", False) or is_spent(meta):
         return stored_next(store, case_id, ())
     return meta, code
 
@@ -186,6 +189,7 @@ def stored_next(store: Any, case_id: str, skip: Iterable[int], scope: Optional[s
     """이번 실행에서 이미 실행한 버전(``skip``)을 빼고 다음 저장 버전의 (CaseScript, 코드)를 반환한다.
     남은 것이 없으면 None을 반환한다.
     순서는 ``best``와 같이 proven 최신, unverified 최신 순이다. retired, 비멱등, 왕복, 빈 코드 버전은 건너뛴다.
+    해결한 적 없이 실패만 한 버전(``is_spent``)도 건너뛴다.
     ``scope``가 있으면 같은 범위의 버전을 모두 먼저 보고, 다른 범위의 버전은 실행마다 하나까지만 고른다.
 
     With `scope`, rank = (same scope, proven, version); a version of the other scope is picked only when none
@@ -200,7 +204,7 @@ def stored_next(store: Any, case_id: str, skip: Iterable[int], scope: Optional[s
                                            and _scope(getattr(s, "scope", "")) != want for s in scripts)
     ranked = sorted((s for s in scripts
                      if getattr(s, "status", "") != "retired" and not getattr(s, "non_idempotent", False)
-                     and not getattr(s, "round_trip", False)
+                     and not getattr(s, "round_trip", False) and not is_spent(s)
                      and int(getattr(s, "version", 0) or 0) not in done
                      and not (other_tried and _scope(getattr(s, "scope", "")) != want)),
                     key=lambda s: (want is None or _scope(getattr(s, "scope", "")) == want,
@@ -260,6 +264,27 @@ def _where(errors: Iterable[Any]) -> str:
     return ", ".join(seen[:3]) + (", …" if len(seen) > 3 else "") if seen else "?"
 
 
+def _never_helped(a: FixAttempt, scripts: list[Any]) -> bool:
+    """이번 실행에서 실패한 재사용이고 그 저장 버전이 해결한 기록이 없는지 확인한다.
+    저장소에서 찾지 못한 버전은 해결한 적이 있는 것으로 본다."""
+    if a.script_mode != "reuse" or a.outcome not in FAILED_OUTCOMES:
+        return False
+    v = int(a.script_version or 0)
+    meta = next((s for s in scripts if int(getattr(s, "version", 0) or 0) == v), None)
+    return meta is not None and not has_helped(meta)
+
+
+def _ran_ahead(meta: Any, scripts: list[Any], tried: set[int], want: Optional[str]) -> bool:
+    """``meta``보다 순위가 높은 버전이 이번 실행에서 이미 실행되고 실패해 후보에서 빠졌는지 확인한다.
+    그러면 ``meta``는 첫 저장본이 아니라 다음 저장본이다. ``script.reuse_versions``의 규칙을 따른다."""
+    def key(s: Any) -> tuple:
+        return (want is None or _scope(getattr(s, "scope", "")) == want, getattr(s, "status", "") == "proven",
+                int(getattr(s, "version", 0) or 0))
+    return any(int(getattr(s, "version", 0) or 0) in tried and getattr(s, "status", "") != "retired"
+               and not getattr(s, "non_idempotent", False) and not getattr(s, "round_trip", False)
+               and is_spent(s) and key(s) > key(meta) for s in scripts)
+
+
 def resolved_elsewhere(store: Any, case_id: str, elsewhere: Iterable[FixAttempt]
                        ) -> Optional[tuple[FixAttempt, Any, str]]:
     """다른 위치에서 저장 버전을 실행해 케이스를 해결한 가장 최근 시도와 그 버전의 (메타, 코드)를 반환한다.
@@ -309,7 +334,7 @@ def plan_script_step(cluster: ErrorCluster, previous: Iterable[FixAttempt], stor
     skipped when `script.reuse` is off. The `llm_total` bound blocks only a step that would ask the LLM (mode
     None → `repeated_failure`); a rerun or a stored reuse costs no ask and still runs."""
     sc = getattr(cfg, "script", None)
-    previous = list(previous)
+    previous, elsewhere = list(previous), list(elsewhere)
     reuse_on = bool(getattr(sc, "reuse", True))
     reuse_n = max(1, int(getattr(sc, "reuse_versions", 1) or 1))
     max_llm = max(0, int(getattr(sc, "max_llm_tries_per_case", 20)))
@@ -348,7 +373,8 @@ def plan_script_step(cluster: ErrorCluster, previous: Iterable[FixAttempt], stor
     if reuse_on and best is not None and stored_used < reuse_n:
         meta, code = best
         v = int(getattr(meta, "version", 0) or 0)
-        if v not in tried_versions:
+        if v not in tried_versions and not (tried_versions and _ran_ahead(
+                meta, _stored_scripts(store, case_id), tried_versions, want)):
             step.mode, step.version, step.code, step.meta = "reuse", v, code, meta
             step.why = (f"reuse: stored script v{v} of case {case_id} ({getattr(meta, 'status', '?')}, "
                         f"{getattr(meta, 'successes', 0)} success(es) in {len(getattr(meta, 'projects', None) or [])} "
@@ -411,7 +437,13 @@ def plan_script_step(cluster: ErrorCluster, previous: Iterable[FixAttempt], stor
     aug_nth = f"보강 {augments_used + 1}/{max_aug}"
     # 코드가 있었던 마지막 시도를 보강의 기준으로 삼는다. 무엇을 했고 무엇이 남았는지 LLM에 함께 주기 위해서다.
     # 코드 없는 답만 있었으면 다시 신규로 요청한다
-    base_att = next((a for a in reversed(tried) if (a.script_code or "").strip()), None)
+    # 여기서 실패했고 해결한 기록도 없는 저장 버전은 보강하지 않는다. LLM이 잘못된 수정을 그대로 이어받기 때문이다
+    stored = _stored_scripts(store, case_id) if failed_here else []
+    # 이번 실행의 다른 위치에서 해결한 버전은 KB 기록과 상관없이 해결한 적이 있는 버전이다
+    solved = {int(a.script_version or 0) for a in elsewhere if a.outcome in ("improved", "build_ok")}
+    useless = [a for a in failed_here if int(a.script_version or 0) not in solved and _never_helped(a, stored)]
+    base_att = next((a for a in reversed(tried) if (a.script_code or "").strip()
+                     and not any(a is u for u in useless)), None)
     if base_att is not None and can_augment:
         step.mode, step.base_attempt = "augment", base_att
         what = (f"this run's v{base_att.script_version} ({base_att.script_mode}, {base_att.outcome})"
@@ -419,6 +451,14 @@ def plan_script_step(cluster: ErrorCluster, previous: Iterable[FixAttempt], stor
         step.why = f"augment {nth} (augment {augments_used + 1}/{max_aug}) of case {case_id}: extend {what}"
         base = (f"v{base_att.script_version}" if base_att.script_version else "이번 실행의 스크립트")
         step.kb_line = f"KB 탐색: {stored_part} → LLM 보강 요청 ({nth}, {aug_nth}, {base} 기준)"
+        return step
+    if base_att is None and useless:
+        v = useless[-1].script_version
+        step.mode = "new"
+        step.why = (f"new fix for case {case_id} (request {nth}: stored v{v} failed here and has never resolved the "
+                    "case, so it is not extended)")
+        step.kb_line = (f"KB 탐색: {stored_part} → 저장본 v{v}은 해결한 적이 없어 보강하지 않음 → "
+                        f"LLM 에 새 수정 요청 ({nth})")
         return step
     if base_att is None and best is not None and can_augment:   # 재사용이 꺼져 있으면 저장 버전을 보강한다
         step.mode, step.meta, step.code = "augment", best[0], best[1]

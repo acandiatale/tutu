@@ -198,7 +198,7 @@ def test_best_never_selects_a_marked_version_and_falls_through(store):
     store.add_script(CID, L2, CODE2, run_id="r1", project="p1")
     store.credit(CID, 2, ROUND_TRIP, project="p1", run_id="r1", round=1, n=1, reason=WHY)
     assert store.best(CID)[0].version == 1
-    assert store.latest(CID)[0].version == 2                       # still the augment base
+    assert store.latest(CID)[0].version == 1                       # v2 never helped and failed: no augment base
     store.credit(CID, 1, ROUND_TRIP, project="p1", run_id="r1", round=1, n=2, reason=WHY)
     assert store.best(CID) is None
 
@@ -247,7 +247,10 @@ def test_activate_clears_the_mark(store):
     store.add_script(CID, L2, CODE1, run_id="r1", project="p1")
     store.credit(CID, 1, ROUND_TRIP, project="p1", run_id="r1", round=1, n=1, reason=WHY)
     s = store.activate(CID, 1)
-    assert not s.round_trip and not v(store, 1).round_trip and store.best(CID)[0].version == 1
+    assert not s.round_trip and not v(store, 1).round_trip
+    assert store.best(CID) is None                                 # still 0/1: it has only failed
+    store.credit(CID, 1, "improved", project="p2", run_id="r2", round=1, n=1)
+    assert store.best(CID)[0].version == 1
     # retire keeps it
     store.credit(CID, 1, ROUND_TRIP, project="p1", run_id="r1", round=1, n=2, reason=WHY)
     assert store.retire(CID, 1).round_trip

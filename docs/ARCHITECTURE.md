@@ -172,7 +172,8 @@ kb-v2/                                  kb.dir
 `CaseStore` (`sbmig/errors/cases.py`) and `FileKnowledgeBase` (`sbmig/kb/store.py`) own it. A script is stored `unverified`,
 becomes `proven` when it fixes the case on a project other than the one that made it, and `retired` by a person
 (`sbmig kb cases retire`). Reuse picks the newest proven version, else the newest unverified one; non-idempotent scripts are
-never reused. Every write runs under `<kb>/.lock` (re-read + atomic replace inside), so the web server, a fleet, several build
+never reused, and neither is a version that has only failed (no run on record helped, at least one did not). When a stored
+version that has never helped fails, the LLM is asked for a new fix instead of an extension of it. Every write runs under `<kb>/.lock` (re-read + atomic replace inside), so the web server, a fleet, several build
 pods and `sbmig kb …` share one folder; secret values are masked before anything is stored (`sbmig/kb/redact.py`,
 `knowledge/kb/redact.yml`). No database: files are the source of truth. Commands: `agent-doc/04-cases-scripts-kb.md` §8.
 

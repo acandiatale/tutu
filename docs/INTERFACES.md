@@ -17837,3 +17837,46 @@ index. A class of another library that is packed into a framework jar counts as 
 location: package <p>` and `class file for … not found` are not covered. The `managed artifacts under …` line of other
 packages is still not checked against the repository. Not verified with a real framework project, real Maven or a real
 LLM.
+
+## v2.1z-ga — a stored fix script that never helped and has failed is not run again, and is not extended
+
+**Spent version** (`sbmig.errors.cases.is_spent(s)`, `has_helped(s)`; both take any object, a missing field counts as
+empty). A stored version is spent when both hold:
+- it has not helped: `status` is not `proven`, `successes == 0`, and no `ScriptRun` in `runs` has a result in
+  `SUCCESS_RESULTS`, whatever the run's scope;
+- it has failed: `failures >= 1`, or a `ScriptRun` in `runs` has a result in `FAILURE_RESULTS` or `OUT_OF_SCOPE`,
+  whatever the run's scope.
+A version with nothing on record is not spent, nor is one whose only results are `partial` / `inconclusive`.
+The rule only reads: nothing is written to the KB, and a KB on disk needs no migration.
+
+**Picks.** `CaseStore.best`, `CaseStore.latest`, `stored_next` and `stored_best` never return a spent version. The other
+filters and the rank are unchanged. `stored_best` also skips one that a foreign store's own `best` returns.
+
+**Ladder** (`plan_script_step`). A `reuse` attempt of this run with an outcome in `FAILED_OUTCOMES`, whose stored version
+has not helped, is never the augment base. A version that cannot be looked up, or that resolved the case at another
+place in this run (`elsewhere`), counts as having helped. With no other base the step is `new`:
+- `why`: `new fix for case <id> (request <n>/<m>: stored v<N> failed here and has never resolved the case, so it is not
+  extended)`
+- `kb_line`: `KB 탐색: <stored part> → 저장본 v<N>은 해결한 적이 없어 보강하지 않음 → LLM 에 새 수정 요청 (<n>/<m>)`
+An earlier attempt of this run with code (an LLM script, or a failed reuse of a version that has helped) stays a base.
+A version that becomes spent during the run does not make a lower-ranked one a first pick: that one runs only as the next
+stored version, within `script.reuse_versions`.
+
+**Hint** (`FileKnowledgeBase.match`). The `last solution — …` hint of a case is not given when its newest stored version
+that is not retired is spent: `add_script` writes that text before the script runs, so it describes the failed fix. The
+`CaseHit` of an older version that is still picked then carries no hint. A case without a stored version, or whose newest
+one is not spent, keeps its hint. The text itself stays in `case.json`.
+
+**Text.** A case whose versions are all unusable reads `케이스는 있으나 쓸 스크립트 없음 (v1 unverified 0/2)` (successes /
+failures). A spent version that failed only under another scope has 0 failures of its own and adds `, v<N> 다른 범위에서
+실패 <n>` inside the brackets.
+
+**Limits.**
+- A version that helped once and fails ever since is still picked.
+- Nothing retires or deletes a spent version; a person still can (`sbmig kb cases retire`). `sbmig kb cases activate`
+  does not make one pickable, because its record is unchanged.
+- The counters keep counting only runs of the version's own scope; the rule reads `runs` for the other scopes, and `runs`
+  is capped by `errors.script_runs`.
+
+With no spent version in the KB and no failed reuse of a version that has not helped, every pick, step, hint and line is as
+before.

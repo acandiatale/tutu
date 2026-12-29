@@ -240,3 +240,19 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the index knows the official group id only. (2) Do not build the index before a case misses a package: it may
   download jars. (3) Do not pair a name with another group id than the official one in such a run: the old versions are
   under the others.
+
+### A stored fix script that has only failed is not run again and not extended (2026-12-29, v2.1z-ga).
+- **A stored fix script that has only failed is not run again and not extended (2026-12-29, v2.1z-ga).** A company
+  project kept getting a dependency the repository does not have, in every run, until the user emptied the KB folder.
+  The pick was the newest `unverified` version whatever its record, its failure was handed to the LLM as the script to
+  extend, and each extension became the next run's newest version. Now `is_spent` (`sbmig/errors/cases.py`: no run on
+  record helped, at least one did not, in any scope) keeps such a version out of every pick, and `plan_script_step`
+  asks for a new fix when a reuse that has never helped fails. Contract: `docs/INTERFACES.md` "v2.1z-ga". **Rule: a KB
+  shared by many projects cannot be emptied at a deployment, so a bad record is made harmless when it is read, never by
+  an edit of the KB.** What not to do: (1) do not read only `successes` / `failures`: they count the version's own
+  scope, the other scopes are in `runs`. (2) Do not call a version with nothing on record spent: it has not had its
+  try. (3) A version can become spent in the middle of a run; the next one in rank is then the NEXT stored version
+  (`script.reuse_versions`), not a first pick (`_ran_ahead`). (4) `sbmig kb cases activate` does not bring a spent
+  version back: its record still says that it only failed. (5) The case's `last_solution` is written when a script is
+  stored, before it runs: `FileKnowledgeBase.match` gives no such hint while the newest version that is not retired is
+  spent, or the prompt of the new fix would describe the failed one.

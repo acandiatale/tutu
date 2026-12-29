@@ -330,6 +330,7 @@ class CaseScripts(_Guarded):
     def best(self, case_id: str) -> Optional[tuple[Any, str]]:
         """재사용할 스크립트 버전의 (CaseScript, 코드)를 반환한다.
         검증된(proven) 최신 버전을, 없으면 미검증(unverified) 최신 버전을 고른다.
+        해결한 적 없이 실패만 한 버전은 고르지 않는다.
         저장된 스크립트가 없으면 None을 반환한다. 그러면 수정 루프는 LLM에 새 스크립트를 요청한다."""
         got = self._call("best", case_id)
         if not got:

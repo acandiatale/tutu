@@ -12,7 +12,7 @@
 이 문서에 자주 나오는 말은 세 가지입니다.
 - 케이스: 같은 종류의 오류를 묶은 것입니다. L2 서명(`signature_generic`)이 같으면 한 케이스이고, 여러 파일에 걸칠 수 있습니다. `case_id`는 그 서명의 해시입니다.
 - 시도(`FixAttempt`): 케이스 하나에 수정을 한 번 적용한 것입니다. 출처는 저장된 스크립트를 다시 쓴 `kb-script`, LLM이 답한 `llm-new`, `llm-augment`, `llm-edit`,
-  그리고 LLM 없이 sbmig가 먼저 해 보는 사전 시도인 `sbmig-parent` / `sbmig-framework-group` / `sbmig-version` / `sbmig-resources` / `sbmig-bundled` / `sbmig-jakarta`가 있습니다.
+  그리고 LLM 없이 sbmig가 먼저 해 보는 사전 시도인 `sbmig-parent` / `sbmig-framework-group` / `sbmig-version` / `sbmig-resources` / `sbmig-bundled` / `sbmig-jakarta` / `sbmig-framework-artifact`가 있습니다.
 - 라운드: 같은 빌드 결과를 놓고 케이스마다 한 번씩 시도하는 묶음입니다. 적용된 것이 하나도 없으면 다시 빌드하지 않고 같은 빌드 결과로 한 라운드를 더 돕니다.
 
 ## 흐름 한눈에 보기
@@ -103,7 +103,7 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 | 2.3 | `BuildFixLoop._decide` | `sbmig/loop/fixloop.py` | 케이스를 어떻게 할지 triage에 물어 결정을 받습니다. triage가 예외를 던지면 사람에게 넘기는 ESCALATE로 처리합니다. |
 | 2.4 | `DecisionEngine.decide` | `sbmig/triage/decide.py` | 케이스를 시도할지, 차단할지, 사람에게 넘길지 정해 SCRIPT / BLOCKED / ESCALATE로 돌려줍니다. 이미 차단된 케이스인지, 사람이 고정한 차단인지, 저장소 전송 실패인지를 먼저 봅니다. 그다음 다시 쓸 저장된 스크립트가 있는지 보고, 프로젝트에서 고칠 수 없는 오류인지(`classify_blocked`와 `loop.blocked_policy`) 봅니다. 마지막으로 LLM을 쓸 수 있는지, 한도와 예산이 남았는지 확인합니다. |
 | 2.4.1 | `classify_blocked` | `sbmig/triage/blocked.py` | 프로젝트 안에서는 고칠 수 없어 보이는 오류인지 판단하고 그 사유를 정합니다. javax API, API 비호환, 아티팩트 없음, 플러그인, 저장소, 파일 잠금, reactor 중복 등이 사유입니다. `_block_needs_owner`도 이 함수를 부르고, `_register_blocked`는 이미 만들어진 후보를 받습니다. |
-| 2.5 | `plan_script_step` | `sbmig/triage/scripts.py` | 이 케이스에 다음으로 무엇을 해 볼지 정합니다. 이번 실행이 다른 위치에서 같은 케이스를 해결했으면 그 버전을 먼저 다시 실행합니다. 그다음은 아직 돌리지 않은 저장된 스크립트(`script.reuse_versions`), 앞 스크립트를 고쳐 쓰는 보강(augment), 새로 묻는 신규(new) 순서입니다. 한도에 닿으면 mode가 None입니다. |
+| 2.5 | `plan_script_step` | `sbmig/triage/scripts.py` | 이 케이스에 다음으로 무엇을 해 볼지 정합니다. 이번 실행이 다른 위치에서 같은 케이스를 해결했으면 그 버전을 먼저 다시 실행합니다. 그다음은 아직 돌리지 않은 저장된 스크립트(`script.reuse_versions`), 앞 스크립트를 고쳐 쓰는 보강(augment), 새로 묻는 신규(new) 순서입니다. 방금 실패한 저장본이 한 번도 해결한 적이 없으면 보강하지 않고 신규로 묻습니다. 한도에 닿으면 mode가 None입니다. |
 | 2.6 | `BuildFixLoop._stored_not_for` | `sbmig/loop/fixloop.py` | 저장된 스크립트를 이 케이스에 쓰면 안 되는지 봅니다. `web.xml` 등록을 옮긴 클래스에서 javax 라이브러리 때문에 난 오류가 그렇습니다. 그런 스크립트에는 다른 실행의 저장소와 `web.xml`에서만 맞는 이유가 적혀 있기 때문입니다. |
 | 2.7 | `BuildFixLoop._decide_without_stored` | `sbmig/loop/fixloop.py` | 저장된 스크립트가 없는 것으로 보고 결정과 시도 방식을 다시 정합니다. 차단 정책과 한도는 그대로 적용합니다. 스크립트는 지우지 않고, 쓰지 않은 이유를 저널 `script_reuse_skipped`에 남깁니다. |
 | 2.8 | `BuildFixLoop._owner_cause` | `sbmig/loop/fixloop.py` | 소유팀이 결정해야 한다고 차단된 케이스와 원인이 같은지 봅니다. 오류가 난 파일이나 아티팩트가 같으면 LLM에 묻지 않고 같은 사유로 차단합니다. |
@@ -123,7 +123,7 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
-| 1 | `BuildFixLoop._pre_tries` | `sbmig/loop/fixloop.py` | LLM 없이 해 볼 수 있는 사전 시도의 목록을 돌려줍니다. `sbmig-parent`, `sbmig-framework-group`, `sbmig-version`, `sbmig-resources`, `sbmig-bundled`, `sbmig-jakarta` 순서이고, 프레임워크 실행에는 `sbmig-parent`가 없습니다. |
+| 1 | `BuildFixLoop._pre_tries` | `sbmig/loop/fixloop.py` | LLM 없이 해 볼 수 있는 사전 시도의 목록을 돌려줍니다. `sbmig-parent`, `sbmig-framework-group`, `sbmig-version`, `sbmig-resources`, `sbmig-bundled`, `sbmig-jakarta`, `sbmig-framework-artifact` 순서이고, 프레임워크 실행에는 `sbmig-parent`가 없습니다. |
 | 2 | `BuildFixLoop._parent_attempt` | `sbmig/loop/fixloop.py` | 프로젝트가 쓰던 사내 부모 버전이 저장소에 없으면 설정된 버전으로 맞춥니다. `openrewrite.unresolvable_asis_parent: align`(기본값)일 때만 하고, 부모 좌표마다 실행당 한 번만 합니다. |
 | 2.1 | `BuildFixLoop._framework_group_attempt` | `sbmig/loop/fixloop.py` | 프레임워크를 올린 실행에서만 돕니다. 프로젝트 pom이 프레임워크 아티팩트를 다른 groupId로 선언해 Maven이 찾지 못했고, 올린 버전이 `upgrade.group_id`에 있으면 그 선언의 groupId를 바꿉니다. 아티팩트마다 실행당 한 번만 합니다. |
 | 3 | `BuildFixLoop._version_attempt` | `sbmig/loop/fixloop.py` | 버전이 빠진 의존성에 알맞은 버전을 찾아 적어 줍니다. 원래 빌드에서 쓰던 버전, 목표 Boot BOM의 버전, 저장소의 최신 릴리스 순서로 찾습니다. |
@@ -269,7 +269,7 @@ Orchestrator._step_verify 가 최종 빌드를 한 번 더 한다
 | 3 | `CaseScripts.credit` | `sbmig/loop/entries.py` | 저장된 스크립트를 실행한 결과를 KB에 넘겨 기록합니다. |
 | 4 | `CaseStore.credit` | `sbmig/errors/cases.py` | 스크립트 버전마다 실적을 쌓습니다. 성공 수, 실패 수, 프로젝트, 실행 기록(라운드, 번호, 실패 이유, 오류 수, 파일)이 남습니다. 그 버전을 만든 프로젝트가 아닌 다른 프로젝트에서도 성공하면(`improved`, `build_ok`) 상태가 `unverified`에서 `proven`으로 올라갑니다. 이때 실행의 범위가 버전의 범위와 같아야 합니다. 다른 케이스와 서로 되돌리는 왕복이 일어나 그 성공이 취소되면 다시 `unverified`가 될 수 있습니다. |
 | 5 | `CaseStore.mark_non_idempotent` | `sbmig/errors/cases.py` | 두 번 돌리면 결과가 달라지는(멱등이 아닌) 버전에 표시를 합니다. 표시된 버전은 다시 쓰지 않습니다. |
-| 6 | `CaseStore.best` | `sbmig/errors/cases.py` | 저장된 버전 가운데 다음 실행이 다시 쓸 것을 고릅니다. 실행과 범위가 같은 버전을 먼저 보고, 그 안에서는 최신 proven, 그다음 최신 unverified 순서로 고릅니다. retired 버전, 멱등이 아닌 버전(`non_idempotent`), 왕복 표시(`round_trip`)가 있는 버전은 고르지 않습니다. |
+| 6 | `CaseStore.best` | `sbmig/errors/cases.py` | 저장된 버전 가운데 다음 실행이 다시 쓸 것을 고릅니다. 실행과 범위가 같은 버전을 먼저 보고, 그 안에서는 최신 proven, 그다음 최신 unverified 순서로 고릅니다. retired 버전, 멱등이 아닌 버전(`non_idempotent`), 왕복 표시(`round_trip`)가 있는 버전은 고르지 않습니다. 해결한 기록 없이 실패한 기록만 있는 버전도 고르지 않습니다. |
 | 7 | `FileKnowledgeBase.record_run` | `sbmig/kb/store.py` | 실행이 끝날 때 오류 목록 전체를 `kb-v2/errors.jsonl`과 `cases.md`에 기록합니다. 02 문서 10절에서 설명합니다. |
 
 KB는 데이터베이스가 아니라 파일로 되어 있습니다(`kb-v2/`). 시험과 시연에서는 `out/` 아래의 KB만 씁니다. 케이스의 내용은 KB 폴더의 `cases.md`와 `cases/<case_id>/`(`case.json`, `fix_v<N>.py`)에서 볼 수 있습니다.

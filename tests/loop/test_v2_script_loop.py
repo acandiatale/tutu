@@ -4,6 +4,8 @@ scoring, rollback before the next try, no partial application of a failed script
 error list: test_v21_loop.py."""
 from __future__ import annotations
 
+import pytest
+
 from sbmig.core.models import BlockReason, BuildError, DecisionKind, ErrorKind, Phase
 from sbmig.loop import BuildFixLoop, LazyFixer, LoopBudget, NullKnowledgeBase
 from sbmig.triage import Triager
@@ -178,18 +180,21 @@ def test_reuse_failure_is_rolled_back_and_augmented_with_its_base(cfg, ws):
     assert (reuse.source, aug.source) == ("kb-script", "llm-augment")
 
 
-def test_an_unverified_stored_script_runs_first_too(cfg, ws):
-    """v2.1: the store's best = proven newest, else unverified newest — an unproven script is run before any LLM call."""
+@pytest.mark.parametrize("failures,steps", [
+    (0, [("reuse", 1, "no_change"), ("new", 2, "build_ok")]),        # nothing on record: it gets its try
+    (2, [("new", 2, "build_ok")])])                                  # it has only failed: not run, not extended
+def test_an_unverified_stored_script_runs_first_too(cfg, ws, failures, steps):
+    """The store's best = proven newest, else unverified newest: an unproven script is run before any LLM call, unless
+    it has only failed. One that has never helped is not the base of an augment."""
     kb = FakeKB()
     kb.cases.seed(CASE, write_script({"x.txt": "1"}).code, status="unverified", successes=0, projects=(),
-                  failures=2)
+                  failures=failures)
     fixer = FakeFixer(scripts=[write_script({FOO: FIXED})])
     pr = make_loop(cfg, ws, broken_build(FOO), fixer, kb=kb).run(Phase.VERIFY, "package", 3)
     assert pr.ok
-    assert [(a.script_mode, a.script_version, a.outcome) for a in pr.attempts] == [
-        ("reuse", 1, "no_change"), ("augment", 2, "build_ok")]
+    assert [(a.script_mode, a.script_version, a.outcome) for a in pr.attempts] == steps
     ctx = fixer.script_calls[0][1]
-    assert ctx.script_mode == "augment" and ctx.script_base.version == 1 and ctx.script_base.outcome == "no_change"
+    assert ctx.script_mode == "new" and ctx.script_base is None
 
 
 def test_reuse_off_extends_the_stored_version(cfg, ws):

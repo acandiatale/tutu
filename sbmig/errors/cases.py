@@ -169,6 +169,28 @@ def own_run(s: CaseScript, r: ScriptRun) -> bool:
     return scope_of(r.scope) == scope_of(s.scope)
 
 
+def _run_results(s: Any) -> set[str]:
+    # 실행 기록의 결과 이름. 범위는 가리지 않는다
+    return {str(getattr(r, "result", "") or "") for r in (getattr(s, "runs", None) or [])}
+
+
+def has_helped(s: Any) -> bool:
+    """저장 버전이 한 번이라도 케이스를 해결한 기록이 있는지 확인한다. 실행의 범위는 가리지 않는다.
+    proven 버전은 해결한 것으로 본다. 필드가 없는 객체도 받는다."""
+    return getattr(s, "status", "") == "proven" or int(getattr(s, "successes", 0) or 0) > 0 \
+        or not SUCCESS_RESULTS.isdisjoint(_run_results(s))
+
+
+def is_spent(s: Any) -> bool:
+    """저장 버전이 해결한 적은 없고 실패한 기록만 있는지 확인한다. 이런 버전은 다시 고르지 않는다.
+    기록이 하나도 없는 버전은 아직 실행해 볼 기회가 있으므로 False다.
+    횟수는 자기 범위의 실행만 세므로 다른 범위의 실패는 실행 기록에서 읽는다. KB에는 아무것도 쓰지 않는다."""
+    if has_helped(s):
+        return False
+    return int(getattr(s, "failures", 0) or 0) > 0 \
+        or not (FAILURE_RESULTS | {OUT_OF_SCOPE}).isdisjoint(_run_results(s))
+
+
 def scope_label(scope: Any) -> str:
     """로그와 힌트에 쓸 범위 이름을 반환한다(``full migration`` / ``jdk-jakarta (reduced scope)``)."""
     v = scope_of(scope)
@@ -262,6 +284,18 @@ def scripts_text(case: CaseInfo, *, failures: bool = False) -> str:
         t = f"v{s.version}{sc} {s.status}{marks} {s.successes}/{s.failures}"
         return t + (f" — {_short(s.last_failure, 80)}" if failures and s.last_failure else "")
     return ("; " if failures else ", ").join(one(s) for s in case.scripts) or "-"
+
+
+def no_usable_text(scripts: Iterable[Any]) -> str:
+    """저장된 버전은 있지만 고를 것이 없을 때의 구절을 만든다. 버전마다 상태와 성공 / 실패 수를 적는다.
+    다른 범위에서만 실패해 실패 수가 0인 버전은 그 횟수를 따로 적는다."""
+    scripts = list(scripts)
+    text = scripts_text(CaseInfo.model_construct(scripts=scripts))
+    bad = FAILURE_RESULTS | {OUT_OF_SCOPE}
+    for s in scripts:
+        if s.status != "retired" and not s.failures and is_spent(s):
+            text += f", v{s.version} 다른 범위에서 실패 {sum(1 for r in s.runs if r.result in bad)}"
+    return f"케이스는 있으나 쓸 스크립트 없음 ({text})"
 
 
 def run_reason(result: str, note: str = "", head: str = "") -> str:
@@ -738,6 +772,7 @@ class CaseStore:
         """먼저 실행할 스크립트를 고른다.
         묻는 실행과 범위가 같은 버전이 먼저다. 그 안에서는 최신 proven, 최신 unverified 순이다.
         retired, 비멱등(``non_idempotent``), 왕복(``round_trip``) 버전과 파일이 없는 버전은 고르지 않는다.
+        해결한 적 없이 실패만 한 버전(:func:`is_spent`)도 고르지 않는다.
         고를 것이 없으면 None을 반환한다.
 
         Rank = (same scope as ``scope``, proven, version), newest first: a version of the asking run's scope
@@ -750,7 +785,8 @@ class CaseStore:
         # 두 번째 실행에서 또 파일을 바꾸는 버전은 다음 프로젝트를 반쯤 고친 채로 망가뜨린다. 재사용하지 않는다
         # 다른 케이스와 서로의 수정을 되돌린 버전도 다시 실행하면 같은 왕복을 되풀이한다. 재사용하지 않는다
         ranked = sorted((s for s in self.scripts(case_id)
-                         if s.status != "retired" and not s.non_idempotent and not s.round_trip),
+                         if s.status != "retired" and not s.non_idempotent and not s.round_trip
+                         and not is_spent(s)),
                         key=lambda s: (scope_of(s.scope) == want, s.status == "proven", s.version), reverse=True)
         for s in ranked:
             code = self.code(case_id, s.version)
@@ -760,11 +796,12 @@ class CaseStore:
 
     def latest(self, case_id: str) -> Optional[tuple[CaseScript, str]]:
         """retired가 아닌 가장 최신 버전을 반환한다. 보강 요청의 바탕으로 쓴다.
+        해결한 적 없이 실패만 한 버전(:func:`is_spent`)은 건너뛴다.
         다른 L2가 쓰는 케이스 ID면 None을 반환한다."""
         if case_id in self._foreign:
             return None
         for s in sorted(self.scripts(case_id), key=lambda s: s.version, reverse=True):
-            code = self.code(case_id, s.version) if s.status != "retired" else None
+            code = self.code(case_id, s.version) if s.status != "retired" and not is_spent(s) else None
             if code:
                 return s, code
         return None
@@ -1204,7 +1241,7 @@ class CaseStore:
             scope = SCOPE_COMPLETION                      # 마무리 케이스의 버전은 모두 이 범위다
         best = self.best(case_id, scope)
         if best is None:
-            return ("케이스는 있으나 쓸 스크립트 없음 (" + scripts_text(case) + ")") if case.scripts else \
+            return no_usable_text(case.scripts) if case.scripts else \
                 f"저장된 스크립트 없음 (케이스는 {len(case.projects)}개 프로젝트에서 봄)"
         s = best[0]
         other = f", 다른 범위: {scope_of(s.scope)}" if scope_of(s.scope) != scope_of(scope) else ""
