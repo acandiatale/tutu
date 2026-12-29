@@ -257,3 +257,15 @@ Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "jakar
 Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "framework floor" | Select-Object -First 4 | ForEach-Object { $_.Line }
 Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "framework_floor" | Select-Object -First 2 | ForEach-Object { $j = $_.Line | ConvertFrom-Json; "result: " + $j.result + " | floor: " + $j.floor + " | lowest: " + $j.lowest + " | checked: " + $j.checked; $j.items | ForEach-Object { "item: " + $_.source + " | " + $_.artifact + " | " + $_.version + " | " + $_.where + " | " + $_.why } }
 ```
+
+## 27. 모듈 밖 폴더를 옮긴 뒤 「옮긴 구조로 원래 산출물을 다시 만들지 못했습니다(빌드가 실패했습니다)」로 멈췄을 때
+
+사유에 「모듈 밖 폴더의 파일로 산출물을 만드는데, 그 파일을 모듈 안으로 옮기지 못해 이관을 진행하지 않았습니다」와 「빌드가 실패했습니다」가 함께 나왔을 때 실행한다. 파일을 옮긴 뒤의 빌드가 어떤 의존성을 찾지 못했는지를 본다.
+
+`<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로 바꾼다(꺾쇠까지 지운다). 첫 명령은 옮긴 파일 수와 되돌린 이유다. 둘째 명령은 옮긴 뒤의 빌드가 찾지 못한 jar 줄(앞의 3개)이고, 셋째 명령은 그 줄의 수다. 둘째 명령의 경로가 `DEV\lib` 아래를 가리키면 pom이 `systemPath`로 가리키는 jar를 정규화가 모듈 안으로 옮긴 것이다. 한 줄도 나오지 않으면 다른 원인이다.
+
+```powershell
+Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "layout_normalize_" | Select-Object -First 4 | ForEach-Object { $j = $_.Line | ConvertFrom-Json; $j.event + " | module: " + $j.module + " | moved: " + $j.moved + " | copied: " + $j.copied + " | why: " + $j.why }
+Select-String -Path "<실행 폴더>\logs\*.log" -SimpleMatch -Pattern "at specified path" | Select-Object -First 3 | ForEach-Object { $_.Filename + " | " + $_.Line }
+(Select-String -Path "<실행 폴더>\logs\*.log" -SimpleMatch -Pattern "at specified path").Count
+```
