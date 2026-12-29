@@ -246,3 +246,14 @@ Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "blocked (
 Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "sbmig jakarta" | Select-Object -First 4 | ForEach-Object { $_.Line }
 Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "jakarta_try" | Select-Object -First 3 | ForEach-Object { $j = $_.Line | ConvertFrom-Json; "libraries: " + ($j.libraries -join ", "); $j.plan | ForEach-Object { "plan: " + $_.pom + " : " + $_.from + " -> " + $_.to }; $j.notes | ForEach-Object { "note: " + $_ }; $j.skipped | ForEach-Object { "skipped: " + $_.build + " : " + $_.why } }
 ```
+
+## 26. 지원 버전보다 낮은 프레임워크 프로젝트가 거절되지 않고 진행됐을 때
+
+로그에 프레임워크를 낮은 버전에서 새 버전으로 올린다는 줄이 있는데(예: `1.0 -> 6.0.0`) 실행이 거절되지 않고 진행됐을 때 실행한다. 버전 하한 검사가 돌았는지, 돌았다면 어떤 선언을 보고 무엇이라고 판단했는지를 본다.
+
+`<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로 바꾼다(꺾쇠까지 지운다). 첫 명령은 하한 검사의 로그 줄이다. 한 줄도 나오지 않으면 이 실행이 읽은 설정에 `framework.min_supported_version` 값이 없는 것이다(값이 비어 있으면 검사하지 않는다). 그때는 `config\artifacts.yml`의 `framework:` 아래에 `min_supported_version: "4"`처럼 따옴표로 감싸 적는다. `upgrade.min_version`은 올릴 목표 버전의 하한이라 이 검사와 다른 값이다. 둘째 명령은 검사 기록에서 결과(`below` 거절, `ok` 통과, `unknown` 버전을 읽지 못함, `not-found` 볼 선언이 없음)와 판단에 쓴 항목을 보여 준다.
+
+```powershell
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "framework floor" | Select-Object -First 4 | ForEach-Object { $_.Line }
+Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "framework_floor" | Select-Object -First 2 | ForEach-Object { $j = $_.Line | ConvertFrom-Json; "result: " + $j.result + " | floor: " + $j.floor + " | lowest: " + $j.lowest + " | checked: " + $j.checked; $j.items | ForEach-Object { "item: " + $_.source + " | " + $_.artifact + " | " + $_.version + " | " + $_.where + " | " + $_.why } }
+```
