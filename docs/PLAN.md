@@ -3515,3 +3515,16 @@ Contract: docs/INTERFACES.md "v2.1z-fz".
 | Real Maven, a real LLM, the company's KB | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-ga".
+
+## Status — 2026-12-29, a javax-era library read from a jar file inside the project is replaced by the repository's Jakarta build (v2.1z-gb)
+
+| Part | State |
+|---|---|
+| `sbmig-jakarta` turns a system-scope declaration into a repository dependency (as uploaded, or wired by sbmig) | done |
+| The jar file stays; the hand-over names it and asks the owners to remove it | done |
+| A replaced jar is not wired again in the run, and the LLM is told not to re-add it | done |
+| The LLM is told that the version of a system-scope declaration changes nothing | done |
+| A declaration whose coordinates share no word with the class's package; a jar given by compiler arguments or a plugin | not done, stated as limits |
+| Real Maven, a real LLM, the company's project and repository | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-gb".

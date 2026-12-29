@@ -335,3 +335,15 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   modules are not candidates, also when a module is called like an in-house artifact.
 - Known: a `<classifier>` stays on the bumped artifact; an alias and the official name both declared give the same
   `g:a` twice; a mandatory artifact's `aliases` are still not read by the restructure.
+
+### A library a pom reads from a jar file is replaced by a repository dependency, not by a new version (2026-12-29, v2.1z-gb).
+- The user's report said the Jakarta build was found and the dependency was not changed. With `<scope>system</scope>` Maven
+  reads the file at `<systemPath>` and ignores the version. The swap changed the coordinates only, the same error came
+  back, the try was rolled back, and the LLM then edited the version in two poms for nothing.
+- Now the swap removes `<scope>` and `<systemPath>` too (`sbmig/loop/jakarta_place.py`). Contract `docs/INTERFACES.md`
+  "v2.1z-gb". Rules that are easy to break: (1) a declaration is matched to a jar by path or content, never by a similar
+  name; (2) the file is never deleted or moved, so the hand-over names every copy of it; (3) a line or a fact about a swap
+  is made from the poms as they are now, because a swap can be rolled back.
+- The form of the user's pom was not known when this was written; system scope was the most likely one.
+- Known: the locator gives no coordinates for a jar inside the project, so a declaration whose made-up coordinates share
+  no word with the class's package stays unmapped.

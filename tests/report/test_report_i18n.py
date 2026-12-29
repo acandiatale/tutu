@@ -704,7 +704,7 @@ def _loop_followup_lines() -> list[str]:
         # the conversion into a generated Spring Boot project refused or failed at intake (Orchestrator._intake_convert)
         *_convert_abort_lines(),
         # the conversion step's hand-over lines: nothing to convert, duplicate request mappings (sbmig/loop/convert.py)
-        *_convert_followup_lines(),
+        *_system_jar_lines(), *_convert_followup_lines(),
         # the two lines about the project's own code the conversion carried or left (sbmig.fwconvert.carry)
         *_carry_lines(),
         # v2.1z-dv: the one hand-over line of the XML bean definitions rewritten as Java configuration
@@ -760,6 +760,15 @@ def _carry_lines() -> list[str]:
 def _convert_followup_lines() -> list[str]:
     from tests.report.test_convert_followups_ko import lines
     return lines()
+
+
+def _system_jar_lines() -> list[str]:
+    """The line of a system-scope jar replaced by a repository build (tests/loop/test_gb_system_scope_jakarta.py runs it)."""
+    tail = (" is no longer on the build path: `app-back/pom.xml` takes `com.example.sso:ex-sso-client:2.0.0` from the "
+            "repository instead of the javax-era file. The file is still in the tree, and when the build packages its "
+            "folder, two builds of one library ship together: remove the file")
+    web = "`app/src/main/webapp/WEB-INF/lib/ex-sso-client-1.0.0.jar`"
+    return [f"jar file {web}{tail}", f"jar file `app-back/lib/ex-sso-client-1.0.0.jar`, {web}{tail}"]
 
 
 def _bean_java_lines() -> list[str]:

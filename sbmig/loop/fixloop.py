@@ -3391,6 +3391,8 @@ class BuildFixLoop:
 
         The `optional` fields (edit notes, major upgrades, verify guide) are dropped by an error list of the
         older shape."""
+        if att.source == SBMIG_JAKARTA_SOURCE:
+            self._sync_system_followups()               # 되돌린 교체의 인수인계 줄이 남지 않게 한다
         t = self._tries.get(id(att))
         if t is None:
             return
@@ -4235,7 +4237,7 @@ class BuildFixLoop:
             log.debug("case libraries for %s unavailable: %s: %s", c.id, type(e).__name__, e)
         facts = self._version_facts(c, libs) + self._added_facts(libs) + self._chain_property_facts(c, libs) + \
             self._package_facts(c) + self._resources_facts(c) + self._registration_facts(c, libs) + \
-            self._framework_group_facts(c) + self._missing_added_facts()
+            self._framework_group_facts(c) + self._missing_added_facts() + self._system_jar_facts(c, libs)
         try:
             out: list[str] = list(facts)
             javax_case = self._javax_case(c)
@@ -5090,12 +5092,20 @@ class BuildFixLoop:
             if lib.key in protected:
                 plan["notes"].append(f"{lib.key} is a configured in-house artifact: not swapped by sbmig ({b.coordinates} found)")
                 continue
-            poms = list(dict.fromkeys(p for p, g in deps if g.key == lib.key))
+            declared = jakarta_place.declared_as(self, lib, deps)     # pom과 그 pom에 쓰인 g:a
+            poms = list(declared)
+            off = next((k for k in declared.values() if self._is_framework_key(k) or k in protected), "")
+            if off:
+                plan["notes"].append(f"{lib.key} is declared as {off}, a framework or configured in-house artifact: not "
+                                     f"swapped by sbmig ({b.coordinates} found)")
+                continue
             b, old_jar, blind = self._jakarta_pick(c, lib, d, plan, alone=len(libs) == 1)
             if b is None:
                 continue
-            planned = [] if b.key != lib.key and not self._declared_directly(lib.key, poms) else \
-                [jakarta_place.plan_item(self, pom, lib, b, d) for pom in poms]
+            named = {p: lib.model_copy(update=dict(zip(("group_id", "artifact_id"), k.split(":"))))
+                     for p, k in declared.items()}
+            planned = [] if b.key != lib.key and not any(self._declared_directly(k, [p]) for p, k in declared.items()) else \
+                [jakarta_place.plan_item(self, pom, named[pom], b, d) for pom in poms]
             if not any(i is not None and (SBMIG_JAKARTA_SOURCE, i["pom"], f"{lib.key}->{i['build'].coordinates}")
                        not in self._pre_tried for i in planned):
                 # 선언한 pom이 없거나, 다른 모듈의 선언만 이미 바꿨다. 실패한 모듈의 pom에 선언을 넣는다
@@ -5303,7 +5313,8 @@ class BuildFixLoop:
                          "plan": [{"pom": i["pom"], "from": i["old"], "to": i["build"].coordinates, "version": i["version"],
                                    "managed_by": i["managed"], "source": i["build"].source, "how": i["build"].how,
                                    "major": i["build"].major_change,
-                                   **({"added": True, "through": i["through"]} if i.get("added") else {})}
+                                   **({"added": True, "through": i["through"]} if i.get("added") else {}),
+                                   **({"system_path": i["system"].path} if i.get("system") else {})}
                                   for i in items],
                          "notes": plan["notes"], **({"skipped": plan["skipped"]} if plan["skipped"] else {})})
         if not items:
@@ -5317,12 +5328,16 @@ class BuildFixLoop:
                  f"{i['build'].source}" + (f"; version managed by {i['managed']}" if i["managed"] else "")
                  + ("; a higher major — operator check" if i["build"].major_change else "") + ")" for i in items]
         notes += [self._added_line(i) for i in items if i.get("added")]
+        notes += [f"{i['pom']} read the jar file {i['system'].path} (system scope): <scope> and <systemPath> are removed, the "
+                  "file stays in the tree" for i in items if i.get("system")]
         notes += plan["notes"]
 
         def apply() -> ScriptRunResult:
             changed: list[str] = []
             for i in items:
                 changed += [p for p in apply_item(self, i) if p not in changed]
+                if i.get("system"):
+                    self._remember_system_swap(i)
                 # 바꾼 좌표를 기록한다. 되돌린 교체는 단계가 끝날 때 지운다(_drop_undone_swaps)
                 self.__dict__.setdefault("jakarta_swaps", {})[i["old"]] = i["build"].coordinates
                 self.__dict__.setdefault("_swap_versions", {}).setdefault(i["old"], set()).add(i["version"])
@@ -5377,9 +5392,83 @@ class BuildFixLoop:
         old, att = (self.__dict__.get("_swapped_from") or {}).get(lib.coordinates if lib is not None else "", (lib, None))
         return old if att is not None and att.outcome in ("reverted", "no_change", "inconclusive") else lib
 
+    # ------------------------------------------------------------------ system scope 선언을 저장소 의존성으로 바꾼 jar
+    def _remember_system_swap(self, i: dict[str, Any]) -> None:
+        """파일 대신 저장소의 jakarta 빌드를 쓰게 바꾼 선언을 기록한다. 같은 내용의 파일이 어디에 더 있는지도 적는다."""
+        from .jakarta_place import file_copies
+        s = i["system"]
+        files, sha = file_copies(self, s.path) if s.inside else ([s.path], "")
+        self.__dict__.setdefault("_system_swaps", {})[(s.pom, s.key)] = {
+            "pom": s.pom, "old": s.key, "path": s.path, "inside": s.inside, "files": files, "sha1": sha, "build": i["build"]}
+
+    def _system_swapped(self) -> list[dict[str, Any]]:
+        """파일을 읽던 선언을 바꾼 것 가운데 지금 pom에 남아 있는 것을 반환한다. 되돌린 것은 빠진다."""
+        from .jakarta_place import system_jars
+        swaps = list((self.__dict__.get("_system_swaps") or {}).values())
+        if not swaps:
+            return []
+        read = {s.path for s in system_jars(self)}
+        out: list[dict[str, Any]] = []
+        for w in swaps:
+            ed = self._pom_editor(w["pom"])
+            if w["path"] not in read and ed is not None and any(
+                    g.key == w["build"].key for g in [*ed.dependencies(), *ed.managed_dependencies()]):
+                out.append(w)
+        return out
+
+    def _sync_system_followups(self) -> None:
+        """바꾼 선언마다 인수인계 줄을 쓰고, 되돌린 선언의 줄은 지운다. 시도의 결과를 적을 때와 루프 끝에서 부른다."""
+        if not self.__dict__.get("_system_swaps"):
+            return
+        lines: dict[str, None] = {}
+        for w in self._system_swapped():
+            left = [f for f in w["files"] if self.ws.exists(f)] if w["inside"] else []
+            if left:
+                lines[f"jar file {', '.join(f'`{f}`' for f in left)} is no longer on the build path: `{w['pom']}` takes "
+                      f"`{w['build'].coordinates}` from the repository instead of the javax-era file. The file is still in "
+                      "the tree, and when the build packages its folder, two builds of one library ship together: remove "
+                      "the file"] = None
+        for old in self.__dict__.get("_system_lines") or ():
+            if old not in lines and old in self.followups:
+                self.followups.remove(old)
+        for line in lines:
+            self._followup(line)
+        self._system_lines = tuple(lines)
+
+    def _system_jar_facts(self, c: ErrorCluster, libs: list[GAV]) -> list[str]:
+        """jar 파일을 읽는 system 선언에 대해 프롬프트에 알리는 줄을 만든다. 예외를 던지지 않는다.
+        이미 바꾼 선언이면 예전 파일을 다시 넣지 말라고 쓴다.
+        아직 파일을 읽는 javax 라이브러리면 버전을 고쳐도 바뀌는 것이 없다고 쓴다."""
+        try:
+            from .jakarta_place import declared_as, system_jars
+            out = [f"sbmig replaced the jar file `{w['path']}` ({w['old']}, system scope) in `{w['pom']}` with the "
+                   f"repository's jakarta build {w['build'].coordinates}: do NOT re-add the old jar as a system dependency "
+                   "(two builds of one library never coexist); migrate the code to the API of the new build"
+                   for w in self._system_swapped()][:PACKAGE_FACTS_ARTIFACTS]
+            if not libs or not self._javax_case(c):
+                return out
+            deps, read = self._declared_dependencies(), {(s.pom, s.key): s for s in system_jars(self)}
+            protected = self._protected_version_keys() if read else set()
+            for lib in libs if read else []:
+                for at in declared_as(self, lib, deps).items():
+                    s = read.get(at)
+                    if s is None or self._is_framework_key(lib.key) or self._is_framework_key(s.key):
+                        continue
+                    line = (f"{s.key} is declared in `{s.pom}` with system scope: Maven reads the file `{s.path}` whatever "
+                            "<version> says, so a version edit there or in a parent pom changes nothing")
+                    if not protected & {lib.key, s.key}:
+                        line += ("; to use a build from the repository, remove <scope>system</scope> and <systemPath> from "
+                                 "that declaration and write the repository build's coordinates")
+                    out.append(line)
+            return out
+        except Exception as e:  # noqa: BLE001 - 정보 때문에 시도가 멈추면 안 된다
+            log.debug("system jar facts for %s unavailable: %s: %s", c.id, type(e).__name__, e)
+            return []
+
     def _drop_undone_swaps(self) -> None:
         """되돌린 교체의 기록을 지운다. 바꾼 좌표를 지금 선언한 pom이 없으면 되돌린 것이다.
         보고서는 남은 기록만 이번 실행이 바꾼 라이브러리로 읽는다."""
+        self._sync_system_followups()
         swaps = self.__dict__.get("jakarta_swaps") or {}
         if not swaps:
             return
@@ -5426,8 +5515,11 @@ class BuildFixLoop:
     def _bundled_wireable(self) -> list[JarCoordinate]:
         """연결할 수 있는 번들 jar를 반환한다.
         servlet, jsp, el, Tomcat 같은 컨테이너 API jar(``scope == "provided"``)와 ``_bundled_superseded``의 jar는
-        뺀다."""
+        뺀다. ``sbmig-jakarta``가 저장소의 jakarta 빌드로 바꾼 파일도 뺀다."""
         skip = {j.path for j in self._bundled_superseded()}
+        for w in self._system_swapped():
+            skip |= {j.path for j in getattr(self.profile, "bundled_jars", None) or []
+                     if j.path in w["files"] or (j.sha1 and j.sha1.lower() == w["sha1"])}
         return [j for j in getattr(self.profile, "bundled_jars", None) or []
                 if (j.scope or "compile") != "provided" and j.path not in skip]
 

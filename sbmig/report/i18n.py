@@ -3767,6 +3767,13 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
       r"\(found in the repository by its file name; its content is the same as the bundled jar's\)$"),
      r"\g<w>프로젝트에 포함된 jar `\g<n>` 파일을 `\g<p>`에 일반(compile) 의존성으로 추가했습니다(좌표 `\g<c>`). jar 안에 "
      r"좌표 정보가 없어 파일 이름으로 저장소를 검색해서 찾았고, 저장소의 jar와 내용이 같습니다."),
+    # jar 파일을 읽던 system 선언을 저장소의 jakarta 빌드로 바꾼 줄. fixloop.py의 _sync_system_followups를 바꾸면 함께 바꾼다
+    ((r"^(?P<w>⚠ ?)?jar file (?P<n>`[^`]+`(?:, `[^`]+`)*) is no longer on the build path: `(?P<p>[^`]+)` takes "
+      r"`(?P<c>[^`]+)` from the repository instead of the javax-era file\. The file is still in the tree, and when the "
+      r"build packages its folder, two builds of one library ship together: remove the file$"),
+     (r"\g<w>`\g<p>` 빌드에서 프로젝트 안의 jar 파일(\g<n>) 대신 저장소의 `\g<c>` 좌표를 쓰도록 바꿨습니다. 파일은 javax용 빌드라서 "
+      r"빌드에 쓰지 않지만 프로젝트에는 그대로 있습니다. 빌드가 그 폴더를 패키징하면 같은 라이브러리의 빌드 두 개가 함께 "
+      r"들어가니 파일을 지워 주세요.")),
     # 최종 빌드 뒤 jar 파일 정리의 줄. sbmig/report/removed_jars.py의 handover_line을 바꾸면 함께 바꾼다
     ((r"^bundled jar clean-up: (?P<n>\d+) jar file\(s\) removed, the build takes the same libraries from the repository "
       r"and a rebuild confirmed the result(?:; (?P<d>\d+) of them had another version than the build takes now: verify "

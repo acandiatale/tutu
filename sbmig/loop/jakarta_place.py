@@ -2,11 +2,13 @@
 수정 루프의 사전 시도 ``sbmig-jakarta``가 쓴다. 어떤 빌드로 바꿀지는 수정 루프가 먼저 고른다.
 
 `plan_item` / `plan_added` make one item of `BuildFixLoop._jakarta_plan`, `apply_item` edits the poms. Contract:
-docs/INTERFACES.md "v2.1z-fd"."""
+docs/INTERFACES.md "v2.1z-fd"; a declaration that reads a jar file (`<scope>system</scope>`): "v2.1z-gb"."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import posixpath
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +23,8 @@ log = logging.getLogger("sbmig.loop.jakarta_place")
 
 MAX_TREE_POMS = 400                                     # 어느 의존성이 라이브러리를 가져오는지 찾을 때 읽는 pom 수
 MAX_TREE_DEPTH = 6
+# sbmig가 system 선언 앞에 쓰는 주석의 문구다. 선언을 저장소 의존성으로 바꾸면 이 주석도 지운다
+SYSTEM_COMMENT = "system scope keeps the build passing"
 
 
 # ------------------------------------------------------------------ 버전을 정하는 곳
@@ -77,14 +81,104 @@ def managed_build(loop: BuildFixLoop, d: JakartaDiscovery, b: JakartaBuild, vers
     return hit if hit.verified else None
 
 
+# ------------------------------------------------------------------ jar 파일을 직접 읽는 선언
+@dataclass
+class SystemJar:
+    """프로젝트 pom의 ``<scope>system</scope>`` 선언 하나를 담는 데이터 클래스.
+    Maven은 이 선언의 버전을 보지 않고 ``path``의 파일을 읽는다. ``inside``는 그 파일이 프로젝트 안에 있는지다."""
+    pom: str
+    key: str
+    path: str
+    inside: bool
+
+
+def is_system(ed: Any, el: Any) -> bool:
+    """의존성 요소가 저장소가 아니라 ``<systemPath>``의 파일을 읽는 선언이면 True를 반환한다."""
+    return (ed.text_of(el, "scope") or "") == "system" or bool(ed.text_of(el, "systemPath"))
+
+
+def system_jars(loop: BuildFixLoop) -> list[SystemJar]:
+    """프로젝트 pom들의 system scope 선언을 모두 찾아 읽는 파일의 경로를 풀어서 반환한다. 읽지 못한 pom은 뺀다.
+    dependencyManagement 항목도 넣는다. 속성을 풀지 못한 경로는 pom에 쓰인 그대로 두고 프로젝트 밖으로 본다."""
+    from sbmig.analyze.edges import resolve_system_path
+    out: list[SystemJar] = []
+    for raw in loop.ws.pom_files():
+        pom = posixpath.normpath(raw.replace("\\", "/"))
+        ed = loop._pom_editor(pom)
+        if ed is None:
+            continue
+        props: dict[str, str] = {"project.version": ed.effective_version() or "",
+                                 "project.artifactId": ed.artifact_id() or ""}
+        for _p, x in reversed(_chain(loop, pom)):       # 부모 pom이 정한 속성까지 쓴다. 가까운 pom의 값이 이긴다
+            props.update(x.properties())
+        for el in [*ed.dependency_elements(False), *ed.dependency_elements(True)]:
+            if not is_system(ed, el):
+                continue
+            text = ed.text_of(el, "systemPath") or ""
+            path, inside = resolve_system_path(text, posixpath.dirname(pom), props, Path(loop.ws.root))
+            out.append(SystemJar(pom, ed.gav_of(el).key, path or text, inside))
+    return out
+
+
+def digest(root: Path, rel: str) -> str:
+    """프로젝트 안 파일의 SHA-1을 반환한다. 읽지 못하면 빈 문자열이다."""
+    try:
+        return hashlib.sha1((root / rel).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def declared_as(loop: BuildFixLoop, lib: GAV, deps: list[tuple[str, GAV]]) -> dict[str, str]:
+    """라이브러리를 선언한 pom과 그 pom에 쓰인 g:a를 반환한다. 보통은 라이브러리의 g:a 그대로다.
+    어느 pom에도 그 g:a가 없으면 라이브러리의 jar 파일을 읽는 system 선언을 찾는다. 임시 좌표로 선언된 jar다.
+    같은 파일인지는 경로와 내용으로 본다. 이름이 비슷하다는 이유로 고르지 않는다."""
+    named = {p: lib.key for p, g in deps if g.key == lib.key}
+    if named:
+        return named
+    root = Path(loop.ws.root)
+    jars = [j for j in getattr(loop.profile, "bundled_jars", None) or [] if j.key == lib.key]
+    if not jars:
+        return {}
+    out: dict[str, str] = {}
+    for s in system_jars(loop):
+        if not s.inside:
+            continue
+        for j in jars:
+            sha = (j.sha1 or digest(root, j.path)).lower()
+            copy = posixpath.join(posixpath.dirname(s.pom), "lib", posixpath.basename(j.path))
+            if s.path == j.path or (digest(root, s.path) == sha if sha else s.path == copy):
+                out.setdefault(s.pom, s.key)
+    return out
+
+
+def file_copies(loop: BuildFixLoop, path: str) -> tuple[list[str], str]:
+    """(프로젝트 안에서 ``path``와 내용이 같은 jar 파일들, SHA-1)을 반환한다. ``path``가 맨 앞이다.
+    모듈의 lib로 복사한 jar는 원래 폴더에도 남아 있을 수 있다."""
+    root = Path(loop.ws.root)
+    sha = digest(root, path)
+    if not sha:
+        return [path], ""
+    size = (root / path).stat().st_size
+    same = []
+    for f in loop.ws.glob("*.jar"):
+        rel = f.replace("\\", "/")
+        try:
+            if rel != path and (root / rel).stat().st_size == size and digest(root, rel) == sha:
+                same.append(rel)
+        except OSError:
+            continue
+    return [path, *sorted(same)], sha
+
+
 # ------------------------------------------------------------------ 계획
 def plan_item(loop: BuildFixLoop, pom: str, lib: GAV, b: JakartaBuild, d: JakartaDiscovery) -> dict[str, Any] | None:
     """이 라이브러리를 선언한 pom 하나를 어떻게 고칠지 정한다. 고칠 것이 없으면 None이다.
     버전은 지금 프로젝트가 쓰는 자리에 쓴다. 의존성의 버전, 속성, 프로젝트 안의 dependencyManagement 항목이다.
     프로젝트 밖의 부모나 BOM이 버전을 정하면, 그 버전이 확인된 jakarta 빌드일 때만 버전 없이 둔다.
+    jar 파일을 읽는 system 선언이면 버전이 같아도 계획한다. 버전만 고쳐서는 읽는 파일이 바뀌지 않기 때문이다.
 
     `version` None = left to the outside manager (`managed` is its version); `own` = a direct declaration without a
-    version gets its own."""
+    version gets its own; `system` (only for a system-scope declaration) = the `SystemJar` it reads today."""
     chain = _chain(loop, pom)
     if not chain or chain[0][0] != pom:
         return None
@@ -101,6 +195,9 @@ def plan_item(loop: BuildFixLoop, pom: str, lib: GAV, b: JakartaBuild, d: Jakart
         if hit is not None:
             item.update(build=hit, version=None, managed=v)
         item["own"] = hit is None
+    if any(is_system(ed, e) for e in [*direct, *entry]):
+        item["system"] = next((s for s in system_jars(loop) if s.pom == pom and s.key == lib.key), None)
+        return item
     if b.key != lib.key or b.classifier:
         return item
     written = [v for v in (ed.gav_of(e).version for e in [*direct, *entry]) if v]
@@ -216,6 +313,9 @@ def apply_item(loop: BuildFixLoop, i: dict[str, Any]) -> list[str]:
     old = i["old"]
     og, _, oa = old.partition(":")
     direct, entries = _direct(ed, old), _managed(ed, old)
+    for el in [*direct, *entries]:
+        if is_system(ed, el):
+            _drop_system(ed, el)
     if b.key != old or b.classifier:
         ed.replace_dependency(og, oa, GAV(group_id=b.group, artifact_id=b.artifact, classifier=b.classifier))
     changed = [pom]
@@ -238,6 +338,16 @@ def apply_item(loop: BuildFixLoop, i: dict[str, Any]) -> list[str]:
                     changed.append(home[0])
     ed.save()
     return changed
+
+
+def _drop_system(ed: Any, el: Any) -> None:
+    """선언이 파일 대신 저장소의 jar를 쓰게 한다. scope와 systemPath를 지우고 jar 파일은 그대로 둔다.
+    예전 파일에 붙인 classifier와, sbmig가 이 선언 앞에 쓴 주석도 지운다."""
+    for name in ("scope", "systemPath", "classifier"):
+        ed.set_child_text(el, name, None)
+    prev = el.getprevious()
+    if prev is not None and not isinstance(prev.tag, str) and SYSTEM_COMMENT in (prev.text or ""):
+        ed.remove_node(prev)
 
 
 def _add(loop: BuildFixLoop, ed: Any, i: dict[str, Any]) -> list[str]:

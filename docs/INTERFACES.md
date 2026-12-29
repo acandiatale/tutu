@@ -17895,3 +17895,47 @@ failures). A spent version that failed only under another scope has 0 failures o
 
 With no spent version in the KB and no failed reuse of a version that has not helped, every pick, step, hint and line is as
 before.
+
+## v2.1z-gb — a javax-era library a pom reads from a jar file is replaced by the repository's Jakarta build
+
+A `<scope>system</scope>` declaration makes Maven read the file at `<systemPath>`; its `<version>` is a label. The swap
+`sbmig-jakarta` (v2.1z-e, v2.1z-fd) therefore turns such a declaration into a dependency on the repository. Which build is
+taken is unchanged (`_jakarta_pick`), and so is every declaration that is not system scope.
+
+**Finding the declaration** (`sbmig/loop/jakarta_place.py declared_as`). By the library's `g:a`. When no project pom
+declares that `g:a`, by the file: the system-scope declaration whose resolved `systemPath` is the path of a
+`profile.bundled_jars` entry with the library's `g:a`, or a file with the same SHA-1 (when the SHA-1 is not known,
+`<module>/lib/<file name>`). Never by a similar name. A declaration whose own or found `g:a` is a framework artifact or a
+configured in-house artifact is not swapped.
+
+**The edit** (`plan_item`, `apply_item`). New `g:a` and version by the place rules of v2.1z-fd, the build's classifier when
+it has one; `<scope>`, `<systemPath>`, the file's `<classifier>` and the comment `wire_bundled_jar` wrote before the
+declaration are removed. Such a declaration is planned also when its version already names the build. Every pom that
+declares the library is changed. The item carries `system` (`SystemJar`: pom, key, path, inside), the journal event
+`jakarta_try` carries `system_path` in that plan row, and only there. `PomEditor.replace_dependency` is unchanged.
+
+**The try** is committed, scored and rolled back like every `sbmig-jakarta` try. The jar file is never deleted or moved.
+
+**Hand-over** (`_sync_system_followups`, one line per pom, Korean pattern in `sbmig/report/i18n.py`): `jar file `<file>`, … is
+no longer on the build path: `<pom>` takes `<g:a:v>` from the repository instead of the javax-era file. The file is still in
+the tree, and when the build packages its folder, two builds of one library ship together: remove the file`. It names every
+jar of the tree with the same content, because the wired copy under `lib/` leaves the original where it was. The line of a
+swap that was rolled back is taken out again.
+
+**After a swap** `_bundled_wireable` leaves the file out, so `sbmig-bundled` does not wire it again in the run, and the
+prompt says not to re-add the old jar (`_system_jar_facts`).
+
+**Prompt fact** on a javax case whose library is declared with system scope, also without a verified build: Maven reads the
+file whatever `<version>` says, a version edit there or in a parent pom changes nothing, and what to remove to use a
+repository build. The last part is left out for a configured in-house artifact; a framework artifact gets no such line.
+
+**Limits.**
+- Only `<scope>system</scope>` declarations in `<dependencies>` and `<dependencyManagement>` of the project's own poms, not
+  those inside a `<profile>`. A jar that reaches the compiler another way (compiler arguments, a plugin) is not covered.
+- A library is matched to its declaration as before: by words the class's package shares with the declared `g:a`, by a jar
+  in the local repository, or by a bundled jar. A system-scope declaration whose coordinates share no word with the package
+  stays unmapped (`library_unmapped`): no swap and no fact.
+- The old file stays in the tree and in whatever the build packages from its folder. No pom edit for packaging.
+- A hand-over line written when the jar was wired ("publish the jar to Nexus …") is not taken out.
+- `includeSystemScope` stays on the Spring Boot plugin.
+- Not verified with the company's project, its repository or a real LLM.
