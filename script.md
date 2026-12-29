@@ -234,3 +234,15 @@ Struts 1 프로젝트인데 거절하지 않고 「흔적」이라고만 남긴 
 Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "Struts 1" | Select-Object -First 3 | ForEach-Object { $_.Line }
 Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "blocked (" | Select-Object -First 6 | ForEach-Object { $_.Line }
 ```
+
+## 25. 저장소에서 jakarta 빌드를 찾았다고 하고 의존성을 바꾸지 않았을 때 그 이유
+
+보고서의 막힌 항목에 「저장소에서 … 라이브러리의 jakarta 빌드를 찾았습니다」가 있는데 pom의 의존성은 그대로이고 빌드 실패로 끝났을 때 실행한다. sbmig가 그 빌드로 바꾸는 시도를 했는지, 하지 않았다면 어떤 이유를 남겼는지를 본다. 24번은 실행하지 않아도 된다.
+
+`<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로 바꾼다(꺾쇠까지 지운다). 첫 명령은 수정 루프가 막힌 항목의 사유 줄이다. 둘째 명령은 sbmig가 LLM 없이 jakarta 빌드로 바꾼 시도다. 한 줄도 나오지 않으면 시도하지 않은 것이다. 셋째 명령은 그 시도의 계획 기록에서 대상 라이브러리, 바꾸려던 내용, 남긴 메모, 고르지 않은 빌드와 이유만 뽑는다. 한 줄도 나오지 않으면 sbmig가 그 오류를 jakarta 빌드로 바꿀 대상으로 보지 않은 것이다.
+
+```powershell
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "blocked (" | Select-Object -First 6 | ForEach-Object { $_.Line }
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "sbmig jakarta" | Select-Object -First 4 | ForEach-Object { $_.Line }
+Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "jakarta_try" | Select-Object -First 3 | ForEach-Object { $j = $_.Line | ConvertFrom-Json; "libraries: " + ($j.libraries -join ", "); $j.plan | ForEach-Object { "plan: " + $_.pom + " : " + $_.from + " -> " + $_.to }; $j.notes | ForEach-Object { "note: " + $_ }; $j.skipped | ForEach-Object { "skipped: " + $_.build + " : " + $_.why } }
+```
