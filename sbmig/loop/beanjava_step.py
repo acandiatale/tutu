@@ -1,7 +1,7 @@
 """빌드가 통과한 뒤 결과가 불러오는 Spring XML의 빈 정의를 LLM으로 Java 설정 클래스로 옮기고, 빌드가 통과한 것만 남기는 모듈.
 Java 형태가 정해진 요소는 LLM 없이 옮긴다.
 
-Contract: docs/INTERFACES.md "v2.1z-dv" parts 1, 5, 6 and 9 (B), "v2.1z-fj" (elements by rule). `run_bean_java(orch, report, apps)` never raises:
+Contract: docs/INTERFACES.md "v2.1z-dv" parts 1, 5, 6 and 9 (B), "v2.1z-fj" and "v2.1z-gc" (elements by rule). `run_bean_java(orch, report, apps)` never raises:
 any exception inside goes through the take-back path (`_Abort` reasons, `rollback`). The pure part lives in the
 package `sbmig.beanjava` (implementer A) and is resolved lazily (`load_deps`) so that tests pass fakes through
 `deps=BeanJavaDeps(...)`. What the step needs from the orchestrator: `ws`, `cfg`, `budget`, `clock`,
@@ -48,7 +48,8 @@ RULE_LINE = ("Spring XML elements were moved to Java configuration by rule, with
              "{classes}); the build passed and the application was not started: start it and check: {checks}")
 # 요소의 이름마다 기동할 때 확인할 것. 차례가 곧 줄에 쓰는 차례다
 RULE_CHECKS = {"component-scan": "the classes the component scan finds", "aspectj-autoproxy": "the aspects",
-               "alias": "the beans used by an alias", "annotation-config": "the beans wired by annotations"}
+               "alias": "the beans used by an alias", "annotation-config": "the beans wired by annotations",
+               "scheduled-tasks": "the scheduled jobs run at their times", "scheduler": "the pool of the scheduler"}
 # 규칙 요소를 그대로 두지 않는 파일 이유. LLM의 답을 쓰지 못했어도 규칙 요소는 옮긴다
 RULE_WHYS = frozenset({"", "nothing-offered", "no-answer", "llm-error", "answer-rejected", "model-kept"})
 # 트리를 되돌리지 못한 단계의 인수인계 줄. 인수인계 목록의 맨 앞에 넣는다. 한국어 문장은 sbmig/report/i18n.py에 있다
@@ -168,19 +169,20 @@ def applied_line(files: Sequence[Mapping[str, Any]]) -> str:
     tags = [str(t).rsplit(":", 1)[-1] for r in ruled for t in _get(r, "by_rule")]
     kinds = [k for k in RULE_CHECKS if k in tags]
     return line + (RULE_TAIL if line else RULE_LINE).format(
-        elements=", ".join(f"{k} {tags.count(k)}" for k in kinds), classes=", ".join(_class_names(ruled)) or "none needed",
+        elements=", ".join(f"{k} {tags.count(k)}" for k in kinds), classes=", ".join(_class_names(ruled, scheduling=True)) or "none needed",
         checks=", ".join(RULE_CHECKS[k] for k in kinds))
 
 
-def _class_names(rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """줄마다 첫 Java 파일인 설정 클래스의 이름을 겹치지 않게 반환한다. Java 파일이 없는 줄은 뺀다."""
+def _class_names(rows: Sequence[Mapping[str, Any]], *, scheduling: bool = False) -> list[str]:
+    """줄마다 첫 Java 파일인 설정 클래스의 이름을 겹치지 않게 반환한다. Java 파일이 없는 줄은 뺀다.
+    ``scheduling``이면 규칙으로 만든 스케줄링 클래스의 이름도 넣는다."""
     names: list[str] = []
     for r in rows:
         java = [str(j) for j in list(_get(r, "java", None) or []) if str(j)]
-        if java:
-            simple = java[0].replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".java")
-            if simple not in names:
-                names.append(simple)
+        simple = [j.replace("\\", "/").rsplit("/", 1)[-1].removesuffix(".java") for j in java]
+        # 예약 작업은 설정 클래스 옆의 클래스에 있다. 확인할 사람이 찾도록 함께 말한다
+        names += [s for i, s in enumerate(simple) if (i == 0 or (scheduling and s.startswith(simple[0] + "Scheduling")))
+                  and s not in names]
     return names
 
 

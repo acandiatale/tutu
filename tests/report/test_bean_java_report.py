@@ -46,13 +46,19 @@ RULE_NO_CLASS_LINE = ("Spring XML elements were moved to Java configuration by r
                       "the beans wired by annotations")
 RULE_AND_BEANS_LINE = (ONE_CLASS_LINE + "; also moved by rule, without the LLM: component-scan 1 (classes: "
                        "ContextBeanConfig); check at start: the classes the component scan finds")
+RULE_JOBS_LINE = ("Spring XML elements were moved to Java configuration by rule, without the LLM: scheduled-tasks 1, "
+                  "scheduler 2 (classes: ABeanConfigScheduling); the build passed and the application was not started: "
+                  "start it and check: the scheduled jobs run at their times, the pool of the scheduler")
+RULE_JOBS_AND_BEANS_LINE = (ONE_CLASS_LINE + "; also moved by rule, without the LLM: scheduled-tasks 1 (classes: "
+                            "ContextBeanConfig, ContextBeanConfigScheduling); check at start: the scheduled jobs run at "
+                            "their times")
 UNCONFIRMED_NO_SHA = UNCONFIRMED_LINE.replace("0a1b2c3d4e5f", "?")
 
 
 def handover_lines() -> list[str]:
     """The step's hand-over lines in the exact shape of B's constants (also fed to tests/report/test_report_i18n.py)."""
     return [HANDOVER_LINE, ONE_CLASS_LINE, UNCONFIRMED_LINE, RULE_LINE, RULE_ALIAS_LINE, RULE_NO_CLASS_LINE,
-            RULE_AND_BEANS_LINE]
+            RULE_AND_BEANS_LINE, RULE_JOBS_LINE, RULE_JOBS_AND_BEANS_LINE]
 
 
 def rows_applied() -> list[dict]:
@@ -588,6 +594,12 @@ def test_the_rule_lines_are_the_ones_the_step_writes():
     assert applied_line([_rule_row("a", ["context:annotation-config"], java=False)]) == RULE_NO_CLASS_LINE
     one = {**_rule_row("a", ["context:component-scan"], beans=["x"]), "java": [f"{J}/ContextBeanConfig.java"]}
     assert applied_line([one]) == RULE_AND_BEANS_LINE
+    jobs = {**_rule_row("a", ["task:scheduler", "task:scheduled-tasks", "task:scheduler"]),
+            "java": [f"{J}/ABeanConfigScheduling.java"]}
+    assert applied_line([jobs]) == RULE_JOBS_LINE
+    both = {**_rule_row("a", ["t:scheduled-tasks"], beans=["x"]),
+            "java": [f"{J}/ContextBeanConfig.java", f"{J}/ContextBeanConfigScheduling.java"]}
+    assert applied_line([both]) == RULE_JOBS_AND_BEANS_LINE
 
 
 def test_the_rule_lines_read_in_korean():
@@ -598,7 +610,13 @@ def test_the_rule_lines_read_in_korean():
     assert both.startswith(tr_line("ko", ONE_CLASS_LINE)) and "`<context:component-scan>`" in both
     assert "컴포넌트 스캔으로 찾는 클래스가 모두 등록되는지도" in both
     assert "옮긴 클래스" not in tr_line("ko", RULE_NO_CLASS_LINE)
-    for line in (RULE_LINE, RULE_ALIAS_LINE, RULE_NO_CLASS_LINE, RULE_AND_BEANS_LINE):
+    assert tr_line("ko", RULE_JOBS_LINE) == (
+        "XML 파일에 있던 요소(`<task:scheduled-tasks>`, `<task:scheduler>`)를 LLM 없이 정해진 규칙대로 Java 설정으로 옮겼습니다. "
+        "빌드는 통과했지만 애플리케이션을 띄워 보지는 않았습니다. 띄워서 예약 작업이 정해진 시각에 실행되는지, 스케줄러의 풀 크기가 "
+        "전과 같은지 확인해 주세요. 옮긴 클래스: `ABeanConfigScheduling`")
+    assert tr_line("ko", RULE_JOBS_AND_BEANS_LINE).endswith("옮긴 클래스: `ContextBeanConfigScheduling`")
+    for line in (RULE_LINE, RULE_ALIAS_LINE, RULE_NO_CLASS_LINE, RULE_AND_BEANS_LINE, RULE_JOBS_LINE,
+                 RULE_JOBS_AND_BEANS_LINE):
         ko = tr_line("ko", line)
         assert not _wording_problems(ko) and "by rule" not in ko, ko
 
@@ -631,6 +649,18 @@ def test_beans_and_elements_are_counted_apart():
     assert "XML 파일에 있던 빈 정의 2개를 Java 설정 클래스 1개로 옮겼습니다." in ko and "LLM 없이 옮긴 XML 요소" in ko
 
 
+def test_scheduled_jobs_in_both_renderers():
+    row = {**_rule_row("a", ["task:scheduled-tasks", "task:scheduler"]), "java": [f"{J}/ABeanConfigScheduling.java"]}
+    rep = report(info(rows=[row]), [RULE_JOBS_LINE], [bj.FLAG_APPLIED])
+    en = section(render_markdown(rep, "en"), f"## {bj.TITLE_EN}")
+    assert f"- `<task:scheduled-tasks>` of `{R}/a.xml`: as a `@Bean` that registers the same jobs at the same times" in en
+    assert "also check that the scheduled jobs run at their times; that the scheduler's pool is as before" in en
+    ko = section(render_markdown(rep, "ko"), f"## {bj.TITLE_KO}")
+    assert f"- `{R}/a.xml`의 `<task:scheduler>`: 이름과 풀 크기가 같은 `ThreadPoolTaskScheduler` 빈으로 옮겼습니다." in ko
+    assert "같은 작업을 같은 시각에 실행하도록 등록하는 `@Bean`으로 옮겼습니다." in ko and "ABeanConfigScheduling" in ko
+    assert not _wording_problems(ko.replace(bj.TITLE_KO, ""))
+
+
 def test_a_tag_the_report_does_not_know_is_not_printed():
     rep = report(info(rows=[_rule_row("a", ["context:component-scan", "x:evil", "| pipe"])]), [], [bj.FLAG_APPLIED])
     for lang in ("en", "ko"):
@@ -648,6 +678,6 @@ def test_the_import_note_after_a_rule_only_run():
 def test_every_rule_kind_has_its_sentences():
     from sbmig.beanjava import elements as el
     from sbmig.loop.beanjava_step import RULE_CHECKS
-    kinds = {el.COMPONENT_SCAN, el.AUTOPROXY, el.ALIAS, el.ANNOTATION_CONFIG}
+    kinds = {el.COMPONENT_SCAN, el.AUTOPROXY, el.ALIAS, el.ANNOTATION_CONFIG, el.SCHEDULED_TASKS, el.SCHEDULER}
     for table in (bj.RULE_FORM_EN, bj.RULE_FORM_KO, bj.RULE_CHECK_EN, bj.RULE_CHECK_KO, RULE_CHECKS):
         assert set(table) == kinds

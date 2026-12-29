@@ -17947,3 +17947,54 @@ repository build. The last part is left out for a configured in-house artifact; 
 - The old file stays in the tree and in whatever the build packages from its folder. No pom edit for packaging.
 - `includeSystemScope` stays on the Spring Boot plugin.
 - Not verified with the company's project, its repository or a real LLM.
+
+## v2.1z-gc — scheduled jobs in the Spring XML move to Java configuration by rule
+
+An upgraded project kept an XML file, and with it the `@ImportResource`, that held nothing but `task:scheduled-tasks` and
+`task:scheduler`. Both elements join the set of "v2.1z-fj" (`sbmig/beanjava/elements.py rule_form`). They keep
+`offered=False` and their stay reason: the prompt, `ask.py` and what the model sees are unchanged.
+
+**What Spring registers** (the two parsers of spring-context 7.0.8, the version Boot 4.1.0 manages).
+
+| element | attributes | registers |
+|---|---|---|
+| `task:scheduler` | `id`, `pool-size` | a `ThreadPoolTaskScheduler` named by `id`, role infrastructure, `poolSize` only when written; its thread names start with the bean name |
+| `task:scheduled-tasks` | `scheduler`; children `task:scheduled` | one `ContextLifecycleScheduledTaskRegistrar` under a generated name, never lazy, `taskScheduler` = the bean named by `scheduler` |
+| `task:scheduled` | `ref`, `method`, one of `cron`, `fixed-delay`, `fixed-rate`, `trigger`; `initial-delay` | a `CronTask`, or an `IntervalTask` for both interval kinds (initial delay 0 when not written), around a `ScheduledMethodRunnable` of the bean and the method |
+
+**The Java form.** One class `<Target name>Scheduling` beside the file's configuration class (`XmlFile.scheduling_class`,
+`scheduling_path`; `elements.scheduling_source`), `@Configuration(proxyBeanMethods = false)`, found by the same component
+scan. It is a class of its own because the configuration class can be the LLM's text, into which only annotation lines are
+inserted. A file with only `task:` elements gets no other class.
+- A scheduler: `@Bean("<id>")`, `@Role(ROLE_INFRASTRUCTURE)`, `setPoolSize` when `pool-size` is written.
+- Each `task:scheduled-tasks`: a `@Lazy(false)` bean `<package>.<class>#tasks<n>` with the same task objects, in the order
+  of the file within each kind. No `@EnableScheduling`: the jobs do not depend on it in the XML either.
+- `ref` and `scheduler` are looked up by name with `getBean`, and the dependency is registered as an XML reference does it.
+  The bean may be defined in Java or in an XML file, and the jobs stop before it is destroyed.
+
+**Stays in the XML** (`namespace-element`, as before): an attribute or child not in the table; `trigger`; `${` or `#{` in any
+value; a padded or empty value; a `pool-size` that is not a decimal number from 1 to 2147483647; a delay that is not 1 to 18
+digits; a scheduler without `id`; a job without `ref` or `method`, or without exactly one of `cron`, `fixed-delay`,
+`fixed-rate`; `initial-delay` beside `cron`; a list without jobs or with more than 200. One staying job keeps its whole list.
+A scheduler stays when another element of the application's XML files defines the same name. `task:executor`,
+`task:annotation-driven`, elements in a nested `<beans>` and files left whole for a file reason stay.
+
+**Alias.** An `<alias>` that points at a scheduler of its own file moves when the scheduler moves.
+
+**Checks and plan.** An answer's helper file may not take the scheduling class's path (`checks.py`). A compile error in the
+class takes the file back without a second ask (`Plan.rule_only`).
+
+**Record and reports.** `by_rule` holds the tags as written, `counts.elements_rule` counts them. The kinds `scheduled-tasks`
+and `scheduler` are in `RULE_CHECKS` and the report tables: check that the jobs run at their times, and the scheduler's pool.
+The hand-over line names the scheduling class beside the configuration class.
+
+**Exact, and where not.** Started in original and result (`tests/beanjava/test_integration_rules_start.py`): cron,
+fixed-delay without a scheduler, fixed-rate with an initial delay; scheduler name, core size, thread prefix and role; each
+task's class, times, target bean and method; a job that runs, and the thread it runs on. One difference: the XML registers each
+runnable and each task object as an unnamed bean of its own, the Java form builds them inside the registrar.
+
+**Limits.** The application is not started by the step: the owners check the jobs at start. A comment inside a moved
+`task:scheduled-tasks` (a job that was commented out) goes with the element. A `@Bean` method of the project with the name of
+a moved scheduler is not looked for: the XML definition always won, two Java definitions are decided by their order. A cron
+expression is not checked: one that Spring refuses stops the start in both forms. Not verified with a real model or the
+company's project.

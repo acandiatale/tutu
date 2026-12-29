@@ -1,4 +1,4 @@
-"""The elements that move by rule are exact because both trees START and hold the same beans (contract v2.1z-fj).
+"""The elements that move by rule are exact because both trees START and hold the same beans (contracts v2.1z-fj, gc).
 
 Each test writes an upgraded project on the framework stand-in, applies ``plan_edits`` to a copy, builds both with
 Maven and starts both: the same bean names, classes and aliases, the aspects and overrides doing the same thing."""
@@ -18,10 +18,10 @@ pytestmark = pytest.mark.integration
 SCHEMA = "http://www.springframework.org/schema/"
 HEAD = (f'<?xml version="1.0" encoding="UTF-8"?>\n<beans xmlns="{SCHEMA}beans" '
         f'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:p="{SCHEMA}p" xmlns:context="{SCHEMA}context" '
-        f'xmlns:aop="{SCHEMA}aop" xsi:schemaLocation="'
-        + " ".join(f"{SCHEMA}{n} {SCHEMA}{n}/spring-{n}.xsd" for n in ("beans", "context", "aop")) + '">\n')
+        f'xmlns:aop="{SCHEMA}aop" xmlns:task="{SCHEMA}task" xsi:schemaLocation="'
+        + " ".join(f"{SCHEMA}{n} {SCHEMA}{n}/spring-{n}.xsd" for n in ("beans", "context", "aop", "task")) + '">\n')
 SRC = "src/main/java/com/example/shop"
-CONFIG_CLASS = re.compile(r"^(?:\w+BeanConfig)$")
+CONFIG_CLASS = re.compile(r"^(?:\w+BeanConfig(?:Scheduling)?)$")
 
 
 def _xml(body: str) -> str:
@@ -68,11 +68,13 @@ def _plain(cls: str) -> str:
     return re.sub(r"\$\$Lambda.*", "$$Lambda", cls or "")
 
 
-def _same_beans(old, new) -> None:
-    """Equal names, classes and aliases; the result has only the generated configuration classes on top."""
-    assert {n for n in set(new.beans) - set(old.beans) if not CONFIG_CLASS.match(n[0].upper() + n[1:])} == set()
-    assert set(old.beans) <= set(new.beans), set(old.beans) - set(new.beans)
-    for n, b in old.beans.items():
+def _same_beans(old, new, unnamed: str = r"(?!)") -> None:
+    """Equal names, classes and aliases; the result has only the generated configuration classes on top.
+    ``unnamed``: the names of beans the XML gives no name, compared by the test itself."""
+    before, after = ({n: b for n, b in run.beans.items() if not re.match(unnamed, n)} for run in (old, new))
+    assert {n for n in set(after) - set(before) if not CONFIG_CLASS.match(n[0].upper() + n[1:])} == set()
+    assert set(before) <= set(after), set(before) - set(after)
+    for n, b in before.items():
         assert _plain(new.cls(n)) == _plain(b["class"]), n
         assert sorted(new.beans[n].get("aliases") or []) == sorted(b.get("aliases") or []), n
         assert (new.beans[n].get("refs"), new.beans[n].get("values")) == (b.get("refs"), b.get("values")), n
@@ -207,3 +209,122 @@ def test_an_aspect_advises_the_same_bean(tmp_path, attrs):
     for run in (old, new):
         assert run.value("asker", "answer") == "hello!" and run.value("asker", "proxied") == "true"
         assert "$$SpringCGLIB" in run.cls("greeterImpl")
+
+
+JOB_CLASS = """    private final java.util.concurrent.CountDownLatch ran = new java.util.concurrent.CountDownLatch(1);
+    private volatile String thread = "";
+    public void doWork() { thread = Thread.currentThread().getName(); ran.countDown(); }
+    public void doMore() {}
+    /** The thread the job ran on without its number, or "did not run". */
+    public String getRanOn() throws Exception {
+        return ran.await(10, java.util.concurrent.TimeUnit.SECONDS) ? thread.replaceAll("[0-9]+", "N") : "did not run"; }"""
+# describes what the context schedules: the registrars with their tasks, and each scheduler
+JOBS_PROBE = f"""package {PKG};
+import java.util.*;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import org.springframework.scheduling.config.*;
+import org.springframework.scheduling.support.ScheduledMethodRunnable;
+import org.springframework.stereotype.Component;
+@Component
+public class JobsProbe {{
+    private final DefaultListableBeanFactory factory;
+    public JobsProbe(DefaultListableBeanFactory factory) {{ this.factory = factory; }}
+    private String name(Object bean) {{
+        for (String n : factory.getSingletonNames()) if (factory.getSingleton(n) == bean) return n;
+        return "?";
+    }}
+    private String run(Task t) {{
+        // the runnable is wrapped by Task; its text names the method, the target is read through the wrapper
+        try {{
+            Object r = t.getRunnable();
+            while (!(r instanceof ScheduledMethodRunnable)) {{
+                java.lang.reflect.Field f = null;
+                for (java.lang.reflect.Field x : r.getClass().getDeclaredFields())
+                    if (Runnable.class.isAssignableFrom(x.getType())) f = x;
+                f.setAccessible(true);
+                r = f.get(r);
+            }}
+            ScheduledMethodRunnable m = (ScheduledMethodRunnable) r;
+            return name(m.getTarget()) + "." + m.getMethod().getName();
+        }} catch (ReflectiveOperationException e) {{ throw new IllegalStateException(e); }}
+    }}
+    private String interval(IntervalTask t) {{
+        return run(t) + " " + t.getClass().getSimpleName() + " " + t.getIntervalDuration() + " " + t.getInitialDelayDuration();
+    }}
+    public String getRegistrars() {{
+        List<String> out = new ArrayList<>();
+        for (Map.Entry<String, ScheduledTaskRegistrar> e : factory.getBeansOfType(ScheduledTaskRegistrar.class).entrySet()) {{
+            ScheduledTaskRegistrar r = e.getValue();
+            StringBuilder s = new StringBuilder(r.getClass().getSimpleName());
+            s.append(" lazy=").append(factory.getBeanDefinition(e.getKey()).isLazyInit());
+            s.append(" on=").append(factory.containsBean(name(r.getScheduler())) ? name(r.getScheduler()) : "own");
+            for (CronTask t : r.getCronTaskList()) s.append(" | cron ").append(run(t)).append(" ").append(t.getExpression());
+            for (IntervalTask t : r.getFixedDelayTaskList()) s.append(" | delay ").append(interval(t));
+            for (IntervalTask t : r.getFixedRateTaskList()) s.append(" | rate ").append(interval(t));
+            s.append(" | scheduled ").append(r.getScheduledTasks().size());
+            out.add(s.toString());
+        }}
+        Collections.sort(out);
+        return String.join(" ;; ", out);
+    }}
+    public String getSchedulers() {{
+        StringBuilder s = new StringBuilder();
+        for (Map.Entry<String, ThreadPoolTaskScheduler> e : factory.getBeansOfType(ThreadPoolTaskScheduler.class).entrySet())
+            s.append(e.getKey()).append(" core=").append(e.getValue().getScheduledThreadPoolExecutor().getCorePoolSize())
+             .append(" prefix=").append(e.getValue().getThreadNamePrefix())
+             .append(" role=").append(factory.getBeanDefinition(e.getKey()).getRole()).append("; ");
+        return s.toString();
+    }}
+    /** A referenced bean knows that the jobs use it: they are stopped first. */
+    public boolean isJobsStopFirst() {{
+        for (String r : factory.getBeanNamesForType(ScheduledTaskRegistrar.class))
+            if (depends("job-1", r, new HashSet<>())) return true;
+        return false;
+    }}
+    private boolean depends(String bean, String user, Set<String> seen) {{
+        for (String d : factory.getDependentBeans(bean))
+            if (d.equals(user) || (seen.add(d) && depends(d, user, seen))) return true;
+        return false;
+    }}
+}}
+"""
+UNNAMED = r"org\.springframework\.scheduling\..*#\d+$|com\.example\..*Scheduling#tasks\d+$"
+
+
+@pytest.mark.parametrize("body,registrars,schedulers,ran_on", [
+    ('    <task:scheduled-tasks scheduler="my-jobs">\n'
+     '        <task:scheduled ref="job-1" method="doWork" cron="* * * * * *"/>\n'
+     '        <task:scheduled ref="job2" method="doMore" cron="0 30 2 ? * MON-FRI"/>\n    </task:scheduled-tasks>\n'
+     '    <task:scheduler id="my-jobs" pool-size="5"/>\n    <task:scheduler id="plain"/>\n',
+     "on=my-jobs | cron job-1.doWork * * * * * * | cron job2.doMore 0 30 2 ? * MON-FRI | scheduled 2",
+     "my-jobs core=5 prefix=my-jobs- role=2; plain core=1 prefix=plain- role=2; ", "my-jobs-N"),
+    ('    <task:scheduled-tasks>\n        <task:scheduled ref="job-1" method="doWork" fixed-delay="60000"/>\n'
+     "    </task:scheduled-tasks>\n",
+     "on=own | delay job-1.doWork IntervalTask PT1M PT0S | scheduled 1", "", "pool-N-thread-N"),
+    ('    <task:scheduler id="taskScheduler" pool-size="2"/>\n    <task:scheduled-tasks scheduler="taskScheduler">\n'
+     '        <task:scheduled ref="shopJob" method="doWork" fixed-rate="60000" initial-delay="20"/>\n'
+     '    </task:scheduled-tasks>\n',
+     "on=taskScheduler | rate job-1.doWork IntervalTask PT1M PT0.02S | scheduled 1",
+     "taskScheduler core=2 prefix=taskScheduler- role=2; ", "taskScheduler-N"),
+], ids=["cron", "fixed-delay-without-a-scheduler", "fixed-rate-with-an-initial-delay"])
+def test_the_same_jobs_run_on_the_same_scheduler(tmp_path, body, registrars, schedulers, ran_on):
+    java = [_java("", "Job", JOB_CLASS), _java("svc", "Job2", "    public void doMore() {}"),
+            (f"{SRC}/boot/JobsProbe.java", JOBS_PROBE),
+            # one target is a bean of the XML, the other one a bean of a Java class
+            (f"{SRC}/boot/OwnConfig.java", f"""package {PKG};
+import org.springframework.context.annotation.*;
+@Configuration
+public class OwnConfig {{ @Bean public com.example.shop.svc.Job2 job2() {{ return new com.example.shop.svc.Job2(); }} }}
+""")]
+    xml = {"jobs.xml": body,
+           "beans.xml": '    <bean id="job-1" name="shopJob" class="com.example.shop.Job"/>\n'}
+    plan, old, new = _both(tmp_path, "jobs", xml, java, gone=["jobs.xml"])
+    assert plan.rows[0]["java"] == [f"{SRC}/boot/JobsBeanConfigScheduling.java"]
+    _same_beans(old, new, UNNAMED)
+    for run in (old, new):
+        assert run.value("jobsProbe", "registrars") == \
+            f"ContextLifecycleScheduledTaskRegistrar lazy=false {registrars}"
+        assert run.value("jobsProbe", "schedulers") == schedulers
+        assert run.value("jobsProbe", "jobsStopFirst") == "true"
+        assert run.value("job-1", "ranOn") == ran_on

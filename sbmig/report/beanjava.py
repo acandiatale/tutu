@@ -90,21 +90,27 @@ RULE_FORM_EN = {
     "aspectj-autoproxy": "as `@EnableAspectJAutoProxy`",
     "alias": "as a small class that registers the alias",
     "annotation-config": "not needed in Java, Spring Boot already does what it switched on",
+    "scheduled-tasks": "as a `@Bean` that registers the same jobs at the same times",
+    "scheduler": "as a `ThreadPoolTaskScheduler` bean with the same name and pool size",
 }
 RULE_FORM_KO = {
     "component-scan": "`@ComponentScan`으로 옮겼습니다.",
     "aspectj-autoproxy": "`@EnableAspectJAutoProxy`로 옮겼습니다.",
     "alias": "별칭을 등록하는 작은 클래스로 옮겼습니다.",
     "annotation-config": "Spring Boot가 이미 하는 일이라 지웠습니다.",
+    "scheduled-tasks": "같은 작업을 같은 시각에 실행하도록 등록하는 `@Bean`으로 옮겼습니다.",
+    "scheduler": "이름과 풀 크기가 같은 `ThreadPoolTaskScheduler` 빈으로 옮겼습니다.",
 }
 RULE_CHECK_EN = {
     "component-scan": "that the classes the component scan finds are there", "aspectj-autoproxy": "that the aspects run",
     "alias": "that the beans used by an alias are found",
     "annotation-config": "that the beans wired by annotations are complete",
+    "scheduled-tasks": "that the scheduled jobs run at their times", "scheduler": "that the scheduler's pool is as before",
 }
 RULE_CHECK_KO = {
     "component-scan": "컴포넌트 스캔으로 찾는 클래스가 모두 등록되는지", "aspectj-autoproxy": "애스펙트(aspect)가 전처럼 동작하는지",
     "alias": "별칭으로 쓰는 빈을 찾는지", "annotation-config": "어노테이션으로 주입하는 빈이 연결되는지",
+    "scheduled-tasks": "예약 작업이 정해진 시각에 실행되는지", "scheduler": "스케줄러의 풀 크기가 전과 같은지",
 }
 STAY_WHY_EN_UNKNOWN = "kept in the XML"
 STAY_WHY_KO_UNKNOWN = "이 빈은 XML에 그대로 둡니다."

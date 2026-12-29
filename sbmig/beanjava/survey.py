@@ -32,13 +32,14 @@ import os
 import posixpath
 import re
 import stat
+from collections import Counter
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from sbmig.beanjava.appclass import read_locations, scanned_package, shape_of
-from sbmig.beanjava.elements import ALIAS, defined_names, is_public_class, rule_form
+from sbmig.beanjava.elements import ALIAS, SCHEDULER, SCHEDULING, is_public_class, name_counts, rule_form
 from sbmig.beanjava.model import AppClass, Element, Importer, Survey, Target, XmlFile
 from sbmig.fix.prompt_mask import WITHHELD, mask_file_text
 from sbmig.fwconvert import owncarry as oc
@@ -745,6 +746,11 @@ def _decide(w: _Walker, files: list[XmlFile], apps: dict[str, AppClass], max_fil
     classes: dict[tuple[str, str], bool] = {}
     used: dict[str, set[str]] = {}
     factories: dict[tuple[str, str], tuple[bool, bool]] = {}
+    counted: dict[str, Counter[str]] = {}       # 애플리케이션마다 가져오는 모든 XML에서 이름을 정의한 횟수
+    for f in files:
+        doc = w.docs.get(f.path)
+        for a in w.apps_of.get(f.path, ()) if doc is not None else ():
+            counted.setdefault(a, Counter()).update(name_counts(doc))
     for f in files:
         doc = w.docs.get(f.path)
         app = apps.get(f.app)
@@ -763,19 +769,25 @@ def _decide(w: _Walker, files: list[XmlFile], apps: dict[str, AppClass], max_fil
                            and all(i.editable for i in f.importers))
         if app is None or not app.placed or f.why not in ("", "nothing-offered"):
             continue
-        _mark_rules(w, f, doc, classes)
+        _mark_rules(w, f, doc, classes, counted.get(f.app, Counter()))
         if f.why and not f.by_rule:
             continue
         f.target = _target(w.root, app, f.path, names, used)
         if any(e.rule.kind == ALIAS for e in f.by_rule):
             f.aliases_class = _free_name(f.target.class_name + "Aliases", used[app.scan_folder])
+        if any(e.rule.kind in SCHEDULING for e in f.by_rule):
+            f.scheduling_class = _free_name(f.target.class_name + "Scheduling", used[app.scan_folder],
+                                            lambda x: decapitalize(x) in names)
         if f.why:
             continue
         f.elements = [_with_factory(w.root, f.module, e, factories) if e.offered else e for e in f.elements]
 
 
-def _mark_rules(w: _Walker, f: XmlFile, doc: Any, classes: dict[tuple[str, str], bool]) -> None:
-    """파일에서 규칙으로 옮길 수 있는 요소에 그 Java 형태를 붙인다. 나머지 요소는 그대로 둔다."""
+def _mark_rules(w: _Walker, f: XmlFile, doc: Any, classes: dict[tuple[str, str], bool],
+                counted: Mapping[str, int]) -> None:
+    """파일에서 규칙으로 옮길 수 있는 요소에 그 Java 형태를 붙인다. 나머지 요소는 그대로 둔다.
+    ``counted``는 같은 애플리케이션의 XML 전체에서 이름마다 정의한 횟수다. 두 번 이상 정의한 스케줄러는 옮기지 않는다.
+    옮기는 스케줄러는 XML에 남지 않으므로, 그 스케줄러를 가리키는 별칭도 옮길 수 있다."""
     if doc is None or not any(e.stay_why in ("namespace-element", "alias-target-stays") for e in f.elements):
         return
     source = module_source(w.root, f.module)
@@ -788,11 +800,19 @@ def _mark_rules(w: _Walker, f: XmlFile, doc: Any, classes: dict[tuple[str, str],
             classes[key] = data is not None and is_public_class(oc._decode_java(data)[0], name)
         return classes[key]
 
-    defined = defined_names(doc)
+    defined = set(name_counts(doc))
+    twice = {n for n, k in counted.items() if k > 1}
     tops = {el.start: el for el in doc.root.children}
-    f.elements = [e if e.offered or e.start not in tops else
-                  replace(e, rule=rule_form(tops[e.start], beans_ns=doc.root.ns, stay_why=e.stay_why, defined=defined,
-                                            is_class=is_class)) for e in f.elements]
+
+    def mark(e: Element) -> Element:
+        if e.offered or e.start not in tops:
+            return e
+        return replace(e, rule=rule_form(tops[e.start], beans_ns=doc.root.ns, stay_why=e.stay_why, defined=defined,
+                                         is_class=is_class, twice=twice))
+
+    f.elements = [mark(e) if e.stay_why == "namespace-element" else e for e in f.elements]
+    defined -= {e.rule.scheduler for e in f.by_rule if e.rule.kind == SCHEDULER}
+    f.elements = [mark(e) if e.stay_why == "alias-target-stays" else e for e in f.elements]
 
 
 _FACTORY_TYPES = frozenset({"FactoryBean", "SmartFactoryBean", "AbstractFactoryBean"})

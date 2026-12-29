@@ -45,15 +45,34 @@ class Target:
 
 
 @dataclass(frozen=True)
+class TaskForm:
+    """``task:scheduled`` 하나가 말하는 작업을 담는 클래스.
+
+    ``kind``: "cron", "fixed-delay" or "fixed-rate". ``ref`` / ``method``: the bean and its method. ``cron``: the
+    expression of a cron task. ``interval`` / ``initial``: milliseconds of the two other kinds."""
+    kind: str
+    ref: str
+    method: str
+    cron: str = ""
+    interval: int = 0
+    initial: int = 0
+
+
+@dataclass(frozen=True)
 class RuleForm:
     """LLM 없이 규칙으로 옮기는 XML 요소 하나의 Java 형태를 담는 클래스. 만드는 곳은 ``sbmig/beanjava/elements.py``다.
 
     ``kind``: the element's local name. ``line``: the annotation line of a component scan. ``pair``: an alias's target
-    and alias. ``flags``: the annotation attributes an ``aspectj-autoproxy`` sets to true."""
+    and alias. ``flags``: the annotation attributes an ``aspectj-autoproxy`` sets to true.
+    ``scheduler``: the id of a ``task:scheduler``, or the scheduler a ``task:scheduled-tasks`` names ("" = none).
+    ``pool``: the scheduler's pool size (0 = not written). ``tasks``: the jobs in the order of the file."""
     kind: str
     line: str = ""
     pair: tuple[str, str] = ("", "")
     flags: tuple[str, ...] = ()
+    scheduler: str = ""
+    pool: int = 0
+    tasks: tuple[TaskForm, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -140,7 +159,8 @@ class AppClass:
 @dataclass
 class XmlFile:
     """조사한 XML 파일 하나를 담는 클래스. ``why``가 비어 있으면 LLM에 물을 수 있다.
-    ``aliases_class``는 규칙으로 옮기는 별칭을 등록할 클래스 이름이다. 그런 별칭이 없으면 비어 있다."""
+    ``aliases_class``는 규칙으로 옮기는 별칭을 등록할 클래스 이름이다. 그런 별칭이 없으면 비어 있다.
+    ``scheduling_class``는 규칙으로 옮기는 스케줄러와 예약 작업을 담을 클래스 이름이다. 옮길 것이 없으면 비어 있다."""
     path: str
     app: str
     module: str
@@ -154,6 +174,7 @@ class XmlFile:
     masked: str = ""
     imports: list[Importer] = field(default_factory=list)
     aliases_class: str = ""
+    scheduling_class: str = ""
 
     @property
     def by_rule(self) -> list[Element]:
@@ -163,10 +184,17 @@ class XmlFile:
     @property
     def aliases_path(self) -> str:
         """별칭을 등록하는 클래스 파일의 경로를 반환한다. 그런 클래스가 없으면 빈 문자열이다."""
-        if not self.aliases_class:
-            return ""
+        return self._beside(self.aliases_class)
+
+    @property
+    def scheduling_path(self) -> str:
+        """스케줄러와 예약 작업을 담는 클래스 파일의 경로를 반환한다. 그런 클래스가 없으면 빈 문자열이다."""
+        return self._beside(self.scheduling_class)
+
+    def _beside(self, name: str) -> str:
+        """설정 클래스와 같은 폴더에 둘 클래스 파일의 경로를 반환한다. 이름이 비어 있으면 빈 문자열이다."""
         folder = self.target.folder
-        return f"{folder}/{self.aliases_class}.java" if folder else f"{self.aliases_class}.java"
+        return f"{folder}/{name}.java" if name and folder else f"{name}.java" if name else ""
 
     @property
     def offered(self) -> list[Element]:

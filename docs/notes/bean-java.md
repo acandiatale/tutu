@@ -127,3 +127,19 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   (7) `tx:annotation-driven` is NOT in the set: the XML finds the manager by name, the annotation by type.
   **Verification.** START tests in original and result for every row; five bean fixtures on real Maven; the
   upgrade's alias on real Maven on a scratch copy only; a loop test with a scripted build pins it.
+
+### Scheduled jobs in the XML move by rule, as the objects the parser builds (2026-12-29, v2.1z-gc).
+- **Scheduled jobs in the XML move by rule, as the objects the parser builds (2026-12-29, v2.1z-gc).** The user, after a
+  company upgrade left an XML with only `task:` elements: "스케쥴러 기능은 구현하자". Contract: `docs/INTERFACES.md` "v2.1z-gc".
+  **What it is.** `task:scheduler` and `task:scheduled-tasks` become `@Bean` methods of a class `<Target>Scheduling` beside
+  the configuration class (`elements.scheduling_source`).
+  **Rules.** (1) **Read the parser in the target's jar, not the documentation**: the bytecode showed what no guide says, both
+  interval kinds are a plain `IntervalTask`, the registrar is never lazy, the scheduler has the infrastructure role.
+  `@EnableScheduling` / `@Scheduled` would be another mechanism, not the same objects. (2) **`@Bean` methods never go into the
+  configuration class**: it can be the model's text, where only annotation lines are inserted. The scan finds the class
+  beside it, so no `@Import` is needed. (3) **An XML reference is `getBean(name)` plus `registerDependentBean`**: a parameter
+  with `@Qualifier` resolves by type and qualifier, and without the dependency the shutdown order is luck. (4) **An XML
+  definition wins over a Java one of the same name**, so a scheduler whose name a second element defines stays. (5) One job
+  that cannot move keeps its whole list: a list split over XML and Java would be two registrars.
+  **Verification.** START tests in original and result for cron, fixed-delay and fixed-rate, with and without a scheduler,
+  comparing the registrar's tasks and the thread a job runs on; loop tests with a scripted build. No fixture project.

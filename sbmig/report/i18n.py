@@ -1783,7 +1783,8 @@ def _bean_rule_ko(m: re.Match[str]) -> str:
     from .beanjava import RULE_CHECK_KO, RULE_FORM_KO
     kinds = [k for k in RULE_FORM_KO if re.search(rf"(?:^|, ){k} \d+", m.group("elements"))]
     tags = {"component-scan": "context:component-scan", "aspectj-autoproxy": "aop:aspectj-autoproxy",
-            "annotation-config": "context:annotation-config"}
+            "annotation-config": "context:annotation-config", "scheduled-tasks": "task:scheduled-tasks",
+            "scheduler": "task:scheduler"}
     told = {x.strip() for x in (m.groupdict().get("items") or "").split(",")}
     names = ", ".join(f"`{x.strip().replace('`', '')}`" for x in (m.group("made") or "").split(",")
                       if x.strip() and x.strip() not in told)

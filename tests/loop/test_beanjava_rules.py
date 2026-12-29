@@ -88,6 +88,51 @@ def test_a_run_with_nothing_to_ask_moves_the_rule_elements_and_deletes_the_file(
                     "and check: the classes the component scan finds, the beans used by an alias")
 
 
+JOBS = ('    <task:scheduled-tasks xmlns:task="http://www.springframework.org/schema/task" scheduler="jobs">\n'
+        '        <task:scheduled ref="aDao" method="doWork" cron="0 0 1 * * *"/>\n    </task:scheduled-tasks>\n'
+        '    <task:scheduler xmlns:task="http://www.springframework.org/schema/task" id="jobs" pool-size="3"/>\n')
+EXECUTOR = '    <task:executor xmlns:task="http://www.springframework.org/schema/task" id="e"/>\n'
+
+
+def test_scheduled_jobs_beside_a_moved_bean_go_and_the_file_with_them(tmp_path):
+    s = Rules(tmp_path, A_BEAN + JOBS, B_STAYS)
+    s.answers[XA] = [good("ABeanConfig", "aDao", "ADao")]
+    out = s.run()
+    assert (out.status, out.asks, out.builds) == ("applied", 1, 1)
+    row = _rows(out)[XA]
+    assert (row["xml_state"], row["beans_java"], row["by_rule"]) == \
+        ("deleted", ["aDao"], ["task:scheduled-tasks", "task:scheduler"])
+    assert row["java"] == [JAVA + "ABeanConfig.java", JAVA + "ABeanConfigScheduling.java"]
+    assert out.counts["elements_rule"] == 2 and out.counts["xml_deleted"] == 1
+    assert not (s.ws.root / XA).exists() and "a.xml" not in s.text(APP)
+    assert s.text(row["java"][0]) == GOOD.format(cls="ABeanConfig", bean="aDao", type="ADao")
+    assert '"0 0 1 * * *"' in s.text(row["java"][1]) and "doWork" not in str(out.files)
+    assert bjs.applied_line(out.files).endswith(
+        "check these classes: ABeanConfig; also moved by rule, without the LLM: scheduled-tasks 1, scheduler 1 "
+        "(classes: ABeanConfig, ABeanConfigScheduling); check at start: the scheduled jobs run at their times, "
+        "the pool of the scheduler")
+
+
+def test_a_staying_task_element_keeps_the_file_and_the_import(tmp_path):
+    s = Rules(tmp_path, JOBS + EXECUTOR, B_STAYS)
+    app = s.text(APP)
+    out = s.run()
+    row = _rows(out)[XA]
+    assert (out.status, row["xml_state"], row["java"]) == ("applied", "reduced", [JAVA + "ABeanConfigScheduling.java"])
+    assert s.text(XA) == HEAD + EXECUTOR + "</beans>\n" and s.text(APP) == app and "a.xml" in app
+
+
+def test_a_blamed_scheduling_class_beside_an_answer_is_not_asked_again(tmp_path):
+    s = Rules(tmp_path, A_BEAN + JOBS, SCAN)
+    s.answers[XA] = [good("ABeanConfig", "aDao", "ADao"), good("ABeanConfig", "aDao", "ADao")]
+    s.builds = [_fail(JAVA + "ABeanConfigScheduling.java")]
+    out = s.run()
+    rows = _rows(out)
+    assert out.asks == 1 and (rows[XA]["state"], rows[XA]["why"]) == ("unchanged", "build-blamed")
+    assert s.text(XA) == HEAD + A_BEAN + JOBS + "</beans>\n" and rows[XB]["state"] == "moved"
+    assert not (s.ws.root / JAVA / "ABeanConfigScheduling.java").exists()
+
+
 def test_without_a_rule_element_the_run_still_ends_nothing_to_ask(tmp_path):
     s = Rules(tmp_path, '    <context:property-placeholder location="classpath:a.properties"/>\n', B_STAYS)
     out = s.run()

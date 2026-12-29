@@ -28,7 +28,8 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from sbmig.beanjava.appclass import remove_locations
-from sbmig.beanjava.elements import ALIAS, aliases_source, annotation_lines, config_class, insert_lines
+from sbmig.beanjava.elements import (ALIAS, SCHEDULING, aliases_source, annotation_lines, config_class, insert_lines,
+                                     scheduling_source)
 from sbmig.beanjava.model import (COUNT_KEYS, MODEL_KEPT, Answer, Blame, Edit, Element, Plan, Survey, XmlFile,
                                   kept_elements)
 from sbmig.beanjava.prompt import safe_name
@@ -89,7 +90,8 @@ def _rule_files(f: XmlFile, rules: Sequence[Element], answer: Mapping[str, str] 
                 ) -> tuple[dict[str, str], tuple[int, int] | None] | None:
     """규칙으로 옮기는 요소의 Java 파일을 만든다. ``answer``가 있으면 그 주 클래스에 줄을 넣고, 없으면 클래스를 직접 쓴다.
     (경로에서 글로 가는 dict, 넣은 줄의 위치)를 반환한다. 답에 줄을 넣을 곳이 없으면 None이다.
-    ``context:annotation-config``만 있는 파일은 필요한 Java가 없어 dict가 비어 있다."""
+    ``context:annotation-config``만 있는 파일은 필요한 Java가 없어 dict가 비어 있다.
+    스케줄러와 예약 작업은 따로 만드는 클래스에만 쓴다. 그 클래스는 컴포넌트 스캔이 찾으므로 넣을 줄이 없다."""
     forms = [e.rule for e in rules if e.rule is not None]
     lines = annotation_lines(forms, f.aliases_class)
     out = dict(answer or {})
@@ -105,6 +107,8 @@ def _rule_files(f: XmlFile, rules: Sequence[Element], answer: Mapping[str, str] 
     pairs = [x.pair for x in forms if x.kind == ALIAS]
     if pairs:
         out[f.aliases_path] = aliases_source(f.target.package, f.aliases_class, f.path, pairs)
+    if any(x.kind in SCHEDULING for x in forms):
+        out[f.scheduling_path] = scheduling_source(f.target.package, f.scheduling_class, f.path, forms)
     return out, place
 
 
@@ -125,7 +129,8 @@ def plan_edits(survey: Survey, accepted: Mapping[str, Answer], *, leave: Collect
         # 파일의 규칙 요소를 옮긴다. 쓸 경로가 겹치거나 줄을 넣을 곳이 없으면 요소는 XML에 남는다
         rules = f.by_rule if f.target.java_path and f.path not in leave else []
         got = _rule_files(f, rules, answer) if rules else None
-        if got is None or (f.aliases_path and f.aliases_path.lower() in {p.lower() for p in answer or ()}):
+        own = {p.lower() for p in (f.aliases_path, f.scheduling_path) if p}
+        if got is None or own & {p.lower() for p in answer or ()}:
             return
         new = {p.lower() for p in got[0] if p not in (answer or {})}
         if new & written or any(posixpath.basename(p) in survey.taken.get(f.target.folder, ()) for p in new):

@@ -3529,3 +3529,15 @@ Contract: docs/INTERFACES.md "v2.1z-ga".
 | Real Maven, a real LLM, the company's project and repository | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gb".
+
+## Status — 2026-12-29, scheduled jobs in the Spring XML move to Java configuration by rule (v2.1z-gc)
+
+| Part | State |
+|---|---|
+| `task:scheduler` and `task:scheduled-tasks` as `@Bean` methods of a generated class, without the LLM | done; started in original and result |
+| An `<alias>` of a scheduler that moves goes with it | done |
+| Hand-over and both reports name the jobs and the pool to check | done |
+| `task:executor`, `task:annotation-driven`, `trigger`, placeholders and SpEL | not moved, stated as limits |
+| A real model, the company's project | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-gc".
