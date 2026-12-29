@@ -17832,11 +17832,26 @@ candidates of `_configured_candidates()`, each under OFFICIAL only.
 
 In an applied upgrade the first two sources of names are added after the candidates of "v2.1z-fp" / "v2.1z-fr".
 
-**Limits.** Outside a framework run only OFFICIAL is read; a fresh local repository without a target version gives no
-index. A class of another library that is packed into a framework jar counts as held by it. `cannot find symbol …
-location: package <p>` and `class file for … not found` are not covered. The `managed artifacts under …` line of other
-packages is still not checked against the repository. Not verified with a real framework project, real Maven or a real
-LLM.
+**What the repository does not have is not added twice** (every run, no setting needed). An LLM or stored-script
+attempt that is accepted keeps the list of the dependencies it added (`_added_elements`, the detection of "v2.1z-fq").
+When the build that scores it has a `dependency_resolution` error saying that one of them was not found or not
+resolved, and the repository did answer, `(g, a, v)` is remembered for the loop (`_remember_missing_added`). The
+project's own modules are left out.
+- Facts of every later case, last in the facts, at most `MISSING_ADDED_FACTS` 5, the latest first: `an earlier attempt
+  added <g>:<a>:<v> and the repository does not have it: do not add it again`.
+- An attempt that adds the same `g:a` at the same version again is refused before its commit
+  (`_missing_dependency_rejected`, after the framework guard): `apply_failed`, the same sentence in `apply_errors`, the
+  files restored, no build, journal `missing_dependency_again`. A version-less one counts as the same when an earlier
+  one was written version-less too or the chain manages that version. Another version is not refused. sbmig's
+  pre-tries are not checked.
+
+**Limits.** The memory belongs to one fix loop, so each service of an MSA run has its own. The whole attempt is
+refused, also when it holds other changes or adds the repository that would have the artifact. A missing `import` BOM
+is not remembered (Maven reports it as another kind of error). Outside a framework run only OFFICIAL is read; a fresh
+local repository without a target version gives no index. A class of another library that is packed into a framework
+jar counts as held by it. `cannot find symbol … location: package <p>` and `class file for … not found` are not
+covered. The `managed artifacts under …` line of other packages is still not checked against the repository. Not
+verified with a real framework project, real Maven or a real LLM.
 
 ## v2.1z-ga — a stored fix script that never helped and has failed is not run again, and is not extended
 

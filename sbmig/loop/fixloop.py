@@ -562,6 +562,8 @@ PACKAGE_FACTS_LINES = 5                               # 프롬프트당 그런 �
 FW_INDEX_MAX_JARS = 40                                # 클래스 이름을 읽을 프레임워크 아티팩트 수
 FW_INDEX_MAX_ASKS = 20                                # 그 가운데 저장소에 jar를 요청하는 횟수
 FW_INDEX_MAX_SECONDS = 60                             # 저장소에 요청하며 쓰는 시간의 합
+MISSING_ADDED_FACTS = 5                               # 저장소에 없던 추가 의존성을 프롬프트에 알리는 줄 수
+MISSING_ADDED_LINE = "an earlier attempt added {gav} and the repository does not have it: do not add it again"
 FW_FACTS_HOLDERS = 3                                  # 패키지 하나에 알려 주는 아티팩트 수
 FW_FACTS_JARS = 8                                     # 패키지가 없다는 줄에 이름을 쓰는 jar 수
 FW_FACTS_FILES = 20                                   # 쓰는 클래스를 찾으려고 읽는 오류 파일 수
@@ -1172,6 +1174,9 @@ class BuildFixLoop:
         # 같은 사전 시도를 반복하지 않도록 이미 확인한 키와 적용 실패 횟수를 기억한다
         # 키는 (출처, pom 또는 모듈, g:a 또는 확장자)다
         self._pre_tried: set[tuple[str, str, str]] = set()
+        # 시도가 추가한 의존성 {시도: {(g, a): pom에 적은 버전들}}과, 그 가운데 저장소에 없던 {(g, a, v): 적은 버전들}
+        self._added_deps: dict[int, dict[tuple[str, str], set[str]]] = {}
+        self._missing_added: dict[tuple[str, str, str], set[str]] = {}
         self._pre_failures: Counter = Counter()
         self._jakarta_plans: dict[str, Any] = {}     # 클러스터 id: sbmig-jakarta 계획. 라운드마다 한 번 계산한다
         self._jakarta_checks: dict[tuple[str, str], Any] = {}   # (g:a, 버전): 후보 jar의 클래스를 확인하는 JarClassCheck
@@ -2142,6 +2147,7 @@ class BuildFixLoop:
         trade-back check."""
         if not pending:
             return False
+        self._remember_missing_added(pending, build)
         real = [e for e in build.errors if not _synthetic(e)]
         cur_count = Counter(_pair(e) for e in build.errors)
         restored = list(restored or [])
@@ -3911,6 +3917,8 @@ class BuildFixLoop:
             return
         if self._framework_rejected(att, pre, list(res.changed_files or []), name):
             return
+        if self._missing_dependency_rejected(att, pre, list(res.changed_files or []), name):
+            return
         if self._edit_guard_rejected(att, pre, list(res.changed_files or []), name):
             return
         self._mark(f"git commit for {c.id}")
@@ -4033,6 +4041,8 @@ class BuildFixLoop:
         if self._mask_token_rejected(att, pre, list(res.changed_files or []), att.source or "edits"):
             return
         if self._framework_rejected(att, pre, list(res.changed_files or []), "edits"):
+            return
+        if self._missing_dependency_rejected(att, pre, list(res.changed_files or []), "edits"):
             return
         if self._edit_guard_rejected(att, pre, list(res.changed_files or []), att.source or "edits"):
             return
@@ -4225,7 +4235,7 @@ class BuildFixLoop:
             log.debug("case libraries for %s unavailable: %s: %s", c.id, type(e).__name__, e)
         facts = self._version_facts(c, libs) + self._added_facts(libs) + self._chain_property_facts(c, libs) + \
             self._package_facts(c) + self._resources_facts(c) + self._registration_facts(c, libs) + \
-            self._framework_group_facts(c)
+            self._framework_group_facts(c) + self._missing_added_facts()
         try:
             out: list[str] = list(facts)
             javax_case = self._javax_case(c)
@@ -7300,13 +7310,11 @@ class BuildFixLoop:
         except Exception as e:  # noqa: BLE001 - 바꾸지 못하면 시도가 쓴 대로 빌드한다
             log.debug("framework group for %s failed: %s: %s", att.id, type(e).__name__, e)
 
-    def _official_groups_unsafe(self, att: FixAttempt, res: ScriptRunResult, pre: str) -> None:
-        """``_official_groups``의 본문이다. 예외를 막지 않는다."""
-        if self._upgrade_versions() is None:
-            return
+    def _added_elements(self, changed: Iterable[str], pre: str) -> list[tuple[str, Any, list[Any]]]:
+        """``pre`` 뒤에 바뀐 pom마다 새로 추가된 ``<dependency>`` 요소를 (pom, 편집기, 요소들)로 반환한다."""
         from sbmig.restructure.pom_editor import PomEditor
         added: list[tuple[str, Any, list[Any]]] = []
-        for p in dict.fromkeys(_norm_path(f) for f in (res.changed_files or []) if f):
+        for p in dict.fromkeys(_norm_path(f) for f in changed if f):
             ed = self._pom_editor(p) if PurePosixPath(p).name == "pom.xml" and self.ws.exists(p) else None
             if ed is None:
                 continue
@@ -7314,6 +7322,81 @@ class BuildFixLoop:
             els = _added_dependencies(PomEditor.from_string(text, p) if text is not None else None, ed)
             if els:
                 added.append((p, ed, els))
+        return added
+
+    def _missing_dependency_rejected(self, att: FixAttempt, pre: str, reported: list[str], name: str) -> bool:
+        """앞선 시도가 추가했는데 저장소에 없던 의존성을 다시 추가한 시도를 빌드하지 않고 되돌린다.
+        되돌렸으면 True를 반환한다. 버전이 다르면 막지 않는다. sbmig의 사전 시도는 보지 않는다. 예외를 던지지 않는다.
+        받아들인 시도가 추가한 의존성은 기억해 둔다. 다음 빌드가 찾지 못하면 ``_remember_missing_added``가 쓴다.
+
+        Contract: docs/INTERFACES.md "v2.1z-fz"."""
+        if att.source in PRE_TRY_SOURCES:
+            return False
+        try:
+            rows: dict[tuple[str, str], set[str]] = {}
+            again = ""
+            added = self._added_elements(reported, pre)
+            eds = self._project_poms() if added else {}
+            for p, ed, els in added:
+                props = _chain_properties(p, {**eds, p: ed})
+                for el in els:
+                    g, a, _t, _k = self._dependency_ident(ed, el, props)
+                    v = _resolve_props((ed.text_of(el, "version") or "").strip(), props)
+                    rows.setdefault((g, a), set()).add(v)
+                    for (mg, ma, mv), texts in self._missing_added.items():
+                        if (g, a) != (mg, ma) or again:
+                            continue
+                        if v == mv or not v and ("" in texts or self._versions().managed_version(
+                                f"{g}:{a}", self._coords(ed)) == mv):
+                            again = MISSING_ADDED_LINE.format(gav=f"{mg}:{ma}:{mv}")
+        except Exception as e:  # noqa: BLE001 - 확인하지 못하면 시도를 그대로 빌드한다
+            log.debug("added dependencies of %s unavailable: %s: %s", att.id, type(e).__name__, e)
+            return False
+        if not again:
+            if rows:
+                self._added_deps[id(att)] = rows
+            return False
+        self._fail(att, again)
+        log.warning("적용 취소 (%s): 저장소에 없던 의존성을 다시 추가함: %s", name, again)
+        self.ws.journal({"event": "missing_dependency_again", "attempt": att.id, "case": att.script_case_id,
+                         "source": att.source, "reason": again})
+        return True
+
+    def _remember_missing_added(self, pending: list[_Pending], build: BuildResult) -> None:
+        """이번 시도가 추가한 의존성을 Maven이 저장소에서 찾지 못했으면 실행이 끝날 때까지 기억한다.
+        저장소가 응답하지 않은 오류는 세지 않는다. 예외를 던지지 않는다."""
+        try:
+            added = [rows for p in pending if (rows := self._added_deps.get(id(p.attempt)))]
+            if build.ok or not added:
+                return
+            from sbmig.triage.blocked import _NOT_FOUND_RE, is_transfer_failure
+            own = self._own_module_keys()                # 프로젝트 모듈은 저장소에 없는 것이 정상이다
+            for e in build.errors:
+                text = f"{e.message or ''}\n{e.raw or ''}"
+                if e.kind != ErrorKind.DEPENDENCY_RESOLUTION or e.artifact is None \
+                        or not _NOT_FOUND_RE.search(text) or is_transfer_failure(text):
+                    continue
+                key = (e.artifact.group_id or "", e.artifact.artifact_id or "")
+                for rows in added:
+                    texts = rows.get(key)
+                    if texts is None or ":".join(key) in own:
+                        continue
+                    v = e.artifact.version or next((x for x in sorted(texts) if x), "")
+                    if v and (v in texts or "" in texts):
+                        self._missing_added.setdefault((*key, v), set()).update(texts & {v, ""})
+        except Exception as ex:  # noqa: BLE001 - 기억하지 못해도 평가는 계속한다
+            log.debug("missing added dependencies unavailable: %s: %s", type(ex).__name__, ex)
+
+    def _missing_added_facts(self) -> list[str]:
+        """앞선 시도가 추가했지만 저장소에 없던 의존성을 다시 추가하지 말라는 프롬프트 줄을 만든다. 최근 것부터다."""
+        recent = list(self._missing_added)[::-1][:MISSING_ADDED_FACTS]
+        return [MISSING_ADDED_LINE.format(gav=":".join(k)) for k in recent]
+
+    def _official_groups_unsafe(self, att: FixAttempt, res: ScriptRunResult, pre: str) -> None:
+        """``_official_groups``의 본문이다. 예외를 막지 않는다."""
+        if self._upgrade_versions() is None:
+            return
+        added = self._added_elements(res.changed_files or [], pre)
         family = self._official_family() if added else None
         if family is None:
             return

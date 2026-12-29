@@ -239,7 +239,8 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   is the second choice.** What not to do: (1) do not say "no framework jar holds package" outside a framework run: there
   the index knows the official group id only. (2) Do not build the index before a case misses a package: it may
   download jars. (3) Do not pair a name with another group id than the official one in such a run: the old versions are
-  under the others.
+  under the others. (4) What the repository did not have is remembered only for a dependency an attempt of this run added
+  and only when the repository answered; a timeout says nothing about the artifact.
 
 ### A stored fix script that has only failed is not run again and not extended (2026-12-29, v2.1z-ga).
 - **A stored fix script that has only failed is not run again and not extended (2026-12-29, v2.1z-ga).** A company

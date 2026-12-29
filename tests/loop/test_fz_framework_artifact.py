@@ -59,8 +59,8 @@ def needs(key=BIZ, pkg=PKG, pom="pom.xml", file=FOO):
 
 
 def holder(pkg=PKG, key=BIZ, v=NEW, tail=None):
-    return (f"framework artifact {key} holds package {pkg} (read from its jar at {v}): add that artifact to the failing "
-            f"module's pom{tail or f' at version {v}'}")
+    return (f"framework artifact {key} holds package {pkg} (read from its jar at {v}): add that artifact to the "
+            f"failing module's pom{tail or f' at version {v}'}")
 
 
 def never(*_a, **_k):
@@ -117,7 +117,7 @@ def test_the_pom_of_the_failing_module_is_changed(cfg, tmp_path):
     assert _versions(loop.ws, "svc/pom.xml") == {BIZ: NEW} and _versions(loop.ws) == {}
 
 
-# ------------------------------------------------------------------------------------------------- not configured: as before
+# ------------------------------------------------------------------------------------- not configured: as before
 @pytest.mark.parametrize("kw", [{"official": ""}, {"patterns": ()}])
 def test_without_the_settings_a_full_run_is_as_before(cfg, tmp_path, monkeypatch, kw):
     monkeypatch.setattr("sbmig.build.fwindex.jar_classes", never)

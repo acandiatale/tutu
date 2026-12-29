@@ -51,7 +51,8 @@ scored like any attempt.
 | `sbmig-framework-artifact` | with `upgrade.group_id` and `framework.artifacts` set: `package <p> does not exist` (not javax) and a jar of the framework holds classes of `<p>` (the class names are read from the jars) | adds that artifact to the failing module's pom, version-less when the parent chain manages it, else at the version of the jar that was read; skipped when the pom already declares the artifact |
 
 Every LLM attempt also passes `_fill_versions` before its commit: a version-less dependency the LLM added gets its version by the
-same rules (the LLM is told to leave unknown versions `null`; versions are never guessed).
+same rules (the LLM is told to leave unknown versions `null`; versions are never guessed). An attempt that adds a dependency an
+earlier attempt of the run already added and the repository did not have, at the same version, is refused before a build.
 
 Most of these causes are prevented earlier, before the first build: the restructure pins as-is versions, writes
 `nonFilteredFileExtensions` for binaries it finds and wires bundled jars (`docs/ARCHITECTURE.md` §8); the intake removes

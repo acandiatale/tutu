@@ -3499,6 +3499,7 @@ Contract: docs/INTERFACES.md "v2.1z-fy".
 |---|---|
 | Pre-try `sbmig-framework-artifact`: the artifact whose jar holds the package is added without the LLM | done |
 | The index in a run that is not a framework run, from the settings and the official group id alone | done |
+| A dependency an attempt added and the repository does not have: a fact for later cases, a second attempt refused | done |
 | Real Maven, a real framework project, a real LLM | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-fz".
