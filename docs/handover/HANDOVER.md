@@ -506,6 +506,7 @@ ConfigMap에 환경 변수를 새로 넣으면 81번 틀에도 한 줄을 더해
 | 전환 뒤 클래스 다시 쓰기 | 컴파일만 확인합니다. 동작이 같은지는 담당자가 봅니다 | [21](../../agent-doc/21-framework-port.md) 10절 |
 | SSO 실패 횟수 | 웹 파드 메모리에만 있어 재시작하면 지워집니다 | [22](../../agent-doc/22-web-sso.md) 9절 |
 | 나머지 XML 요소 | `tx:annotation-driven`, `context:property-placeholder`, `aop:config` 등은 Java로 옮기지 않습니다 | [34](../../agent-doc/34-xml-elements-by-rule.md) |
+| Apache POI 3.x / 4.x를 5로 올리기 | 하지 않습니다. 빌드를 막지 않아 버전을 그대로 두고 보고서에 안내만 합니다. 레시피 `UpgradeApachePoi_5`는 지금 쓰는 레시피 묶음에 들어 있지만 켜지 않았습니다. pom에 정식 의존성으로 선언된 POI에만 쓸 수 있습니다. `lib` 폴더의 jar를 `system` 범위로 가져오는 프로젝트는 소스만 바뀌고 jar는 그대로라 빌드가 깨지므로, jar를 저장소 의존성으로 바꾸고 함께 있던 옛 jar(`xmlbeans` 등)를 정리하는 단계가 먼저 필요합니다 | 이 문서 |
 | 만들지 않기로 했거나 미룬 것 | EAR 산출물은 만들지 않습니다(내장 톰캣으로 배포). 레이아웃 정규화에 LLM 붙이기, 데이터베이스를 다른 파드에 열기는 미뤘습니다 | 이 문서 |
 
 ## 16. 인수 시점에 열려 있던 일

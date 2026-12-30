@@ -485,6 +485,7 @@ JAVA21_HOME=&lt;JDK 21 폴더&gt; JAVA8_HOME=&lt;JDK 8 폴더&gt; scripts/e2e.sh
 <tr><td>전환 뒤 클래스 다시 쓰기</td><td>컴파일만 확인합니다. 동작이 같은지는 담당자가 봅니다</td><td><a href="../../agent-doc/21-framework-port.md">21</a> 10절</td></tr>
 <tr><td>SSO 실패 횟수</td><td>웹 파드 메모리에만 있어 재시작하면 지워집니다</td><td><a href="../../agent-doc/22-web-sso.md">22</a> 9절</td></tr>
 <tr><td>나머지 XML 요소</td><td><code>tx:annotation-driven</code>, <code>context:property-placeholder</code>, <code>aop:config</code> 등은 Java로 옮기지 않습니다</td><td><a href="../../agent-doc/34-xml-elements-by-rule.md">34</a></td></tr>
+<tr><td>Apache POI 3.x / 4.x를 5로 올리기</td><td>하지 않습니다. 빌드를 막지 않아 버전을 그대로 두고 보고서에 안내만 합니다. 레시피 <code>UpgradeApachePoi_5</code>는 지금 쓰는 레시피 묶음에 들어 있지만 켜지 않았습니다. pom에 정식 의존성으로 선언된 POI에만 쓸 수 있습니다. <code>lib</code> 폴더의 jar를 <code>system</code> 범위로 가져오는 프로젝트는 소스만 바뀌고 jar는 그대로라 빌드가 깨지므로, jar를 저장소 의존성으로 바꾸고 함께 있던 옛 jar(<code>xmlbeans</code> 등)를 정리하는 단계가 먼저 필요합니다</td><td>이 문서</td></tr>
 <tr><td>만들지 않기로 했거나 미룬 것</td><td>EAR 산출물은 만들지 않습니다(내장 톰캣으로 배포). 레이아웃 정규화에 LLM 붙이기, 데이터베이스를 다른 파드에 열기는 미뤘습니다</td><td>이 문서</td></tr>
 </tbody></table></div>
 </section>
