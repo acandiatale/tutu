@@ -289,7 +289,7 @@ begin("코드와 개발");
     para(s, "`" + p + "`", 0.9, y + 0.02, 2.05, 0.32, { size: 9, bold: true, valign: "middle" }); para(s, d, 3.0, y + 0.02, 1.92, 0.32, { size: 9.8, valign: "middle" }); });
   table(s, [["맡은 일", "`sbmig/` 아래 폴더"], ["실행을 이끎", "`graph/` `loop/`"], ["분석에서 검토까지", "`analyze/` `plan/` `rewrite/`\n`restructure/` `review/`"], ["빌드와 수정", "`build/` `triage/` `fix/` `llm/`\n`script/`"], ["케이스와 KB", "`errors/` `kb/`"], ["사내 프레임워크, XML 빈", "`fwconvert/` `port/` `fwupgrade/`\n`beanjava/`"], ["취약점 조치", "`remediations/` `advisory/`"], ["보고서, 화면", "`report/` `web/`"], ["여러 프로젝트, 공통", "`fleet/` `core/`"]],
     5.15, 1.1, [1.6, 2.75], { rowH: [0.24, 0.22, 0.33, 0.33, 0.22, 0.33, 0.22, 0.22, 0.22], size: 9.8, boldFirst: false });
-  const big = [["orchestrator.py", 9600], ["fixloop.py", 8600], ["restructurer.py", 7400], ["markdown.py", 5300], ["i18n.py", 5100]];
+  const big = [["orchestrator.py", 9700], ["fixloop.py", 9500], ["restructurer.py", 7500], ["markdown.py", 5300], ["i18n.py", 5200]];
   head(s, "5,000줄이 넘는 파일 (약, 줄 수)", 5.15, 3.54, 4.35);
   s.addChart(pres.charts.BAR, [{ name: "줄 수", labels: big.map(b => b[0]), values: big.map(b => b[1]) }], { x: 5.1, y: 3.78, w: 4.4, h: 1.36, barDir: "bar", barGapWidthPct: 35, chartColors: [C.accent3], catAxisOrientation: "maxMin",
     showTitle: false, showValue: true, dataLabelPosition: "outEnd", dataLabelFormatCode: "#,##0", dataLabelFontSize: 10, dataLabelColor: C.text1, dataLabelFontFace: "+mn-lt",
@@ -305,11 +305,11 @@ begin("코드와 개발");
   seg(s, 0.7, 3.19, 0.7, 1.38, { head: true, width: 2 });
   head(s, "지식 데이터", 5.0, 1.05, 4.5);
   table(s, [["`knowledge/`", "내용"], ["`recipes/`", "쓰는 레시피의 목록"], ["`libraries/`", "라이브러리 안내, Jakarta 빌드 표"], ["`notes/`", "LLM 프롬프트에 붙이는 설명"], ["`config/`", "web.xml, 외부 설정, 환경 오류 규칙"], ["`fwconvert/` `fwupgrade/`", "사내 프레임워크 규칙"], ["`kb/` `rewrite/`", "가릴 값, 건너뛸 플러그인 속성"]], 5.0, 1.38, [1.95, 2.55], { rowH: 0.262, size: 10.5, boldFirst: false });
-  head(s, "자주 만지는 키", 0.5, 3.38, 5);
+  head(s, "자주 바꾸는 설정 키", 0.5, 3.38, 5);
   const ks = [["`artifacts.parent`  `artifacts.mandatory`", "회사 부모 pom, 사내 라이브러리"], ["`framework.mode`  `upgrade.min_version`", "사내 프레임워크 처리"], ["`build.java_home`  `build.settings_file`", "JDK와 Maven 설정"], ["`loop.max_total_minutes`", "수정 루프의 시간 한도"], ["`remediation` 섹션", "조치를 켤지, 몇 번 반복할지"], ["`kb.dir`", "KB 폴더"]];
   ks.forEach(([k, d], i) => { const x = 0.5 + (i % 3) * 3.05, y = 3.68 + Math.floor(i / 3) * 0.55; box(s, x, y, 2.9, 0.49); para(s, k, x + 0.08, y + 0.03, 2.78, 0.21, { size: 9, bold: true, valign: "middle" }); para(s, d, x + 0.08, y + 0.24, 2.78, 0.22, { size: 10.5, valign: "middle" }); });
   para(s, "**목록 값**은 합쳐지지 않고 통째로 바뀝니다", 0.5, 4.83, 4.3, 0.28, { size: 11, valign: "middle" });
-  para(s, "`--config`에 **없는 파일**을 주면 그 파일 없이 읽습니다", 5.0, 4.83, 4.5, 0.28, { size: 11, valign: "middle" }); }
+  para(s, "`--config`의 **없는 파일**은 건너뜁니다(`run`은 알리지 않음)", 5.0, 4.83, 4.5, 0.28, { size: 11, valign: "middle" }); }
 
 // ================================================================ 13. 개발과 테스트
 { const s = content("변경 하나는 자리 찾기에서 전체 확인까지 갑니다",
@@ -322,7 +322,7 @@ begin("코드와 개발");
     para(s, f, x + 0.08, y + 0.51, w - 0.16, 0.34, { size: 9.3, color: col }); return q; });
   n.forEach((p, i) => { if (i % 4 !== 3) right(s, p, n[i + 1]); });
   const mid = (ys[0] + h + ys[1]) / 2; route(s, [[n[3].cx, n[3].b], [n[3].cx, mid], [n[4].cx, mid], [n[4].cx, n[4].t]]);
-  table(s, [["언제", "명령", "참고"], ["만진 폴더만", "`python -m pytest tests/web -q`", "폴더 이름만 바꿔서"], ["문서를 고쳤을 때", "`python -m pytest tests/docs -q`", "문서와 코드가 묶여 있음"], ["픽스처를 고쳤을 때", "`python -m pytest tests/fixtures -q`", "`expected.json`도 함께"], ["올리기 전 한 번", "`python -m pytest -q -n 4`", "2만 2천여 개, 13분쯤"], ["실제 Maven으로", "`JAVA21_HOME=... JAVA8_HOME=... scripts/e2e.sh --only pure-java,boot3`", "전체는 40분쯤"]], 0.5, 3.12, [1.5, 5.65, 1.85], { rowH: 0.255, size: 10 });
+  table(s, [["언제", "명령", "참고"], ["만진 폴더만", "`python -m pytest tests/web -q`", "폴더 이름만 바꿔서"], ["문서를 고쳤을 때", "`python -m pytest tests/docs -q`", "문서와 코드가 묶여 있음"], ["픽스처를 고쳤을 때", "`python -m pytest tests/fixtures -q`", "`expected.json`도 함께"], ["올리기 전 한 번", "`python -m pytest -q -n 4`", "2만 2천여 개, 13분쯤"], ["실제 Maven으로", "`JAVA21_HOME=... JAVA8_HOME=... scripts/e2e.sh --only pure-java,boot3`", "픽스처 두 개만 실행"]], 0.5, 3.12, [1.5, 5.65, 1.85], { rowH: 0.255, size: 10 });
   const cw = 2.87, cg = 0.195;
   ["주석은 한국어가 먼저입니다", "`ruff check`는 고친 파일에만", "테스트 결과는 `out/` 아래에만"].forEach((t, i) => node(s, 0.5 + i * (cw + cg), 4.76, cw, 0.34, t, "", "build", { titleSize: 11 })); }
 

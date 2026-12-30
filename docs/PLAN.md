@@ -3647,3 +3647,15 @@ Contract: docs/INTERFACES.md "v2.1z-gk".
 | The company's project | not verified |
 
 Contract: docs/INTERFACES.md "v2.1z-gl".
+
+## Status — 2026-12-30, the hand-over document and the code map name what happens (v2.1z-gm)
+
+| Part | State |
+|---|---|
+| `docs/handover/HANDOVER.md`, the five files of `docs/workflow/`, its `README.md` and the text of the code map page: a sentence names the file, setting, value or action; figures of speech and words that only name a category are gone; a term is explained where a file first uses it | done |
+| Each file was then read against the code by a second reader; the statements that were wrong, also ones that were wrong before, are corrected | done |
+| The size limit of the hand-over document is 64,000 bytes | done |
+| The hand-over deck: only the facts the document corrected are carried over (the line counts of the long files, what a missing `--config` file does, the time of the e2e run, one heading) | done |
+| `agent-doc/` and the wording of the deck | not part of this pass |
+
+No behaviour and no contract changed.

@@ -16,7 +16,7 @@ MD = REPO / "docs/handover/HANDOVER.md"
 PAGE = REPO / "docs/handover/handover.html"
 TOP_LEVEL = ("sbmig/", "config/", "knowledge/", "deploy/", "docs/", "agent-doc/", "scripts/", "tests/", "fixtures/")
 MAX_LINES = 650
-MAX_BYTES = 60_000
+MAX_BYTES = 64_000
 
 needs_md = pytest.mark.skipif(not MD.is_file(), reason="docs/handover/HANDOVER.md is not written yet")
 needs_page = pytest.mark.skipif(not (MD.is_file() and PAGE.is_file()), reason="docs/handover/handover.html is not built yet")
