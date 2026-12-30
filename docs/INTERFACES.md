@@ -18036,3 +18036,44 @@ configured artifacts give.
 another module. An artifact of another product with a configured artifactId is judged as the framework. A framework under
 another group id that comes only from a parent pom's dependencies or transitively is not seen. Not verified with the company's
 project or real Maven.
+
+## v2.1z-ge — the layout normalisation keeps a system-scope dependency working when it moves the jar it names
+
+Extends "v2.1z-da". A jar a WAR carried in `WEB-INF/lib` with the bytes of an uploaded file (`lib_files`) is moved into the
+module; the same file is often the one a `<systemPath>` names. Maven then finds no file there and the proof build stops with
+`Could not resolve dependencies`. The declarations now follow the file.
+
+**Which declarations.** `normalize.follow_system_paths(root, plan, poms, effective)` runs after the plan and before the pom
+edit. It reads each `<systemPath>` that is a child of a `<dependency>` in every pom of the tree. A value is resolved like the
+other paths of the step (`module_properties`): the pom's own folder and properties, its parents in the tree, the effective
+properties. A declaration of a parent in the tree is judged once from the parent's folder and once from each module that
+inherits it. A value that stays unresolved is not judged. A path that differs from a planned source only in letter case counts
+when the file system says it is the same file.
+
+**What happens to a planned move whose source is named:**
+
+| Named from | File | Declaration |
+|---|---|---|
+| the module's pom: `<dependencies>`, `<dependencyManagement>`, a plugin's `<dependencies>` | moved | `${project.basedir}/<new path in the module>` |
+| another pom, a parent of the module, a profile of the module's pom | copied, the original stays (`Plan.kept`) | stays as written; one in the module's main body still gets the new path |
+
+`edit_pom(..., system_paths=)` takes the returned map `{source: new place}`; `PomEdit.system_paths` is the number of values
+changed. A file the plan already copies (`hidden`, another name) keeps its declaration as written.
+
+**Record.** `layout_normalization.removals` gets one row `{"kind": "system-paths", "count", "kept", "folders",
+"kept_folders"}`; the journal `layout_normalized` gets `system_paths: {"count", "copied"}`; one INFO line. Files in `kept` are
+not listed as left over and not counted as "copied under another name". The row is not listed under "Removed from the upload's
+pom" in the section "Layout normalisation".
+
+**Hand-over line** (Korean patterns in `sbmig/report/i18n.py`): `layout normalized: <n> `<systemPath>` value(s) in the upload's
+`<pom>` were changed to name the files in `<folder>`, where those files were taken before the migration`, followed or replaced
+by `<k> file(s) were copied into `<folder>`, not moved, because a `<systemPath>` in another pom or in a profile names the
+original`.
+
+**Unchanged.** With no `<systemPath>` naming a planned move: plan, pom bytes, journal and report. `find_reaches`: a
+`<systemPath>` to a file that is not moved is no reach. Undo, `stop_run`, the bundled-jar rules.
+
+**Limits.** A property only a `<profile>` sets is not used to resolve a value. A pom outside the pom list of the run (an ignored
+copy, a file under another name that no pom has as its parent) is not read. A project repository inside the tree
+(`<repository>` with a `file:` URL) whose jar the WAR carried is not followed: the proof fails and the step is undone. Not
+verified with the company's project.

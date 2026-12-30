@@ -123,13 +123,15 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         files = _tracked_files(ws)
         java_files = [f for f in files if f.endswith(".java")]
 
-        def plan_and_edit(listing: dict[str, Any], extra: list[tuple[str, str]] | None) -> tuple[Any, Any]:
+        def plan_and_edit(listing: dict[str, Any], extra: list[tuple[str, str]] | None) -> tuple[Any, Any, dict[str, str]]:
             p = nz.plan_normalization(ws.root, listing, artifact_modules, is_outside_build=ws.is_outside_build,
                                       tracked=_tracked(ws), java_files=java_files,
                                       class_roots=lambda m: nz.compiled_source_roots(ws.root, m, effective),
                                       uncompiled=extra, skip=joined)
             if p is None:
-                return None, None
+                return None, None, {}
+            # 옮길 jar를 가리키는 systemPath는 새 자리로 바꾼다. 고치지 않는 곳에서도 가리키면 옮기지 않고 복사한다
+            named = nz.follow_system_paths(ws.root, p, poms, effective)
             others = []
             for rel in poms:
                 if rel != posixpath.join(p.module, "pom.xml"):
@@ -143,8 +145,9 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             # 다른 모듈이 이 모듈 안에서 읽는 폴더. 지울 실행이 그곳에 넣던 파일은 따로 알린다
             inputs = nz.other_module_inputs(ws.root, p.module, [m.dir for m in infos], effective)
             return p, nz.edit_pom(ws.root, p.module, effective=effective, other_pom_texts=others,
-                                  resources_placed=placed, other_inputs=inputs, files=files)
-        plan, edit = plan_and_edit(first_j, None)
+                                  resources_placed=placed, other_inputs=inputs, files=files,
+                                  system_paths=named), named
+        plan, edit, named_jars = plan_and_edit(first_j, None)
         if plan is None:
             return _nothing(orch, "nothing-to-move", ALREADY_INSIDE.format(module=module_hint))
         # 지울 컴파일 설정의 소스 폴더에 목록이 설명하지 못하는 java 파일이 있으면 옮기지 않는다
@@ -164,7 +167,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             # 컴파일하지 못한 소스는 컴파일러의 소스 폴더 기준으로 옮기고, 그 클래스는 증명에서 비교하지 않는다
             extra = _with_roots(loose, edit.stopped_roots)
             first_j = nz.proof_listing(first, loose)
-            plan, edit = plan_and_edit(first_j, extra)
+            plan, edit, named_jars = plan_and_edit(first_j, extra)
             if plan is None:
                 return _nothing(orch, "nothing-to-move", ALREADY_INSIDE.format(module=module_hint))
             uncompiled = sorted(loose)
@@ -238,13 +241,16 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     fed = nz.fed_record(edit.fed)
     fed_sources = {str(x.get("source") or "") for r in fed for x in r["entries"]}
     # 다른 모듈의 산출물에 들어가던 파일은 "원래 산출물에 없던 파일"이 아니다. 그 파일은 따로 한 줄로 알린다
-    left = nz.left_files([f for f in files if f not in fed_sources], plan.tops, {m.source for m in plan.moved})
+    # systemPath 때문에 원래 자리에 둔 파일도 산출물에 들어 있던 파일이라 따로 알린다
+    told = fed_sources | set(plan.kept)
+    left = nz.left_files([f for f in files if f not in told], plan.tops, {m.source for m in plan.moved})
     sc = nz.source_copies(first, plan.module)
     uc = (nz.uncompiled_record(uncompiled, uncompiled_error, listing=first, module=plan.module) if uncompiled
           else None)
     if uc and diffs:
         uc["differs"] = True                  # 보고서가 "나머지 파일은 모두 같다"고 쓰지 않게 한다
-    copies = fed + ([sc] if sc else []) + ([uc] if uc else [])
+    sp = nz.system_path_record(plan, edit, named_jars)
+    copies = fed + ([sc] if sc else []) + ([uc] if uc else []) + ([sp] if sp else [])
     ant = nz.ant_files_naming(ws.root, [f for f in files if posixpath.basename(f) == "build.xml"],
                               {m.source for m in plan.moved})
     rec = LayoutNormalization(
@@ -263,9 +269,14 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                 "left": {k: len(v) for k, v in left.items()}, "ant_files": ant,
                 **({"source_copies": {"count": sc["count"], "files": sc["files"]}} if sc else {}),
                 **({"fed_elsewhere": fed} if fed else {}),
+                **({"system_paths": {"count": sp["count"], "copied": len(sp["kept"])}} if sp else {}),
                 **({"hidden": rec.hidden} if rec.hidden else {}),
                 **({"uncompiled": len(uncompiled), "compile_error": uncompiled_error} if uncompiled else {}),
                 **({"differences": rec.differences, "difference_counts": rec.difference_counts} if diffs else {})})
+    if sp:
+        log.info("normalize: %d <systemPath> value(s) of %s now name the files at their new place (%s); %d file(s) copied, "
+                 "not moved, for a <systemPath> in another pom or a profile", sp["count"], rec.pom,
+                 ", ".join(sp["folders"]) or "-", len(sp["kept"]))
     if rec.hidden:
         k = len(rec.hidden)
         log.info("normalize: %d file(s) the project's ignore rules hide were copied into %s, the originals stay: %s%s",

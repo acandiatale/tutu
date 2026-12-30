@@ -2701,6 +2701,12 @@ def _norm_list_ko(text: str) -> str:
     return _NORM_MORE.sub(lambda m: f" 외 {m.group('n')}개", text)
 
 
+def _norm_kept_ko(count: str, folders: str) -> str:
+    """다른 pom이나 프로필의 ``<systemPath>`` 때문에 옮기지 않고 복사한 파일을 알리는 문장을 만든다."""
+    return (f" 다른 pom이나 프로필의 `<systemPath>`에서도 쓰는 파일 {count}개는 옮기지 않고 복사했습니다"
+            f"(복사한 폴더: {_norm_list_ko(folders)}). 원래 위치의 파일도 그대로 있습니다.")
+
+
 def _norm_cause_ko(m: re.Match[str]) -> str:
     """컴파일하지 못한 까닭을 문장의 괄호 안에 넣을 한국어로 만든다. ``m``은 ``_NORM_CAUSE``가 들어 있는 패턴의 결과다.
     첫 오류는 원문 그대로 넣는다. 오류 없이 class 파일만 없었으면 모듈과 소스 수를 넣어 그 사실을 쓴다."""
@@ -4445,6 +4451,16 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: (f"{m.group('m')} 모듈로 옮기면서 파일 {m.group('n')}개는 복사했습니다. 프로젝트의 `.gitignore` 규칙에 걸려 "
                 "git에 올라가지 않은 파일이라 원래 위치에도 그대로 있습니다: "
                 f"{_norm_list_ko(m.group('files'))}.")),
+    (rf"^layout normalized: (?P<n>\d+) `<systemPath>` value\(s\) in the upload's (?P<p>{_NORM_CS}) were changed to name the "
+     r"files in (?P<f>.+?), where those files were taken before the migration"
+     r"(?:; (?P<k>\d+) file\(s\) were copied into (?P<kf>.+?), not moved, because a `<systemPath>` in another pom or in a "
+     r"profile names the original)?$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에 있는 `<systemPath>` {m.group('n')}개는 이관 전에 옮긴 파일의 새 위치"
+                f"({_norm_list_ko(m.group('f'))})로 바꿨습니다."
+                + (_norm_kept_ko(m.group("k"), m.group("kf")) if m.group("k") else ""))),
+    (r"^layout normalized: (?P<k>\d+) file\(s\) were copied into (?P<kf>.+?), not moved, because a `<systemPath>` in another "
+     r"pom or in a profile names the original$",
+     lambda m: _norm_kept_ko(m.group("k"), m.group("kf")).strip()),
     (r"^layout normalized: the Ant file (?P<f>(?:`[^`]+`|``(?:[^`]|`(?!`))+``|```.+?```)) names folders and files of the upload that were moved "
      r"\((?P<files>.+)\): that Ant build no longer works$",
      lambda m: (f"Ant 파일 {m.group('f')} 안의 경로({_norm_list_ko(m.group('files'))})는 올린 프로젝트에서 옮긴 폴더와 "

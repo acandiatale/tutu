@@ -29,6 +29,8 @@ everything when the proof fails. Rules (docs/INTERFACES.md "v2.1z-da"):
 * the proof is two-way (`proof_compare`): nothing lost, nothing changed (classes by their bytes too), nothing added;
   a few differences are kept (`few_differences`), counted per kind, never in a file the application is wired from
   (`wiring_check`);
+* a `<systemPath>` of M's pom that names a moved file gets the file's new place (`follow_system_paths`, `edit_pom`);
+  a file that another pom, a parent of M or a profile of M names the same way is copied, the original stays;
 * the listing has one row per module that packaged an entry, so a file two modules package is refused, and an entry of
   a library jar belongs to the module that built the jar, not to the application that bundles it.
 Project files are untrusted: bounded reads, no entity resolution, no path leaves the project root, never raises
@@ -119,6 +121,7 @@ class Plan:
     already: list[str] = field(default_factory=list)      # 같은 내용이 이미 그 자리에 있는 대상
     tops: list[str] = field(default_factory=list)         # 원래 파일이 있던 최상위 폴더
     hidden: list[str] = field(default_factory=list)       # git이 추적하지 않아 옮기지 않고 복사하는 원래 파일
+    kept: list[str] = field(default_factory=list)         # 고치지 않는 systemPath가 가리켜 옮기지 않고 복사하는 원래 파일
 
     @property
     def moved(self) -> list[Move]:
@@ -128,7 +131,7 @@ class Plan:
     @property
     def copied(self) -> list[Move]:
         """복사할 파일만 반환한다. 산출물의 여러 곳에 들어가던 파일, 산출물에서 이름이 바뀌던 파일,
-        git이 추적하지 않는 파일(``hidden``)이다."""
+        git이 추적하지 않는 파일(``hidden``), 고치지 않는 systemPath가 가리키는 파일(``kept``)이다."""
         return [m for m in self.moves if m.op == "copy"]
 
 
@@ -166,6 +169,7 @@ class PomEdit:
     stopped_roots: list[str] = field(default_factory=list)
     stopped_filters: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
     fed: list[dict[str, str]] = field(default_factory=list)   # 지운 실행이 다른 모듈이 읽는 폴더에 넣던 파일
+    system_paths: int = 0                                 # 옮긴 파일의 새 자리로 바꾼 systemPath의 수
 
 
 # ------------------------------------------------------------------ 경로
@@ -479,13 +483,10 @@ def _props_of(root_el: Any) -> dict[str, str]:
     return {_local(c): _txt(c) for c in _kids(_kid(root_el, "properties"))}
 
 
-def module_properties(root: Path, module: str, effective: dict[str, str] | None = None) -> dict[str, str]:
-    """모듈 pom의 경로를 풀 때 쓸 속성을 반환한다. 모듈 pom이 먼저, 트리 안 부모 pom, as-is effective 값 순이다.
-    ``basedir``, ``project.basedir``, ``project.build.directory``처럼 Maven이 정하는 값도 넣는다."""
-    root = Path(root)
-    mdir = (root / module).resolve()
-    out: dict[str, str] = {}
-    chain: list[Any] = []
+def _pom_chain(root: Path, module: str) -> list[tuple[str, Any]]:
+    """모듈의 pom과 트리 안의 부모 pom을 (프로젝트 기준 경로, 루트 요소)로 반환한다. 모듈의 pom이 처음이다.
+    읽지 못하거나 트리 밖에 있는 pom에서 멈춘다."""
+    chain: list[tuple[str, Any]] = []
     rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
     seen: set[str] = set()
     while rel and rel not in seen and len(chain) < 16:
@@ -497,7 +498,7 @@ def module_properties(root: Path, module: str, effective: dict[str, str] | None 
             el = _parse(p.read_bytes())
         except Exception:  # noqa: BLE001 - 읽지 못한 부모는 사슬에 넣지 않는다
             break
-        chain.append(el)
+        chain.append((rel, el))
         parent = _kid(el, "parent")
         if parent is None:
             break
@@ -508,6 +509,16 @@ def module_properties(root: Path, module: str, effective: dict[str, str] | None 
         if nxt.startswith(".."):
             break
         rel = nxt
+    return chain
+
+
+def module_properties(root: Path, module: str, effective: dict[str, str] | None = None) -> dict[str, str]:
+    """모듈 pom의 경로를 풀 때 쓸 속성을 반환한다. 모듈 pom이 먼저, 트리 안 부모 pom, as-is effective 값 순이다.
+    ``basedir``, ``project.basedir``, ``project.build.directory``처럼 Maven이 정하는 값도 넣는다."""
+    root = Path(root)
+    mdir = (root / module).resolve()
+    out: dict[str, str] = {}
+    chain = [el for _rel, el in _pom_chain(root, module)]
     for el in reversed(chain):                     # 부모 값 위에 자식 값을 덮는다
         out.update(_props_of(el))
     for k, v in (effective or {}).items():
@@ -588,6 +599,59 @@ class _Judge:
         """경로를 프로젝트 기준으로 보여 줄 문자열을 반환한다. 프로젝트 밖이거나 풀지 못하면 적힌 대로 쓴다."""
         r = self.rel(raw)
         return (r or ".") if r is not None else raw.strip()
+
+
+def _system_paths(root_el: Any) -> list[tuple[Any, bool]]:
+    """pom에 있는 의존성의 ``<systemPath>`` 요소를 모두 (요소, 고칠 수 있는지)로 반환한다.
+    프로필 안의 것은 고치지 않는다. 플러그인의 의존성과 dependencyManagement에 있는 것도 넣는다."""
+    return [(el, not any(_local(a) == "profiles" for a in el.iterancestors()))
+            for el in root_el.iter() if _local(el) == "systemPath" and _local(el.getparent()) == "dependency"]
+
+
+def _named_source(j: _Judge, raw: str, sources: dict[str, Any], by_lower: dict[str, str]) -> str | None:
+    """``<systemPath>``에 쓰인 경로가 ``sources``의 파일이면 그 파일의 경로를 반환한다. 아니거나 풀지 못하면 None이다.
+    ``by_lower``는 소문자로 바꾼 경로에서 실제 경로를 찾는 표다. 대소문자만 다르면 디스크에서 같은 파일인지 확인한다."""
+    rel = j.rel(raw)
+    if not rel or rel in sources:
+        return rel or None
+    src = by_lower.get(rel.lower())
+    try:
+        return src if src is not None and os.path.samefile(j.root / src, j.root / rel) else None
+    except OSError:
+        return None
+
+
+def follow_system_paths(root: Path, plan: Plan, poms: Iterable[str],
+                        effective: dict[str, str] | None = None) -> dict[str, str]:
+    """옮길 파일을 가리키는 ``<systemPath>``를 찾아 {원래 파일: 새 자리}로 반환한다. ``edit_pom``이 이 표로 모듈 pom을 고친다.
+    고치지 않는 곳에서도 그 파일을 가리키면 계획을 옮기기에서 복사로 바꾸고 ``plan.kept``에 남긴다. 원래 파일이 그대로
+    있어야 그 선언이 계속 동작한다. 고치지 않는 곳은 다른 pom, 모듈의 부모 pom, 모듈 pom의 프로필이다.
+
+    Every pom is judged with its own folder and properties, and the declarations of its parents in the tree are judged
+    in its place too: Maven resolves an inherited `${basedir}` against the inheriting module."""
+    root = Path(root)
+    moves = {m.source: m for m in plan.moved}
+    by_lower = {s.lower(): s for s in moves}
+    own = posixpath.join(plan.module, "pom.xml")
+    out: dict[str, str] = {}
+    for rel in sorted({own, *poms}) if moves else []:
+        spots = [(p, el, editable) for p, top in _pom_chain(root, posixpath.dirname(rel))
+                 for el, editable in _system_paths(top)]
+        if not spots:
+            continue
+        j = _Judge(root, posixpath.dirname(rel), module_properties(root, posixpath.dirname(rel), effective))
+        for p, el, editable in spots:
+            src = _named_source(j, _txt(el), moves, by_lower)
+            if src is None:
+                continue
+            if rel == own and p == own and editable:
+                out[src] = moves[src].target
+            else:
+                moves[src].op = "copy"
+                if src not in plan.kept:
+                    plan.kept.append(src)
+    plan.kept.sort()
+    return out
 
 
 def _switched_off_defaults(plugin: Any) -> list[Any]:
@@ -1099,10 +1163,12 @@ def _carry_compiler_settings(ed: Any, reaches: list[Reach], props: dict[str, str
 
 def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None,
              other_pom_texts: Iterable[str] = (), resources_placed: bool = False,
-             other_inputs: list[tuple[str, str]] | None = None, files: Iterable[str] = ()) -> PomEdit:
+             other_inputs: list[tuple[str, str]] | None = None, files: Iterable[str] = (),
+             system_paths: dict[str, str] | None = None) -> PomEdit:
     """모듈 pom에서 모듈 밖에서 읽던 것을 지운 새 내용과 지운 것의 목록을 반환한다.
     지울 컴파일 실행의 설정은 플러그인 수준으로 옮긴다. 다른 값과 부딪히거나, 지운 뒤에도 모듈 밖을 가리키면
-    Refused를 던진다. 파일은 쓰지 않는다. ``other_pom_texts``는 다른 pom들의 내용이다. 그곳에서 쓰는 속성은 지우지 않는다."""
+    Refused를 던진다. 파일은 쓰지 않는다. ``other_pom_texts``는 다른 pom들의 내용이다. 그곳에서 쓰는 속성은 지우지 않는다.
+    ``system_paths``(``follow_system_paths``의 결과)에 있는 파일을 가리키는 ``<systemPath>``는 새 자리로 바꾼다."""
     from sbmig.restructure.pom_editor import PomEditor
     rel = posixpath.join(module, "pom.xml") if module else "pom.xml"
     path = Path(root) / rel
@@ -1194,6 +1260,14 @@ def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None
             removals.append(Removal(what, "plugin", label=what))
             ed.remove_node(pl)
             ed.remove_if_empty(plugins)
+    pointed = 0
+    if system_paths:
+        by_lower = {s.lower(): s for s in system_paths}
+        for el, editable in _system_paths(ed.root):
+            src = _named_source(j, _txt(el), system_paths, by_lower) if editable else None
+            if src is not None:
+                el.text = "${project.basedir}/" + posixpath.relpath(system_paths[src], module or ".")
+                pointed += 1
     # 지운 부분만 쓰던 속성을 지운다. 남은 pom과 다른 pom이 쓰는 속성은 둔다
     others = "\n".join(other_pom_texts)
     wanted = {m.group(1) for t in removed_text for m in _PROP_RE.finditer(t)}
@@ -1231,7 +1305,7 @@ def edit_pom(root: Path, module: str, *, effective: dict[str, str] | None = None
             if x.includes or x.excludes:
                 filters[r] = (list(x.includes), list(x.excludes))
     return PomEdit(data=ed.to_bytes(), removals=removals, stopped_roots=stopped, stopped_filters=filters,
-                   fed=[x for r in reaches for x in r.fed])
+                   fed=[x for r in reaches for x in r.fed], system_paths=pointed)
 
 
 # ------------------------------------------------------------------ 클래스패스의 java 파일
@@ -2025,6 +2099,32 @@ def _settings(names: list[str], values: dict[str, str], limit: int = 8) -> str:
     return ", ".join(shown) + (f" (+{len(names) - limit} more)" if len(names) > limit else "")
 
 
+SYSTEM_PATHS = "system-paths"                      # 기록의 종류: 옮긴 파일을 가리키던 systemPath
+
+
+def system_path_record(plan: Plan, edit: PomEdit, targets: dict[str, str]) -> dict[str, Any] | None:
+    """새 자리로 바꾼 ``<systemPath>``의 수와 그 폴더, 옮기지 않고 복사한 파일을 기록 하나로 만든다. 없으면 None이다.
+    ``targets``는 ``follow_system_paths``의 결과다."""
+    if not edit.system_paths and not plan.kept:
+        return None
+    kept = set(plan.kept)
+    return {"kind": SYSTEM_PATHS, "count": edit.system_paths, "kept": list(plan.kept),
+            "folders": sorted({posixpath.dirname(t) for t in targets.values()}),
+            "kept_folders": sorted({posixpath.dirname(m.target) for m in plan.copied if m.source in kept})}
+
+
+def system_path_line(pom: str, rec: dict[str, Any]) -> str:
+    """옮긴 파일을 가리키던 ``<systemPath>``를 어떻게 했는지 알리는 인수인계 한 줄을 만든다. pom, 수, 폴더만 쓴다."""
+    parts: list[str] = []
+    if rec.get("count"):
+        parts.append(f"{rec['count']} `<systemPath>` value(s) in the upload's {cs(pom)} were changed to name the files "
+                     f"in {_spans(rec.get('folders') or [], 2)}, where those files were taken before the migration")
+    if rec.get("kept"):
+        parts.append(f"{len(rec['kept'])} file(s) were copied into {_spans(rec.get('kept_folders') or [], 2)}, not moved, "
+                     "because a `<systemPath>` in another pom or in a profile names the original")
+    return DONE_PREFIX + "; ".join(parts)
+
+
 def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
     """pom에서 지운 것마다 인수인계 한 줄을 만든다. 줄마다 ``LINE_LIMIT`` 안에 들어가게 목록을 줄인다.
     빠짐없는 목록은 보고서의 정리 절에 있다."""
@@ -2033,7 +2133,7 @@ def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
     for r in removals:
         kind, label = str(r.get("kind") or ""), str(r.get("label") or r.get("what") or "")
         vals = dict(r.get("values") or {})
-        if kind in (SOURCE_COPIES, FED_ELSEWHERE, UNCOMPILED):
+        if kind in (SOURCE_COPIES, FED_ELSEWHERE, UNCOMPILED, SYSTEM_PATHS):
             continue                                    # pom에서 지운 것이 아니다. record_lines가 따로 쓴다
         taken, gone, carried = list(r.get("taken") or []), list(r.get("gone") or []), list(r.get("carried") or [])
         if kind == "execution" and _COMPILER in label:
@@ -2116,7 +2216,9 @@ def summary_line(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
     ``replaced_n``은 옮긴 파일 가운데 프레임워크 업그레이드가 대신할 설정을 쓰고 지운 파일의 수다."""
     moved = list(getattr(rec, "moved", None) or [])
     hidden = set(getattr(rec, "hidden", None) or [])
-    # git이 추적하지 않아 복사한 파일은 hidden_line이 따로 알린다. 옮긴 파일이 하나도 없을 때만 여기서 센다
+    hidden |= {s for r in getattr(rec, "removals", None) or [] if isinstance(r, dict) and r.get("kind") == SYSTEM_PATHS
+               for s in r.get("kept") or []}
+    # git이 추적하지 않아 복사한 파일은 hidden_line이, systemPath 때문에 복사한 파일은 system_path_line이 따로 알린다. 옮긴 파일이 하나도 없을 때만 여기서 센다
     copied = [m for m in getattr(rec, "copied", None) or [] if m.get("source") not in hidden]
     if not moved:
         moved = list({m["source"]: m for m in getattr(rec, "copied", None) or [] if m.get("source") in hidden}.values())
@@ -2164,6 +2266,8 @@ def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
               if isinstance(r, dict) and r.get("kind") == UNCOMPILED]
     lines += removal_lines(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"),
                            list(getattr(rec, "removals", None) or []))
+    lines += [system_path_line(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"), r)
+              for r in getattr(rec, "removals", None) or [] if isinstance(r, dict) and r.get("kind") == SYSTEM_PATHS]
     lines += [fed_line(r) for r in getattr(rec, "removals", None) or []
               if isinstance(r, dict) and r.get("kind") == FED_ELSEWHERE]
     lines += [source_copies_line(r) for r in getattr(rec, "removals", None) or []

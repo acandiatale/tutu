@@ -3554,3 +3554,16 @@ Contract: docs/INTERFACES.md "v2.1z-gc".
 | Real Maven, the company's project; whether the setting is filled in on that PC | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gd".
+
+## Status — 2026-12-30, the layout normalisation keeps system-scope jars working (v2.1z-ge)
+
+| Part | State |
+|---|---|
+| The failure reproduced with real Maven: a moved jar that a `<systemPath>` names stops the proof build | done |
+| The module's own `<systemPath>` values follow the moved file | done; the proof passes with real Maven |
+| A file another pom, a parent or a profile names is copied, not moved | done |
+| Journal count, log line, one hand-over line in English and Korean | done |
+| A project without such a declaration | unchanged, tested |
+| The company's project | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-ge".

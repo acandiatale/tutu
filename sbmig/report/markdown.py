@@ -3805,7 +3805,8 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
     rec = getattr(r, "layout_normalization", None)
     if rec is None or getattr(rec, "state", "") != "normalized":
         return []
-    from sbmig.restructure.normalize import FED_ELSEWHERE, SOURCE_COPIES, UNCOMPILED, cs, uncompiled_text
+    from sbmig.restructure.normalize import (FED_ELSEWHERE, SOURCE_COPIES, SYSTEM_PATHS, UNCOMPILED, cs,
+                                             uncompiled_text)
     from .i18n import uncompiled_text_ko
     ko = normalize(lang) == "ko"
     total = sum(int(v.get("asis", 0)) for v in (rec.proof or {}).values())
@@ -3868,8 +3869,8 @@ def normalization_lines(r: RunReport, lang: str = "en") -> list[str]:
     for rm in rec.removals or []:
         label = str(rm.get("label") or rm.get("what") or "")
         kind = str(rm.get("kind") or "")
-        if kind == UNCOMPILED:
-            continue                          # 소개 문단 뒤에 이미 썼다
+        if kind in (UNCOMPILED, SYSTEM_PATHS):
+            continue                          # 소개 문단이나 인수인계 줄에 이미 썼다
         if kind in (SOURCE_COPIES, FED_ELSEWHERE):
             later.append(rm)
             continue

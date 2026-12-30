@@ -241,13 +241,13 @@ war 플러그인의 `warSourceDirectory` / `webResources` / `webXml`, antrun, bu
 | war 플러그인의 자체 실행이 WAR 를 `target` 바로 아래가 아닌 곳에 쓴다 | 모듈의 `target` 에 산출물이 없으면 그 실행이 쓰는 곳에서 읽는다. 그 실행은 pom 에 그대로 둔다 |
 | packaging 이 jar 인 모듈의 빌드가 `target` 아래에 WAR 를 만든다 | 그 WAR 를 모듈의 산출물로 먼저 읽는다(8개까지). `classes`, `test-classes`, `WEB-INF` 안의 것, 읽을 수 없는 것, 다른 프로젝트의 것은 뺀다 |
 | 컴파일 실행의 소스 폴더나 `<includes>` 를 값으로 바로 적었다 | 쉼표로 나눠 읽는다 |
-| Maven 이 컴파일한다고 기록한 출력 폴더에 class 가 없고 오류 줄도 없다 | 목록에 그 모듈의 class 가 하나도 없으면 컴파일 오류가 있는 것과 같이 다룬다 |
+| Maven 이 컴파일한다고 기록한 출력 폴더에 class 가 없고 오류 줄도 없다 | 목록에 그 모듈의 class 가 없으면 컴파일 오류로 다룬다 |
 | 컴파일되지 않은 원본인데 class 없는 `.java` 를 어느 컴파일 실행이 읽는지 알 수 없다 | 옮기지 않고 pom, 폴더, 개수를 알린다 |
 | 지운 컴파일 실행의 `source`, `target` 이 플러그인 설정과 다르다 | 다른 컴파일 실행이 남지 않으면 지운 실행의 값을 플러그인 설정에 쓴다(값이 속성 참조이면 풀린 값을 쓴다). 남으면 옮기지 않고 남는 실행의 이름을 알린다 |
 | `default-resources` 가 `<phase>none</phase>` 으로 꺼져 있다 | `src/main/resources` 에 파일을 넣을 때 다시 켠다. `default-testResources` 는 그대로 둔다 |
 | antrun 이 소스 폴더 전체를 클래스 폴더로 복사해 `.java` 가 산출물에 들어 있다 | 같은 산출물에 그 클래스가 있으면 소스 사본이다. 옮기지도 비교하지도 않고 개수와 이름을 알린다(저널 `source_copies`). 클래스가 없는 `.java` 는 리소스로 옮긴다 |
 | 지운 antrun 이 다른 모듈(EAR)이 읽는 폴더에 파일을 넣었다 | 옮기기는 계속하고 그 파일을 보고서의 「모듈 밖 폴더 정리」 절에 모두 적는다(저널 `fed_elsewhere`). 그 모듈을 계속 만든다면 파일을 그 모듈에 넣어야 한다. 이름을 댈 수 없는 것(`jar` 작업, 빌드 결과물)을 넣었으면 옮기지 않는다 |
-| antrun 이 올린 jar 를 `WEB-INF/lib` 로 복사했다 | 산출물의 jar 가 올린 파일과 바이트까지 같으면 `src/main/webapp/WEB-INF/lib` 로 옮기고 비교에 넣는다. Maven 이 받아 온 jar 는 라이브러리로 둔다 |
+| antrun 이 올린 jar 를 `WEB-INF/lib` 로 복사했다 | 올린 파일과 바이트까지 같으면 `src/main/webapp/WEB-INF/lib` 로 옮기고 비교한다. 그 jar 의 `<systemPath>` 도 새 위치로 바꾼다. Maven 이 받은 jar 는 라이브러리로 둔다 |
 
 EAR 자체에 든 파일은 원래 산출물 목록에 없어 비교하지 못한다. war 플러그인의 자체 실행이 남으므로 프레임워크 실행의 결과에는 WAR 가 둘 생긴다. 원래 이름과 위치의 것은 일반 WAR 이고 실행형은 `target` 아래에 있다. Java 6, 7 수준의 프레임워크 프로젝트도 위의 `build.asis_java_home` 이 있어야 옮길 수 있다.
 

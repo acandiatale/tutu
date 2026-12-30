@@ -137,6 +137,12 @@ def normalize_lines() -> list[str]:
     lines += [nz.stop_reason("APP/WEB", nz.proof_why(diffs)),
               nz.stop_reason("APP/WEB", rebuild_failed_why("the as-is build failed: x")),
               nz.stop_reason("APP/WEB", "`DEV/l.xml` is a symbolic link")]
+    # v2.1z-ge: a <systemPath> follows the moved file; a file another pom names is copied
+    lib = ["APP/WEB/src/main/webapp/WEB-INF/lib"]
+    for count, copied in ((37, []), (36, ["DEV/lib/a.jar"]), (0, ["DEV/lib/a.jar"])):
+        lines.append(nz.system_path_line("APP/WEB/pom.xml", {
+            "kind": nz.SYSTEM_PATHS, "count": count, "kept": copied, "folders": lib if count else [],
+            "kept_folders": lib if copied else []}))
     # v2.1z-fb: the move is kept although the rebuilt artifact differs in a few entries
     kept = kept_record()
     lines.append(nz.hidden_line("APP/WEB", ["DEV/help/a.zip", "DEV/help/b.zip"]))
