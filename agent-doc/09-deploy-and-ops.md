@@ -11,14 +11,15 @@
 흐름: 브라우저가 zip을 올림 → `sbmig serve`(FastAPI + uvicorn, 워커 1, 실행 큐는 프로세스 안; 실행마다 스레드 하나와 LangGraph 그래프) → SSE로
 node / journal / log / report 이벤트 → 보고서와 결과 ZIP 내려받기.
 
-- 화면(머리 `panacea-remediating-oss`, 임시): 진행 방식 전체 진행(기본, 이관 후 조치) / 취약점 해결(조치만, [11](11-remediations.md)) → 프로젝트명(필수, 안내 「6자리 체인코드가 포함된 레포지토리 이름으로 작성해 주세요.」, `runs.PROJECT_RE`: 영문·숫자·`_`·`-` 30자; 어기면 400) + zip →
-  `마이그레이션 시작`(또는 `취약점 조치 시작`) → 단계 레일과 진행 기록 / 로그 탭(마지막 1,500줄) → `보고서 받기(migration-report.md)` / `변환된 프로젝트 받기(<프로젝트명>-migration.zip)`. 미리보기는 따로 둘: 결과 카드 끝 「마이그레이션 보고서 미리보기」, 조치 칸 안 「조치 결과 보고서 미리보기」(`remediation/report.md` 그대로, [01](01-repo-map.md)).
+- 메인 화면 `/`(`sbmig/web/static/agent.html` 한 파일, 폰트·CDN 없음): 업그레이드 방식 셋 중 하나 → 프로젝트명(필수, `runs.PROJECT_RE`: 영문·숫자·`_`·`-` 30자; 어기면 400) + zip →
+  `업그레이드 시작` → 네 단계와 진행 기록 → 업그레이드·취약점 조치별 보고서·결과 ZIP(업그레이드는 코드 변경도). 「추가 설정」의 진행 방식: 전체 진행(기본, 이관 후 조치) / 취약점 조치만([11](11-remediations.md)). 제품 이름은 `SBMIG_WEB_BRAND`, `SBMIG_WEB_BRAND_SUB`.
+  이전 화면은 `/classic`(`index.html`, 링크 없음): 로그 탭과 조치 이어서 진행은 여기에만 있다.
   설정 파일은 서버가 정한다: `sbmig serve --config <이름>`(여러 번) 또는 `SBMIG_WEB_CONFIGS=a.yml,b.yml`, 없으면 `config/artifacts.yml` →
   `artifacts.local-e2e.yml` 중 있는 것(`GET /api/configs`의 `default`). 고급 설정(숨김, 그 값은 안 보냄)과 그 밖의 파일 목록은 화면에 없다(파일은 관리자 페이지).
   시작은 파일과 맞는 이름이 있어야 눌린다. 실행 폴더 `<프로젝트명>-YYYYmmdd-HHMMSS-<hex 6>`(`ls /data/out | grep <프로젝트명>`; 예전 이름도 그대로),
-  실행 카드·「지난 실행」은 프로젝트명 먼저. 접수 거절(Ant, 풀기 한도를 넘은 ZIP 등)은 사유를
-  문장으로. 「지난 실행」은 최근 3일(`GET /api/runs?days=`; 대기·실행 중, 조치 대기, 열어 둔 실행 `keep`은 늘 보임; 「이전 실행 보기」로 전체,
-  지우지 않음). 멈춘 실행(`user_stop`)·처리 불가는 주황, 실행 오류만 빨강. 화면은 `sbmig/web/static/index.html` 한 파일(폰트·CDN 없음).
+  프로젝트 목록은 프로젝트명 먼저. 접수 거절(Ant, 풀기 한도를 넘은 ZIP 등)은 사유를
+  문장으로. 목록은 최근 3일(`GET /api/runs?days=`; 대기·실행 중, 조치 대기, 열어 둔 실행 `keep`은 늘 보임; 「이전 실행 보기」로 전체,
+  지우지 않음). 멈춘 실행(`user_stop`)·처리 불가는 주황, 실행 오류만 빨강.
 - 웹 파드가 직접 돌리면 한 번에 하나, Job 모드는 동시에 `SBMIG_JOB_MAX_PARALLEL` 건(기본 1, 매니페스트 3). 넘는 zip은 `queued`, 화면에 순번.
 - 중지는 그래프 노드 사이에서만. 계획한 최종 빌드가 모두 끝난 뒤 온 요청은 무시([02](02-flow-and-nodes.md) 11절).
 - 접근 제어: 기본 배포는 `SBMIG_WEB_OPEN=1`(`--open`)로 토큰 없이 받는다(시작 때 경고).

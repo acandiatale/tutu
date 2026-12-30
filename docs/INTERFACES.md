@@ -18155,3 +18155,50 @@ normalise.
 **Limits.** Loose files of an EAR and library jars only the EAR held are not compared. An EAR execution that comes from a parent
 pom or a profile is not removed. A jar execution whose classes folder was filled by the removed compiler execution goes on and
 puts an empty jar into the WAR; the classes are in `WEB-INF/classes`. Not verified with the company's project.
+
+## v2.1z-gh — the confirmed design is the main page
+
+**What the user asked.** The company's confirmed front-end design is the page a requester opens, wired to the calls the pages
+already make; the trial page at `/temp` goes.
+
+**Addresses.** `GET /` and `GET /index.html` serve `sbmig/web/static/agent.html`. `GET /classic` serves the page before it
+(`index.html`, unchanged, linked from nowhere). `/temp` and `chat.html` are removed (404). Every page address is behind the
+sign-on when it is on. The admin page's run links open the run on the new page.
+
+**Settings.** `SBMIG_WEB_BRAND` (default `sbmig`) and `SBMIG_WEB_BRAND_SUB` (default `Migration Agent`) are the two texts beside
+the brand square; `GET /api/configs` answers them as `brand: {name, sub}`. The web server alone reads them. No other route
+changed.
+
+**What the page sends to `POST /api/runs`.**
+
+| On the page | Sent |
+|---|---|
+| 「Spring Boot 최신화」 | `flow=full`, no `framework_mode` |
+| 「{Fw} 유지 · 업그레이드」 | `flow=full`, `framework_mode=upgrade` |
+| 「{Fw} to Springboot」 | `flow=full`, `framework_mode=convert` |
+| 「추가 설정」 → 「진행 방식: 취약점 조치만」 | `flow=remediation`, no `framework_mode` |
+
+`{Fw}` is the framework's display name from the settings, else 「프레임워크」. `framework_mode=reduced` cannot be chosen on this
+page. The control at the foot of the card only shows the chosen range.
+
+**Progress.** Four steps (「업로드」, 「프로젝트 분석」, the chosen way's work, 「검증 및 결과」) and one row each under 「진행 기록」,
+drawn from the run's events with the wording of the page before. The page reads no `log` and no `console` event: a requester
+sees no server log line. A run that can be stopped has a 「중지」 button.
+
+**Results.** The card 「실행 후 제공되는 결과 화면」 has two areas. 「업그레이드」: report, result ZIP, code change, read from the
+run's `files` and `code_diff` once the run has ended. 「취약점 조치」: report and ZIP, read from `GET /api/remediations/{id}`
+(a remediation has no code-change view). A button is disabled until its own result exists. A run of 「취약점 조치만」 shows only
+its own area, and its report button opens the run's report when the remediation wrote none. A whole run that ended without a
+remediation says so under that area's buttons.
+
+**Sidebar.** The requester's own runs under 「오늘」 and 「이전 프로젝트」 (name, file, way, state); at the foot the first letter and
+name of the signed-on person and the build version, without sign-on the brand's letter and the version.
+
+**Wording.** A stop reason is shown as the server wrote it. Only the hint of a run that waits to start is replaced by a general
+sentence when it names where the run executes.
+
+**Only on `/classic`.** The form that resumes a remediation waiting for confirmation, `result-verified.zip`, `fix.patch`, the
+log view. The new page tells the requester to ask the operator.
+
+**Limits.** Not seen here: a run whose build passes, a completed remediation, a signed-on name, the Job mode of a cluster, a
+browser other than Chromium. Colours and spacing follow photographs of the design, not its source.

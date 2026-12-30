@@ -1,4 +1,4 @@
-"""The server side of the chat-style page (v2.1z-fe): `GET /temp`, `GET /api/me`, `POST /api/inspect`.
+"""The server side of the page: `GET /` and `GET /classic`, `GET /api/me`, `POST /api/inspect`.
 
 Made-up values only: SSO answers on `sso.example.invalid`, the framework `com.example.fw:example-fw-core`."""
 from __future__ import annotations
@@ -92,35 +92,44 @@ def _sso_app(tmp_path, monkeypatch, body, item: str | None = "2", **kw):
 COOKIE = {"cookie": f"{KEY}={SID}"}
 
 
-# ── GET /temp ────────────────────────────────────────────────────────────────────────────────────────────────────
-
-def test_temp_is_the_static_file_or_a_plain_404(tmp_path, monkeypatch):
-    static = tmp_path / "static"
-    static.mkdir()
-    app = _app(tmp_path)
-    monkeypatch.setattr(app_mod, "STATIC_DIR", static)
-    c = TestClient(app)
-    r = c.get("/temp")
-    assert r.status_code == 404 and "chat.html is missing" in r.text and r.headers["content-type"].startswith("text/plain")
-    (static / "chat.html").write_text("<!doctype html><title>chat</title>", encoding="utf-8")
-    r = c.get("/temp")
-    assert r.status_code == 200 and r.text.startswith("<!doctype html>")
-    assert r.headers["content-type"] == "text/html; charset=utf-8" and r.headers["cache-control"] == "no-store"
+# ── GET / and GET /classic ───────────────────────────────────────────────────────────────────────────────────────
+PAGES = {"/": "agent.html", "/index.html": "agent.html", "/classic": "index.html"}
 
 
-def test_the_three_routes_need_the_site_token(tmp_path):
+def test_the_pages_are_static_files_or_a_plain_404(tmp_path, monkeypatch):
+    c = TestClient(_app(tmp_path))
+    static = app_mod.STATIC_DIR
+    for path, name in PAGES.items():
+        r = c.get(path)
+        assert r.status_code == 200 and r.text == (static / name).read_text(encoding="utf-8"), path
+        assert r.headers["content-type"] == "text/html; charset=utf-8" and r.headers["cache-control"] == "no-store"
+    assert c.get("/temp").status_code == 404 and c.get("/agent").status_code == 404
+    monkeypatch.setattr(app_mod, "STATIC_DIR", tmp_path)
+    for path, name in PAGES.items():
+        r = c.get(path)
+        assert r.status_code == 404 and f"{name} is missing" in r.text and r.headers["content-type"].startswith("text/plain")
+
+
+def test_the_routes_need_the_site_token(tmp_path):
     c = TestClient(_app(tmp_path, token="tok-for-tests"), follow_redirects=False)
-    assert c.get("/temp").status_code == 401 and c.get("/temp").headers["content-type"].startswith("text/html")
     assert c.get("/api/me").status_code == 401 and c.post("/api/inspect", content=b"{}").status_code == 401
-    r = c.get("/temp?token=tok-for-tests")
-    assert r.status_code == 303 and r.headers["location"] == "/temp"
+    for path in PAGES:
+        assert c.get(path).status_code == 401 and c.get(path).headers["content-type"].startswith("text/html")
+        r = TestClient(c.app, follow_redirects=False).get(path + "?token=tok-for-tests")
+        assert r.status_code == 303 and r.headers["location"] == path
 
 
-def test_the_three_routes_need_the_sso_sign_on(tmp_path, monkeypatch):
+def test_the_routes_need_the_sso_sign_on(tmp_path, monkeypatch):
     c = TestClient(_sso_app(tmp_path, monkeypatch, f"OK,p1,{NAME}"), follow_redirects=False)
-    r = c.get("/temp")
-    assert r.status_code == 303 and r.headers["location"].startswith(BASE + "/login")
+    for path in PAGES:
+        r = c.get(path)
+        assert r.status_code == 303 and r.headers["location"].startswith(BASE + "/login"), path
     assert c.get("/api/me").status_code == 401 and c.post("/api/inspect", content=b"{}").status_code == 401
+    # back from the sign-on: the mark leaves the address and the new page opens
+    h = {"cookie": f"{KEY}={SID}"}
+    r = c.get("/?sso=ok", headers=h)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert c.get("/", headers=h).text == (app_mod.STATIC_DIR / "agent.html").read_text(encoding="utf-8")
 
 
 def test_inspect_refuses_another_site(tmp_path):

@@ -102,7 +102,7 @@
 | `SBMIG-RESULT` 줄·attn 코드·종료 코드 | `sbmig/report/result_line.py` | `sbmig/cli.py` (`run_exit_code`) |
 | 저널 이벤트 추가 | 이벤트를 내는 모듈의 `self.ws.journal({...})` | `Workspace.journal` in `sbmig/core/workspace.py` |
 | 설정 키 추가 | `sbmig/core/config.py` | `config/default.yml`, 문서 `docs/INTERFACES.md` |
-| 웹 UI 이벤트·화면 | `sbmig/web/runs.py` | `sbmig/web/app.py`, `sbmig/web/static/index.html` |
+| 웹 UI 이벤트·화면 | `sbmig/web/runs.py` | `sbmig/web/app.py`, `sbmig/web/static/agent.html`(`/`), `index.html`(`/classic`) |
 | 플릿(일괄 실행) | `sbmig/fleet/runner.py` | `sbmig/fleet/manifest.py`, [../docs/FLEET.md](../docs/FLEET.md) |
 | 레시피 목록 | `knowledge/recipes/catalog.yml` | `openrewrite.recipes`, `sbmig/plan/planner.py`, `sbmig recipes check` |
 | KB 저장 형식 | `sbmig/errors/cases.py` | `sbmig/kb/store.py`, `sbmig/kb/cli.py`, [04-cases-scripts-kb.md](04-cases-scripts-kb.md) |

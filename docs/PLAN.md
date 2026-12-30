@@ -3593,3 +3593,17 @@ Contract: docs/INTERFACES.md "v2.1z-gf".
 | The company's project | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gg".
+
+## Status — 2026-12-30, the confirmed design is the main page (v2.1z-gh)
+
+| Part | State |
+|---|---|
+| The new page at `/` and `/index.html`, the page before it at `/classic`, `/temp` and its file removed | done |
+| Three ways to upgrade, 「추가 설정」 with 「진행 방식」, name and ZIP, the start button | done; tried in a browser on local runs |
+| Progress in four steps and 「진행 기록」, no server log line, 「중지」 | done |
+| Results in two areas, each button enabled only when its own result exists | done; a completed remediation drawn only from made-up answers |
+| Two brand settings, the signed-on person at the sidebar's foot | done; no real sign-on here |
+| Resuming a waiting remediation, 「JDK 21, Jakarta만 적용」 | not on the new page (`/classic` has the form) |
+| A cluster, a run whose build passes | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-gh".

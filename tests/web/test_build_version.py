@@ -120,7 +120,8 @@ def test_configs_carries_the_build(monkeypatch, tmp_path):
     monkeypatch.setenv(ENV, "test-123")
     (tmp_path / "repo" / "config").mkdir(parents=True)
     d = TestClient(create_app(tmp_path / "out", tmp_path / "repo")).get("/api/configs").json()
-    assert list(d) == ["configs", "default", "repo_root", "out_dir", "max_upload_mb", "max_parallel", "framework", "build"]
+    assert list(d) == ["configs", "default", "repo_root", "out_dir", "max_upload_mb", "max_parallel", "framework", "build",
+                       "brand"]
     assert d["build"] == contract.build_info() == {
         "image_version": "test-123", "code": contract.sbmig_version(), "started": contract.PROCESS_STARTED}
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", d["build"]["started"])

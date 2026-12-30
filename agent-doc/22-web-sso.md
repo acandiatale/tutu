@@ -34,7 +34,7 @@
 | `SBMIG_SSO_SELF_CHECK` | 아니오 | `0` 이면 대조 확인을 끈다 |
 | `SBMIG_SSO_CA_FILE` | 아니오 | https SSO 서버의 CA 묶음. 없으면 `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `SSL_CERT_FILE` 순 |
 | `SBMIG_SSO_PERSON_ITEM` | 아니오 | 기본 1. 로그인한 사람의 사용자 ID 가 validcheck 답의 몇 번째 항목인지(판정 항목 다음부터 센다, 1~99). 등록자 기록(8 절)이 켜졌을 때만 쓴다 |
-| `SBMIG_SSO_NAME_ITEM` | 아니오 | 기본값 없음. 로그인한 사람의 이름이 validcheck 답의 몇 번째 항목인지(1~99, 세는 법은 위와 같다). 채팅 모양 화면(`/temp`)의 인사말에만 쓴다. 적지 않거나 값이 틀리면 이름 없이 인사하고 서버는 그대로 뜬다. 이름은 메모리에만 두고 본인 화면에만 보낸다. 로그에는 `sso user:` 줄 말고는 남기지 않는다 |
+| `SBMIG_SSO_NAME_ITEM` | 아니오 | 기본값 없음. 로그인한 사람의 이름이 validcheck 답의 몇 번째 항목인지(1~99, 세는 법은 위와 같다). 화면 왼쪽 아래의 이름 자리에만 쓴다. 적지 않거나 값이 틀리면 이름 없이 보이고 서버는 그대로 뜬다. 이름은 메모리에만 두고 본인 화면에만 보낸다. 로그에는 `sso user:` 줄 말고는 남기지 않는다 |
 | `SBMIG_SSO_USER_FIELDS` | 아니오 | 운영자 로그의 `sso user:` 줄(6 절)에 남길 validcheck 답 항목. 없으면 첫 항목 뒤의 모든 항목을 번호로 남긴다. `<번호>=<이름>` 을 쉼표로 나열하면(예 `1=user_id,2=dept_name`) 그 항목만 그 이름으로 남긴다(번호 1~99, 이름 `[A-Za-z0-9_.-]` 1~40 자, 같은 번호나 이름(대소문자 무시) 두 번 안 됨, 32 개까지). `off` 면 줄을 남기지 않는다. 이것만으로는 SSO 가 켜지지 않는다 |
 
 ## 2. SSO 가 유일한 출입구다
@@ -49,7 +49,7 @@
 
 ## 3. 브라우저가 지나는 길
 
-1. 세션 없이 화면(`/`, `/index.html`, `/admin` 의 GET)을 열면 303 으로 로그인 주소에 보낸다.
+1. 세션 없이 화면(`/`, `/index.html`, `/classic`, `/admin` 의 GET)을 열면 303 으로 로그인 주소에 보낸다.
    주소는 로그인 주소(기본 주소 + `LOGIN_PATH`. `REDIRECT_URL` 이 있으면 그 값) + `?`(이미 `?` 가 있으면 `&`) + `redir_url=<인코딩한 돌아올 주소>` 다. 이미 남은 `sbmig_sso` 쿠키는 지운다.
 2. SSO 는 로그인 뒤 브라우저를 `/valid` 로 돌려보낸다. 회사 SSO 는 `application/x-www-form-urlencoded` 폼 POST 로 보낸다(GET 도 받는다).
    `/valid` 는 `SsoGuard` 가 직접 처리하고 앱이나 다른 사이트 검사에 가지 않는다.
@@ -161,7 +161,7 @@ SSO 로그인 위에서 동작한다. 누가 어느 실행을 올렸는지 웹 �
   답의 항목 수, 찾은 번호, 어긴 규칙만 있고 값은 없다. 번호가 틀렸다면 6 절의 `sso user:` 줄에서 사용자 ID 가 몇 번째인지 보고 `SBMIG_SSO_PERSON_ITEM` 을 고친다.
 - **지키는 주소**: `/api/runs/<id>…` 와 `/api/remediations/<id>…`(정확히 `/api/remediations/readiness` 는 빼고). 그 사람이 등록하지 않은 id 는 남의 것이든,
   기록이 없든, 없는 실행이든 모두 같은 404 `{"error": "unknown run"}`(`Cache-Control: no-store`)이고 앱까지 가지 않는다. 목록(`GET /api/runs`,
-  `GET /api/remediations`)은 그 사람의 실행만으로 만들고, 실행 목록의 답에는 `person` 이 붙는다. 화면은 목록 위에 「<사용자 ID> 님이 등록한 프로젝트만 보입니다.」를 보인다.
+  `GET /api/remediations`)은 그 사람의 실행만으로 만들고, 실행 목록의 답에는 `person` 이 붙는다. 이전 화면(`/classic`)은 목록 위에 「<사용자 ID> 님이 등록한 프로젝트만 보입니다.」를 보인다.
   메인 화면에서는 관리자도 자기 실행만 본다. 관리자 페이지(`/admin/api/…`)는 지키지 않으며 모든 실행과 등록자 칸을 보인다(기록이 없으면 `-`, 단독 조치는 그 표의 줄이 아니다).
   켜져 있는 동안 스레드 덤프 `GET /api/threads` 는 403 이다. 대신 `kubectl -n agent exec deploy/sbmig -- sh -c 'kill -USR1 1'`(이미지에 `kill` 프로그램이
   없어 셸을 거친다. `-c` 가 없으면 파드 주석으로 `agent` 컨테이너에 가고, 서버가 그 컨테이너의 PID 1)을 보내면 로그에 `thread dump written to out/threads-<시각>.txt …` 가 남는다(컨테이너 안 `/app/out`; 못 쓰면 덤프가 로그에 나온다).

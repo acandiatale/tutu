@@ -368,7 +368,7 @@ begin("남은 일과 첫 주");
 { const s = content("인수 시점에 열려 있던 일은 세 묶음입니다",
     "이 쪽만 특정 시점의 상태입니다. 왼쪽은 회사 프로젝트로 다시 돌려 확인하면 되는 것이고, 가운데는 누군가 정해야 하는 것이고, 오른쪽은 다른 팀의 답을 기다리는 것입니다. 하나씩 확인하고 끝난 것은 문서에서 지워 주시기 바랍니다." + see("16절"));
   const w = 2.9, g = 0.15, y = 1.1, col = [["다시 돌려 확인할 것", C.accent1, C.background1, ["부모로 이어진 배치 모듈은 이관되고\npom만 있는 폴더는 빠지는지\n`intake.parent_linked_poms`", "UTF-8이 아닌 `.gitignore`가 있어도 끝까지 도는지", "XML 요소를 규칙으로 옮긴 결과\n`script.md` 15번", "자동 변환이 10분쯤 걸린 원인\n`script.md` 17번"]],
-    ["결정이 필요한 것", C.accent5, C.text1, ["시작 클래스의 `scanBasePackages` 값", "채팅형 화면 `/temp`를 기본 화면으로 할지", "프로젝트 밖 파일을 못 옮기면 멈추는 규칙", "스크립트만 있는 배치 폴더, WAR에 의존하는 EAR", "`remediation.foreign_repository`의 회사 값", "허용 출처의 `https://*`, 호출되지 않는 함수"]],
+    ["결정이 필요한 것", C.accent5, C.text1, ["시작 클래스의 `scanBasePackages` 값", "이전 화면 `/classic`을 계속 둘지", "프로젝트 밖 파일을 못 옮기면 멈추는 규칙", "스크립트만 있는 배치 폴더, WAR에 의존하는 EAR", "`remediation.foreign_repository`의 회사 값", "허용 출처의 `https://*`, 호출되지 않는 함수"]],
     ["답을 기다리는 것", C.accent4, C.background1, ["**인프라**: 스토리지 클래스, 데이터베이스 볼륨 경로, PVC를 누가 쓰는지", "**IVAS 담당**: 같은 프로젝트 이름을 다시 등록할 수 있는지", "**SSO 담당**: 이름이 든 응답 항목\n`SBMIG_SSO_NAME_ITEM`", "**저장소 담당**: Maven 저장소의 제품과 버전"]]];
   col.forEach(([t, fill, color, it], i) => { const x = 0.5 + i * (w + g); s.addText(`${t}  ${it.length}`, { shape: pres.shapes.ROUNDED_RECTANGLE, rectRadius: 0.05, x, y, w, h: 0.42, fill: { color: fill }, line: { color: fill }, color, bold: true, fontSize: 13.5, align: "center", valign: "middle", margin: 4, objectName: `묶음 ${t}` });
     const p = (5.1 - 1.62) / it.length; it.forEach((q, j) => { const yy = 1.62 + j * p; box(s, x, yy, w, p - 0.08); para(s, q, x + 0.12, yy, w - 0.24, p - 0.08, { size: 10.8, valign: "middle" }); }); }); }

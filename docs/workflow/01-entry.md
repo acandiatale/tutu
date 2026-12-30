@@ -239,7 +239,7 @@ Worker와 그 자식의 약속: Worker는 자식 `python -m sbmig.cli run`에 �
 ### 1.6 화면이 진행 상황을 아는 방식
 
 언제 도는지: 화면이 실행을 열 때 돕니다. 먼저 `GET /api/runs/{id}`로 상태를 한 번 받고, 이어서 `GET /api/runs/{id}/events`를 열어 서버가 보내는 이벤트(SSE)를 계속
-받습니다. 화면(`sbmig/web/static/index.html`)은 CDN이나 웹 폰트를 쓰지 않는 파일 하나입니다.
+받습니다. 화면(`sbmig/web/static/agent.html`)은 CDN이나 웹 폰트를 쓰지 않는 파일 하나입니다.
 
 | 순서 | 함수 | 파일 | 하는 일 |
 |---|---|---|---|
@@ -307,7 +307,7 @@ Worker와 그 자식의 약속: Worker는 자식 `python -m sbmig.cli run`에 �
 | 4 | `create_codediff_router` | `sbmig/web/codediff.py` | 「코드 변경」 화면이 쓰는 `/api/runs/{run_id}/codediff…` 라우트를 만듭니다. 빌드 파드가 남긴 `codediff/`와 `result.zip`만 읽습니다. 웹 파드는 git을 돌리지 않습니다. |
 | 5 | `create_admin_router` | `sbmig/web/admin.py` | 관리자 페이지의 라우트(실시간 진행과 로그, 프로젝트별 토큰 사용량, 로그 ZIP, 올린 원본 ZIP)를 만듭니다. 사이트에 들어온 사람에게도 관리자 로그인을 한 번 더 요구합니다. |
 | 5.1 | `LiveView.listing` | `sbmig/web/admin.py` | 관리자 화면의 실시간 목록에 보일 실행을 고릅니다. 진행 중이거나 대기 중인 실행과 최근에 끝난 실행을 최신순으로 돌려줍니다. 건수가 한도를 넘으면 실행 중, 대기, 최근에 끝난 순서로 남기고, 뺀 건수를 함께 알려 줍니다. |
-| 6 | `create_app` | `sbmig/web/app.py` | 채팅 모양 화면을 내주는 `GET /temp`, 인사말에 쓸 이름을 답하는 `GET /api/me`, 올리려는 ZIP이 사내 프레임워크 프로젝트인지 미리 답하는 `POST /api/inspect` 라우트입니다. 화면은 브라우저에서 ZIP의 pom.xml만 꺼내 보내므로 파일을 두 번 올리지 않습니다. 지금 화면(`/`)과 같은 문을 지납니다. |
+| 6 | `create_app` | `sbmig/web/app.py` | 메인 화면을 내주는 `GET /`와 이전 화면을 내주는 `GET /classic`, 왼쪽 아래에 보일 이름을 답하는 `GET /api/me`, 올리려는 ZIP이 사내 프레임워크 프로젝트인지 미리 답하는 `POST /api/inspect` 라우트입니다. 화면은 브라우저에서 ZIP의 pom.xml만 꺼내 보내므로 파일을 두 번 올리지 않습니다. 두 화면 모두 같은 로그인 확인을 지납니다. |
 | 6.1 | `check_upload` | `sbmig/web/inspect.py` | 화면이 보낸 pom 내용과 jar 이름에서 사내 프레임워크를 찾습니다. 실행이 쓰는 `detect_framework`와 같은 규칙으로 보고, 판단할 수 없으면 `null`을 답해 화면이 직접 묻게 합니다. 본문 크기, pom 수, 속성을 풀어 쓴 길이에 상한이 있습니다. |
 | 6.2 | `name_of_answer` | `sbmig/web/sso.py` | SSO 답에서 `SBMIG_SSO_NAME_ITEM`번째 항목을 이름으로 꺼냅니다. 이름은 메모리에만 두고 본인 화면에만 보냅니다. |
 

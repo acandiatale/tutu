@@ -277,7 +277,9 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
   이 줄을 지운다(81 은 이미지 안의 사본을 웹 파드가 읽으므로 이미지를 다시 만들어 올리고 웹 파드를 다시 시작한다, §3). 이미지의
   Corretto 8 버전과 체크섬은 Dockerfile 의 `CORRETTO8_*` 인자이고, 사내 미러를 쓰면 Corretto 21 과 같은 `CORRETTO_BASE_URL` 아래
   `<버전>/<파일>` 배치로 Corretto 8 파일도 올려 둔다. Corretto 8 에만 있는 도구(`javah` 등)는 PATH 에서 Corretto 8 의 것으로 남는다(`java`, `javac` 등 두 JDK 에 다 있는 이름은 Corretto 21).
-* **화면**(회사 블루, 머리 이름 `panacea-remediating-oss` — 임시): 먼저 진행 방식을 고른다.
+* **메인 화면 `/`**(`sbmig/web/static/agent.html`): 왼쪽에 프로젝트 목록, 오른쪽에 새 프로젝트 등록과 진행 상황. 업그레이드 방식 세 가지 중 하나를 고르고
+  프로젝트명과 zip 을 넣어 시작한다. 「추가 설정」의 진행 방식은 전체 진행(기본) / 취약점 조치만. 끝나면 보고서, 결과 zip, 코드 변경을 같은 화면에서 연다. 로그 줄은 보이지 않는다.
+* **이전 화면 `/classic`**(메인 화면에는 링크가 없다. 로그 탭과 취약점 조치의 이어서 진행은 여기에만 있다. 회사 블루, 머리 이름 `panacea-remediating-oss` — 임시): 먼저 진행 방식을 고른다.
   * **전체 진행**(기본): 이관 후 취약점 조치까지. `마이그레이션 시작` → 단계 레일(접수 → 분석 → 계획 → 단계들 → 마무리).
     이관이 BUILD SUCCESS 로 끝나야(사내 프레임워크 프로젝트는 빌드가 실패해도) 조치가 이어 돌고, 그때 레일 끝에 '취약점 조치' 칸이 붙는다(§6).
   * **취약점 해결**: 이미 이관된 프로젝트의 취약점만 조치한다. 이관 단계·KB 를 쓰지 않고(LLM 은 수정본 빌드 오류의 자동 수정만) 올린 프로젝트를 그대로 빌드·검사·조치·재검사한다.
@@ -414,6 +416,7 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 | `SBMIG_WEB_CONFIGS` | ConfigMap | `artifacts.yml` | 업로드가 돌 설정 파일 — 이미지 `/app/config/` 아래 이름(쉼표로 여러 개) |
 | `SBMIG_WEB_OPEN` | ConfigMap | `1` | 사내망 전용이라 토큰 없이 연다. 토큰을 쓰면 지우고 `SBMIG_WEB_TOKEN`. SSO 를 켜면 쓰이지 않는다 |
 | `SBMIG_MAX_UPLOAD_MB` | ConfigMap | `1024` (기본 512) | 큰 프로젝트 zip 이 거절될 때. 0 = 없음 |
+| `SBMIG_WEB_BRAND`, `SBMIG_WEB_BRAND_SUB` | ConfigMap | `sbmig`, `Migration Agent` | 화면 왼쪽 위의 제품 이름과 그 아래 작은 글자. 웹 파드만 읽는다 |
 | `SBMIG_SSO_BASE_URL` / `SBMIG_SSO_VALID_PATH` / `SBMIG_SSO_LOGIN_PATH` / `SBMIG_SSO_COOKIE` / `SBMIG_SSO_RETURN_URL` / `SBMIG_SSO_TOKEN_FIELD` | ConfigMap | `CHANGE_ME_…` 자리표시 | 회사 SSO 값으로 채운다. 남아 있으면 웹 파드가 뜨지 않는다. 줄을 모두 지우면 SSO 가 꺼진다(§2 "SSO 로그인") |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | ConfigMap(선택) | 프록시 주소 / 게이트웨이·Nexus 호스트 | 클러스터에서 프록시로 나가야 할 때만 |
 | `LLM_GATEWAY` | ConfigMap | `agent` | 게이트웨이 모양이 바뀔 때(옛 모양 = 지움) |

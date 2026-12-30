@@ -100,6 +100,9 @@ data:
   # 여러 Maven 이 동시에 쓰면 깨질 수 있다). 1 로 두면 예전처럼 한 번에 하나. 바꾼 뒤에는 웹 파드를 다시 띄운다(시작할 때 한 번 읽는다).
   # 파드 하나가 CPU 2 / 메모리 8Gi 를 요청한다(81 의 resources) — 3 이면 노드에 CPU 6 / 메모리 24Gi 여유가 있어야 셋이 같이 돈다
   SBMIG_JOB_MAX_PARALLEL: "3"
+  # 화면 왼쪽 위의 제품 이름과 그 아래 작은 글자. 웹 파드만 읽어서 81 에는 줄이 없다. 바꾼 뒤에는 웹 파드를 다시 띄운다
+  SBMIG_WEB_BRAND: "sbmig"
+  SBMIG_WEB_BRAND_SUB: "Migration Agent"
   # SBMIG_JOB_TEMPLATE 은 여기서 안 건드린다. 비워 두면 이미지 안의 81 을 읽고, ConfigMap 으로 줄 때는 Deployment 의 env 에서 정한다(40-deployment.yaml)
   # SBMIG_JOB_STOP_GRACE_S: "2700"      # 멈춤 요청 뒤 Job 삭제까지(초). Maven 빌드 한 번 + OpenRewrite 보다 길어야 보고서를 잃지 않는다
   # SBMIG_JOB_EXIT_GRACE_S: "120"       # 결과 파일(job-status.json)을 쓴 뒤에도 파드가 남아 있으면 이 초 뒤에 그 Job 을 지운다

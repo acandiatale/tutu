@@ -178,7 +178,7 @@ docs/notes/status-and-follow-ups.md.
 - **Company SSO sign-on, and the signed-on person's fields in the log (2026-12-09 v2.1z-ds, 2026-12-10 v2.1z-du)**: every SSO value is a setting (none in code, tests, docs); the session value is never written; `sso user:` shows answer items by number
 - **A stopped run says why once, first, and in Korean (2026-12-15, v2.1z-ed)**: the rail line shows the server's Korean reason; a step that did not run is never drawn done; a stop reason is item 1 of 「확인해 주세요」
 - **A signed-on person sees only the runs they registered (2026-12-16, v2.1z-ei)**: one path guard refuses every run address but the registrant's; registry down = 503, never the whole list; for a new route ask whose runs it shows
-- **A chat-style page at `/temp` beside the current page (2026-12-23, v2.1z-fe).**: its status wording copies `index.html`'s (change both); poms parsed in the web pod are bounded; the name goes only to that person
+- **The page is a workspace, and the page before it stays at `/classic` (2026-12-30, v2.1z-gh).**: shared blocks copy `index.html` (change both); web-pod pom parsing is bounded; the name goes only to that person
 
 ### Reports (`sbmig/report/**`): read docs/notes/reports.md first
 - **The Korean report.md is a guide for the requester (2026-11-18, v2.1z-as).**: a new report section goes into BOTH renderers; the `en` layout stays byte for byte; Korean for a reader is written as a colleague would

@@ -9,7 +9,8 @@ switch the token on there.
     sbmig serve --port 8765                         (same app, via uvicorn.run)
 
 Routes:
-    GET  /                               the page (static/index.html); /static/* = sbmig/web/static
+    GET  /                               the page (static/agent.html), also /index.html; /static/* = sbmig/web/static
+    GET  /classic                        the page before it (static/index.html), linked from nowhere
     GET  /api/configs                    config/*.yml names ("configs") and the server's default choice
                                          ("default": `sbmig serve --config` / $SBMIG_WEB_CONFIGS, else
                                          artifacts.yml / artifacts.local-e2e.yml when present); "max_parallel"
@@ -77,7 +78,6 @@ Routes:
                                          GET {id} / result / resume / stop /
                                          GET files/{name} / DELETE {id}: `sbmig.remediations.api`
                                          (contract API.md)
-    GET  /temp                           the chat-style page (static/chat.html; 404 text while the file is missing)
     GET  /api/me                         {"name"}: the signed-on person's name (`SBMIG_SSO_NAME_ITEM`), "" without one
     POST /api/inspect                    {"poms": [{path, text}], "jars": [name]} -> {"framework": {detected: true |
                                          false | null, name}}: does this upload use the in-house framework; no run
@@ -179,12 +179,22 @@ TOKEN_COOKIE = "sbmig_token"
 COOKIE_MAX_AGE_S = 7 * 24 * 3600   # 브라우저가 일주일 동안 접근을 유지한다. 토큰 자체는 서버 밖으로 나가지 않는다
 _LOOPBACK_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
 ADMIN_PAGE = "admin.html"          # GET /admin이 보여 주는 관리자 페이지(static/admin.html)
-CHAT_PAGE = "chat.html"            # GET /temp가 보여 주는 채팅 모양 페이지(static/chat.html)
+MAIN_PAGE = "agent.html"           # GET /가 보여 주는 화면(static/agent.html)
+CLASSIC_PAGE = "index.html"        # GET /classic이 보여 주는 이전 화면(static/index.html)
+BRAND_ENV = "SBMIG_WEB_BRAND"             # 화면 왼쪽 위에 쓰는 제품 이름
+BRAND_SUB_ENV = "SBMIG_WEB_BRAND_SUB"     # 제품 이름 아래의 작은 글자
+DEFAULT_BRAND, DEFAULT_BRAND_SUB = "sbmig", "Migration Agent"
 # 사이트 토큰 검사에서 페이지로 다루는 주소. ?token= 뒤 이동과 안내 HTML은 이 주소에만 적용된다
-PAGE_PATHS = ("/", "/index.html", "/admin", "/temp")
+PAGE_PATHS = ("/", "/index.html", "/admin", "/classic")
 # 등록자 기록을 켰을 때 스레드 덤프를 거절하는 문장. 덤프는 실행 중인 모든 실행의 id를 보여 준다
 THREADS_REFUSED = ("the thread dump is not served while the registry of registrants is on (it names every running "
                    "run): send SIGUSR1 to the server process instead")
+
+
+def brand_info() -> dict[str, str]:
+    """화면에 쓸 제품 이름과 그 아래 글자를 환경 변수에서 읽는다. 없거나 빈 값이면 기본값을 쓴다."""
+    return {"name": os.environ.get(BRAND_ENV, "").strip() or DEFAULT_BRAND,
+            "sub": os.environ.get(BRAND_SUB_ENV, "").strip() or DEFAULT_BRAND_SUB}
 
 
 def _ip_is_loopback(addr: str) -> bool:
@@ -667,11 +677,21 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
     from .codediff import create_codediff_router
     app.include_router(create_codediff_router(mgr))
 
+    def static_page(name: str):
+        # 정적 파일 위치는 요청할 때 읽는다(테스트가 STATIC_DIR을 바꿀 수 있다)
+        path = STATIC_DIR / name
+        if not path.is_file():
+            return PlainTextResponse(f"page not installed: sbmig/web/static/{name} is missing in this image", status_code=404)
+        return FileResponse(path, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
     @app.get("/", include_in_schema=False)
     @app.get("/index.html", include_in_schema=False)
-    def page() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", media_type="text/html; charset=utf-8",
-                            headers={"Cache-Control": "no-store"})
+    def page():
+        return static_page(MAIN_PAGE)
+
+    @app.get("/classic", include_in_schema=False)
+    def classic_page():
+        return static_page(CLASSIC_PAGE)
 
     @app.get("/admin", include_in_schema=False)
     def admin_page():
@@ -680,14 +700,6 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
         if not path.is_file():
             return PlainTextResponse(f"admin page not installed: sbmig/web/static/{ADMIN_PAGE} is missing in this "
                                      f"image", status_code=404)
-        return FileResponse(path, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
-
-    @app.get("/temp", include_in_schema=False)
-    def chat_page():
-        path = STATIC_DIR / CHAT_PAGE
-        if not path.is_file():
-            return PlainTextResponse(f"chat page not installed: sbmig/web/static/{CHAT_PAGE} is missing in this image",
-                                     status_code=404)
         return FileResponse(path, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
 
     # 이름은 요청한 본인에게만 보낸다. SSO를 켜지 않았으면 언제나 빈 문자열이다
@@ -721,7 +733,9 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
                 # 기본 설정이 사내 프레임워크를 지정하면 화면이 업로드 전에 줄인 범위를 알린다
                 "framework": mgr.framework_info(),
                 # 화면 맨 아래에 어느 빌드가 실행 중인지 보여 준다
-                "build": build_info()}
+                "build": build_info(),
+                # 화면 왼쪽 위의 제품 이름과 그 아래 글자
+                "brand": brand_info()}
 
     # 실행 목록과 함께 동시 실행 현황을 반환한다. 화면이 슬롯 부족 알림과 대기 순번을 보여 줄 때 쓴다
     @app.get("/api/runs")

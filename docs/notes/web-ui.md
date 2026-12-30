@@ -194,31 +194,36 @@ how many it left out.
   Not built: assigning old runs to a person; an administrator's view of everything on the main page; sharing a
   run with a colleague; removing registry rows when run folders are deleted.
 
-### A chat-style page at `/temp` beside the current page (2026-12-23, v2.1z-fe).
-- The business team said the page was not what they expected: a chat page. The user's idea: the person's uploads as
-  the session list on the left, a conversation on the right, no typing, only an attach area; the framework question
-  only for a framework project; "굳이 llm 호출 없이"; tried at `/temp` beside the current page
-  (`sbmig/web/static/chat.html`, `sbmig/web/inspect.py`, contract `docs/INTERFACES.md` "v2.1z-fe").
+### The page is a workspace, and the page before it stays at `/classic` (2026-12-30, v2.1z-gh).
+- Asked: the front-end design the company confirmed, as the main page. `/` and `/index.html` serve
+  `sbmig/web/static/agent.html`; the page before it is kept unchanged at `/classic` (`index.html`, linked from nowhere). The
+  trial chat-style page (v2.1z-fe) is gone; its rules live on here (contract `docs/INTERFACES.md` "v2.1z-gh").
 - Rules that are easy to break:
-  (1) **The chat page says nothing of its own about a run.** Its status and wording functions are COPIES of
-  `index.html`'s and a test compares them: change both files together.
-  (2) **Asking before the run needs a fact before the run.** The framework is known only inside a run, so the page
-  reads the poms out of the ZIP in the browser and asks `POST /api/inspect`; "cannot tell" falls back to asking the
-  person. The check answers `true` only for what the run itself counts (a matching `<parent>` alone is `null`).
-  (3) **A project pom parsed inside the web pod is hostile input**: bounded body, counts, and property expansion
-  (the run's `build_pom_infos` took 271 MB on one small made-up pom); above the bound the answer is `null`.
-  (4) **The person's name goes only to that person** (`GET /api/me`): memory only, no log line, no registry, no run
-  folder; `sso user:` is the one existing line that may show it. Which answer item holds it is a setting.
-  **Lesson:** a new face for the same server is cheap when it adds no state: no pause inside a run, no stored upload,
-  no second copy of the rules that decide what a result is called.
-  **The look is its own** (redesigned the same day): tokens for two themes by `prefers-color-scheme`, no stored
-  choice; the test pins contrast and that the main page's accent is not reused, so a restyle of one page never
-  drags the other.
-  **The review of the same evening (v2.1z-fg)** found the page saying things that had not happened: 「취약점 조치
-  완료」 for a remediation that was skipped or still running, "'프레임워크 업그레이드' 방법으로 진행했습니다" for an
-  upgrade that was refused, a step left 「진행 중」 on a dead run, and one small pom (unclosed `${` repeated) that
-  held the whole web server for half a minute (a pattern that scans to the end of the text for every start). So:
-  a line about an outcome is written from the outcome's own state, with "done" only for the one state that means
-  done and every unknown state shown as unknown; text from an upload is read once, in bounded pieces, before any
-  pattern or the run's parser sees it; and a pom the browser could not read (an undecodable or repeated name) is a
-  reason to ask, never to assume.
+  (1) **Two pages, one wording.** The functions that word a run, `CodeDiff`, `MdView`, `mdInto`, `cdChips` and their
+  styles are COPIES of `index.html`'s; `tests/web/test_agent_page.py` compares them: change both files together.
+  (2) **Four steps are drawn from the engine's steps, never from time.** `stepItems` says what each engine step came to,
+  `fourSteps` groups them: job and intake; analyze and plan; the phases before `verify`; `verify` and the remediation.
+  A remediation-only run has the remediation third and `finalize` fourth. A step that did not run is never drawn done.
+  (3) **An outcome is worded from its own state**: "done" only for the one state that means done, an unknown state shown
+  as unknown. The page once said 「취약점 조치 완료」 for a remediation that was skipped.
+  (4) **A choice is sent only when the person made it.** The first card and "취약점 조치만" send no `framework_mode`.
+  Reading back is harder: a finished run reports `framework_mode` also when nobody chose one (the report holds the
+  server's default), so `wayOf` takes a value equal to the default as a choice only with a record of the framework.
+  (5) **No server log line for a requester.** The page does not read the `log` and `console` events; `/classic` shows them.
+  Resuming a remediation that waits is also only there.
+  (6) **The ZIP check before the run is a hint.** The page reads the poms out of the ZIP in the browser and asks
+  `POST /api/inspect`; the answer is one line under the input and stops nothing. The check answers `true` only for what
+  the run itself counts (a matching `<parent>` alone is `null`). A pom the browser could not read is "cannot tell".
+  (7) **A project pom parsed inside the web pod is hostile input**: bounded body, counts and property expansion (the run's
+  `build_pom_infos` took 271 MB on one small made-up pom, and one pom with an unclosed `${` repeated held the server for
+  half a minute). Text from an upload is read once, in bounded pieces, before any pattern or the run's parser sees it.
+  (8) **The person's name goes only to that person** (`GET /api/me`): memory only, no log line, no registry, no run folder;
+  `sso user:` is the one existing line that may show it. Which answer item holds it is a setting.
+  (9) **The product's name is a setting** (`SBMIG_WEB_BRAND`, `SBMIG_WEB_BRAND_SUB`, in `brand` of `GET /api/configs`), and
+  the framework's name comes from the server's framework setting. Neither is written in the page, a test or a doc.
+  (10) **The two parts' results are separate records.** `outsOf` reads the run's files for 「업그레이드」 and the
+  remediation's files for 「취약점 조치」; a button is `disabled` until its own file exists. Only a
+  remediation-only run whose remediation wrote no report (a refused one) opens the run's own report there.
+  (11) **The hint of a run that waits to start does not say where it executes**: a sentence about a pod or a cluster
+  (`hint_ko`) is replaced by a general one; `/classic` still shows it. A stop or abort reason is never replaced: "컨테이너"
+  or "job" in it may be the project's own word, and the requester would read a false cause.
