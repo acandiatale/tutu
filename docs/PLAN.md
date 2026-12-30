@@ -3580,3 +3580,16 @@ Contract: docs/INTERFACES.md "v2.1z-ge".
 | The company's project | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gf".
+
+## Status — 2026-12-30, a normalised module whose EAR can no longer be assembled goes on without the EAR (v2.1z-gg)
+
+| Part | State |
+|---|---|
+| The failure reproduced with real Maven on a JDK 8: the EAR goal finds no `application.xml` after the move | done |
+| The EAR executions are removed and the proof is built and compared once more | done; passes with real Maven |
+| A second proof that fails puts everything back and says that the build without the EAR was tried | done |
+| Record, journal, log line, one hand-over line in English and Korean, bullet in the report's section | done |
+| A module whose first proof passes, a failure in another plugin, packaging `ear` | unchanged, tested |
+| The company's project | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-gg".

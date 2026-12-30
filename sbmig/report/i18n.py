@@ -3013,6 +3013,9 @@ def _norm_why_ko(why: str) -> str:
                 ko = f"빌드가 {g.group('p')} 실행에서 멈췄습니다"
             parts.append(f"옮긴 구조로 원래 산출물을 다시 만들지 못했습니다({ko or d})")
             continue
+        if piece == "the build without the EAR was tried too":
+            parts.append("EAR를 만드는 실행을 pom에서 빼고 한 번 더 빌드한 결과입니다")
+            continue
         if piece == "no time was left to rebuild the as-is artifact":
             parts.append("원래 산출물을 다시 만들 시간이 남지 않았습니다")
             continue
@@ -4467,6 +4470,15 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
      lambda m: (f"{m.group('m')} 모듈로 옮기면서 파일 {m.group('n')}개는 복사했습니다. 프로젝트의 `.gitignore` 규칙에 걸려 "
                 "git에 올라가지 않은 파일이라 원래 위치에도 그대로 있습니다: "
                 f"{_norm_list_ko(m.group('files'))}.")),
+    (rf"^layout normalized: the upload's (?P<p>{_NORM_CS}) no longer assembles the EAR: (?P<n>\d+) `maven-ear-plugin` "
+     r"execution\(s\) were removed, because the rebuild from the new layout stopped there\."
+     r"(?: The EAR's own files came from a copy step that read from outside the module; they stay in (?P<f>.+?)\.)? "
+     rf"Everything that was compared with the as-is artifact is in (?P<a>{_NORM_CS}), which the module still builds$",
+     lambda m: (f"올린 프로젝트의 {m.group('p')}에서 EAR를 만들던 `maven-ear-plugin` 실행 {m.group('n')}개를 지웠습니다. 파일을 옮긴 "
+                "뒤에는 이 실행에서 빌드가 멈췄기 때문입니다. 이제 이 모듈은 EAR를 만들지 않습니다."
+                + (" EAR에만 들어가던 파일은 모듈 밖 폴더를 읽던 복사 작업이 넣고 있었고, 원래 위치에 그대로 있습니다"
+                   f"({_norm_list_ko(m.group('f'))})." if m.group("f") else "")
+                + f" 원래 산출물과 비교한 파일은 모두 이 모듈이 계속 만드는 {m.group('a')} 안에 있습니다.")),
     (rf"^layout normalized: (?P<n>\d+) `<systemPath>` value\(s\) in the upload's (?P<p>{_NORM_CS}) were changed to name the "
      r"files in (?P<f>.+?), where those files were taken before the migration"
      r"(?:; (?P<k>\d+) file\(s\) were copied into (?P<kf>.+?), not moved, because a `<systemPath>` in another pom or in a "

@@ -31,6 +31,8 @@ everything when the proof fails. Rules (docs/INTERFACES.md "v2.1z-da"):
   (`wiring_check`);
 * a `<systemPath>` of M's pom that names a moved file gets the file's new place (`follow_system_paths`, `edit_pom`);
   a file that another pom, a parent of M or a profile of M names the same way is copied, the original stays;
+* a proof build that stops in the EAR plugin of a module of another packaging is tried once more without that plugin's
+  executions (`stopped_in_ear`, `drop_ear`): the copy that filled the EAR's work folder went with the removed execution;
 * the listing has one row per module that packaged an entry, so a file two modules package is refused, and an entry of
   a library jar belongs to the module that built the jar, not to the application that bundles it.
 Project files are untrusted: bounded reads, no entity resolution, no path leaves the project root, never raises
@@ -58,6 +60,7 @@ DIFFERS_FLAG = "layout-differs"                  # 옮긴 채로 두었지만 �
 DONE_PREFIX = "layout normalized: "
 NOT_PREFIX = "layout not normalized: "
 COMMIT_MESSAGE = "normalize: {module} builds from its own folders"
+EAR_COMMIT_MESSAGE = "normalize: {module} no longer assembles its EAR"
 STOPPED_NOTE = ("a complete run builds the original artifact first and may move the sources of a module that builds "
                 "from folders outside itself into the module's standard folders before migrating; this run stopped "
                 "before that point")
@@ -85,6 +88,7 @@ _COMPILER = "maven-compiler-plugin"
 _ANTRUN = "maven-antrun-plugin"
 _HELPER = "build-helper-maven-plugin"
 _WAR = "maven-war-plugin"
+_EAR = "maven-ear-plugin"
 # 지운 컴파일 실행에서 플러그인 수준으로 옮기지 않는 설정(파일 거르기 설정과 경로 설정)
 _COMPILER_FILTERS = ("includes", "excludes", "testIncludes", "testExcludes")
 _COMPILER_PATH_SETTINGS = ("compileSourceRoots", "outputDirectory", "generatedSourcesDirectory",
@@ -2125,6 +2129,102 @@ def system_path_line(pom: str, rec: dict[str, Any]) -> str:
     return DONE_PREFIX + "; ".join(parts)
 
 
+EAR_WRAP = "ear-wrap"                              # 기록의 종류: 옮긴 뒤 조립할 수 없어 지운 EAR 실행
+EAR_TRIED = "the build without the EAR was tried too"
+
+
+def stopped_in_ear(why: str) -> bool:
+    """증명이 실패한 이유가 EAR 플러그인에서 멈춘 빌드면 True를 반환한다. ``why``는 ``rebuild_failed_why``의 문장이다."""
+    return f": the build stopped in `{_EAR}:" in why
+
+
+def _ear_executions(root_el: Any) -> list[tuple[Any, Any]]:
+    """pom의 ``<build>``에서 goal을 실행하는 EAR 플러그인 실행을 (플러그인, 실행)으로 반환한다. 꺼 둔 실행은 뺀다.
+    packaging이 ``ear``인 모듈은 EAR가 그 모듈의 산출물이므로 빈 목록이다."""
+    if _txt(_kid(root_el, "packaging")) == "ear":
+        return []
+    return [(pl, ex) for pl in _kids(_kid(_kid(root_el, "build"), "plugins"), "plugin")
+            if _txt(_kid(pl, "artifactId")) == _EAR
+            for ex in _kids(_kid(pl, "executions"), "execution")
+            if _txt(_kid(ex, "phase")) != "none" and _kids(_kid(ex, "goals"), "goal")]
+
+
+def ear_copies(root: Path, module: str, effective: dict[str, str] | None = None,
+               moved: Iterable[str] = ()) -> dict[str, list[str]]:
+    """EAR의 작업 폴더를 모듈 밖 파일로 채우던 antrun ``copy`` 작업을 {작업 설명: 원래 폴더나 파일}로 반환한다.
+    pom을 고치기 전에 호출한다. ``moved``(옮길 파일)가 들어 있는 폴더는 EAR만의 것이 아니라서 뺀다.
+    EAR 실행이 없거나 읽지 못하면 비어 있다. 예외를 던지지 않는다.
+
+    The work folder is what the EAR executions name as `earSourceDirectory` / `workDirectory`; a path that stays
+    unresolved is not judged. Task texts are those of `ant_tasks`, so they match `Removal.taken`."""
+    try:
+        chain = _pom_chain(Path(root), module)
+        execs = _ear_executions(chain[0][1]) if chain else []
+        if not execs:
+            return {}
+        j = _Judge(Path(root), module, module_properties(Path(root), module, effective))
+        work = {r for pl, ex in execs for conf in (_kid(pl, "configuration"), _kid(ex, "configuration"))
+                for name in ("earSourceDirectory", "workDirectory") if (r := j.rel(_txt(_kid(conf, name))))}
+        moved = list(moved)
+        out: dict[str, list[str]] = {}
+        for pl in _kids(_kid(_kid(chain[0][1], "build"), "plugins"), "plugin"):
+            if _txt(_kid(pl, "artifactId")) != _ANTRUN:
+                continue
+            for ex in _kids(_kid(pl, "executions"), "execution"):
+                target = _ant_target(ex)
+                tasks = [t for t in _kids(target) if _local(t) != "property" or t.get("file") is not None]
+                for task, (text, reads_out, _w) in zip(tasks, ant_tasks(target, j) if tasks else []):
+                    to = j.rel(task.get("todir") or task.get("tofile") or "")
+                    if _local(task) != "copy" or not reads_out or not to or not any(_inside(to, w) for w in work):
+                        continue
+                    froms = [task.get("file")] + [fs.get("dir") for fs in _kids(task, "fileset")]
+                    rels = [r for f in froms if f and j.outside(f) and (r := j.rel(f))]
+                    if rels and not any(_inside(m, r) for m in moved for r in rels):
+                        out[text] = rels
+        return out
+    except Exception as e:  # noqa: BLE001 - 원래 폴더를 몰라도 정규화는 그대로 한다
+        log.debug("normalize: the EAR's copy tasks were not read: %s: %s", type(e).__name__, e)
+        return {}
+
+
+def drop_ear(root: Path, module: str) -> tuple[bytes, dict[str, Any]] | None:
+    """모듈 pom에서 EAR 플러그인 실행을 지운 새 내용과 그 기록을 반환한다. 지울 실행이 없으면 None이다. 파일은 쓰지 않는다.
+    꺼 둔 실행은 그대로 두고, 실행과 설정이 하나도 남지 않은 플러그인 항목은 함께 지운다."""
+    from sbmig.restructure.pom_editor import PomEditor
+    ed = PomEditor(Path(root) / module / "pom.xml")
+    execs = _ear_executions(ed.root)
+    if not execs:
+        return None
+    labels = [_exec_label(_EAR, ex) for _pl, ex in execs]
+    goals = [_txt(g) for _pl, ex in execs for g in _kids(_kid(ex, "goals"), "goal")]
+    for pl, ex in execs:
+        parent = ex.getparent()
+        ed.remove_node(ex)
+        ed.remove_if_empty(parent)
+        if pl.getparent() is not None and all(_local(c) in ("groupId", "artifactId", "version") for c in _kids(pl)):
+            plugins = pl.getparent()
+            ed.remove_node(pl)
+            ed.remove_if_empty(plugins)
+    return ed.to_bytes(), {"kind": EAR_WRAP, "label": ", ".join(labels), "count": len(labels),
+                           "gone": list(dict.fromkeys(goals))}
+
+
+def without_ear(listing: dict[str, Any], module: str) -> dict[str, Any]:
+    """목록에서 모듈이 조립하던 EAR 파일 항목을 뺀 사본을 반환한다. 일부러 뺀 EAR를 없어진 항목으로 세지 않게 한다."""
+    return {**listing, "entries": [e for e in listing.get("entries") or [] if not (
+        isinstance(e, dict) and e.get("kind") == "deliverable" and str(e.get("module") or "") == module
+        and str(e.get("path") or "").lower().endswith(".ear"))]}
+
+
+def ear_line(pom: str, rec: dict[str, Any]) -> str:
+    """EAR를 조립하던 실행을 지웠다고 알리는 인수인계 한 줄을 만든다. EAR만의 파일이 있는 폴더를 알면 함께 쓴다."""
+    own = (f" The EAR's own files came from a copy step that read from outside the module; they stay in "
+           f"{_spans(rec['folders'], 3)}.") if rec.get("folders") else ""
+    return (f"{DONE_PREFIX}the upload's {cs(pom)} no longer assembles the EAR: {rec.get('count')} {cs(_EAR)} execution(s) "
+            f"were removed, because the rebuild from the new layout stopped there.{own} Everything that was compared with "
+            f"the as-is artifact is in {cs(rec.get('artifact'))}, which the module still builds")
+
+
 def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
     """pom에서 지운 것마다 인수인계 한 줄을 만든다. 줄마다 ``LINE_LIMIT`` 안에 들어가게 목록을 줄인다.
     빠짐없는 목록은 보고서의 정리 절에 있다."""
@@ -2133,7 +2233,7 @@ def removal_lines(pom: str, removals: list[dict[str, Any]]) -> list[str]:
     for r in removals:
         kind, label = str(r.get("kind") or ""), str(r.get("label") or r.get("what") or "")
         vals = dict(r.get("values") or {})
-        if kind in (SOURCE_COPIES, FED_ELSEWHERE, UNCOMPILED, SYSTEM_PATHS):
+        if kind in (SOURCE_COPIES, FED_ELSEWHERE, UNCOMPILED, SYSTEM_PATHS, EAR_WRAP):
             continue                                    # pom에서 지운 것이 아니다. record_lines가 따로 쓴다
         taken, gone, carried = list(r.get("taken") or []), list(r.get("gone") or []), list(r.get("carried") or [])
         if kind == "execution" and _COMPILER in label:
@@ -2268,6 +2368,8 @@ def record_lines(rec: Any, places: tuple[dict[str, int], int] | None, replaced_n
                            list(getattr(rec, "removals", None) or []))
     lines += [system_path_line(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"), r)
               for r in getattr(rec, "removals", None) or [] if isinstance(r, dict) and r.get("kind") == SYSTEM_PATHS]
+    lines += [ear_line(str(getattr(rec, "pom", "") or f"{rec.module}/pom.xml"), r)
+              for r in getattr(rec, "removals", None) or [] if isinstance(r, dict) and r.get("kind") == EAR_WRAP]
     lines += [fed_line(r) for r in getattr(rec, "removals", None) or []
               if isinstance(r, dict) and r.get("kind") == FED_ELSEWHERE]
     lines += [source_copies_line(r) for r in getattr(rec, "removals", None) or []

@@ -143,6 +143,11 @@ def normalize_lines() -> list[str]:
         lines.append(nz.system_path_line("APP/WEB/pom.xml", {
             "kind": nz.SYSTEM_PATHS, "count": count, "kept": copied, "folders": lib if count else [],
             "kept_folders": lib if copied else []}))
+    # v2.1z-gg: the EAR the module wrapped around its WAR is not assembled any more
+    for folders in (["DEV/config/application"], []):
+        lines.append(nz.ear_line("APP/WEB/pom.xml", {"kind": nz.EAR_WRAP, "count": 1, "artifact": "billing.war",
+                                                     "folders": folders}))
+    lines.append(nz.undone_line("APP/WEB", f"{rebuild_failed_why('the as-is build failed: x')}; {nz.EAR_TRIED}"))
     # v2.1z-fb: the move is kept although the rebuilt artifact differs in a few entries
     kept = kept_record()
     lines.append(nz.hidden_line("APP/WEB", ["DEV/help/a.zip", "DEV/help/b.zip"]))
@@ -250,7 +255,7 @@ def _english_left(ko: str) -> list[str]:
     words = re.findall(r"[A-Za-z][A-Za-z-]{2,}", bare)
     allowed = {"Maven", "Ant", "java", "package", "copy", "jar", "mkdir", "compile", "none", "prepare-package", "web",
                "xml", "pom", "add-source", "generate-sources", "initialize", "sbmig", "source", "target", "JDK", "git",
-               "DOCTYPE"}
+               "DOCTYPE", "EAR"}
     return [w for w in words if w not in allowed]
 
 

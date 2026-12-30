@@ -189,6 +189,9 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         # 두 번째 원래 빌드를 할 시간이 없다. 아무것도 옮기지 않는다
         return _undone(orch, report, plan, "no time was left to rebuild the as-is artifact", {}, [])
     from sbmig.loop.upgrade import sigterm_as_interrupt
+    # pom을 고치면 EAR의 작업 폴더를 채우던 복사 작업을 읽을 수 없어 먼저 읽어 둔다
+    ear_from = nz.ear_copies(ws.root, plan.module, effective, [m.source for m in plan.moves])
+    ear: dict[str, Any] | None = None
     pre = ws.head()
     saved: dict[str, str] = {}
     first_bytes = _listing_bytes(ws, first)
@@ -206,8 +209,24 @@ def normalize_layout(orch: Any, report: Any) -> bool:
             moved_loose = set(uncompiled) | {posixpath.join(plan.module, nz.STANDARD["class"],
                                                             f[len(r):].lstrip("/") if r else f)
                                              for f, r in _with_roots(uncompiled, edit.stopped_roots)}
+            loose_modules = [plan.module] if uncompiled else []
             ok, counts, diffs, why = _prove(orch, first, first_bytes, rec0, touched, uncompiled, moved_loose,
-                                            [plan.module] if uncompiled else [])
+                                            loose_modules)
+            cut = nz.drop_ear(ws.root, plan.module) if not ok and nz.stopped_in_ear(why) else None
+            if cut is not None:
+                # 지운 복사 작업이 EAR의 파일을 넣던 모듈이다. EAR 없이 한 번만 더 만들어 비교한다
+                pom_rel = posixpath.join(plan.module, "pom.xml")
+                (Path(ws.root) / pom_rel).write_bytes(cut[0])
+                sha = ws.commit(nz.EAR_COMMIT_MESSAGE.format(module=plan.module), paths=[pom_rel])
+                log.info("normalize: the proof build stopped in the EAR plugin; %d execution(s) of it removed from %s, the "
+                         "as-is artifact is built once more", cut[1]["count"], pom_rel)
+                ok, counts, diffs, why = _prove(orch, first, first_bytes, rec0, touched, uncompiled, moved_loose,
+                                                loose_modules, without_ear=plan.module)
+                if ok:
+                    ear = {**cut[1], "artifact": plan.artifact,
+                           "folders": list(dict.fromkeys(f for fs in ear_from.values() for f in fs))}
+                else:
+                    why = f"{why}; {nz.EAR_TRIED}"
         except Exception as e:  # noqa: BLE001 - 옮기거나 증명하다 실패하면 되돌리고 지금처럼 진행한다
             _undo(orch, pre, plan)
             _restore_first(orch, first, first_bytes, rec0, None)
@@ -243,6 +262,12 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     # 다른 모듈의 산출물에 들어가던 파일은 "원래 산출물에 없던 파일"이 아니다. 그 파일은 따로 한 줄로 알린다
     # systemPath 때문에 원래 자리에 둔 파일도 산출물에 들어 있던 파일이라 따로 알린다
     told = fed_sources | set(plan.kept)
+    if ear is not None:
+        told |= {f for f in files if any(f == d or f.startswith(d + "/") for d in ear["folders"])}
+        for r in edit.removals:
+            # EAR의 폴더를 채우던 복사는 표준 빌드가 대신하지 않는다. 더는 실행하지 않는 작업이다
+            r.gone += [t for t in r.taken if t in ear_from]
+            r.taken = [t for t in r.taken if t not in ear_from]
     left = nz.left_files([f for f in files if f not in told], plan.tops, {m.source for m in plan.moved})
     sc = nz.source_copies(first, plan.module)
     uc = (nz.uncompiled_record(uncompiled, uncompiled_error, listing=first, module=plan.module) if uncompiled
@@ -250,7 +275,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
     if uc and diffs:
         uc["differs"] = True                  # 보고서가 "나머지 파일은 모두 같다"고 쓰지 않게 한다
     sp = nz.system_path_record(plan, edit, named_jars)
-    copies = fed + ([sc] if sc else []) + ([uc] if uc else []) + ([sp] if sp else [])
+    copies = fed + ([sc] if sc else []) + ([uc] if uc else []) + ([sp] if sp else []) + ([ear] if ear else [])
     ant = nz.ant_files_naming(ws.root, [f for f in files if posixpath.basename(f) == "build.xml"],
                               {m.source for m in plan.moved})
     rec = LayoutNormalization(
@@ -258,7 +283,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
         tops=list(plan.tops), moved=[_move_dict(m) for m in plan.moved], copied=[_move_dict(m) for m in plan.copied],
         replaced=[{"target": t, "source": next((m.source for m in plan.moves if m.target == t), ""),
                    "saved": saved.get(t, "")} for t in plan.replaced],
-        removed=[r.what for r in edit.removals], removals=[r.as_dict() for r in edit.removals] + copies, left=left,
+        removed=[r.what for r in edit.removals] + ([f"{ear['label']}: assembled the EAR"] if ear else []), removals=[r.as_dict() for r in edit.removals] + copies, left=left,
         ant_files=ant, proof=counts, commit=sha, why=why, differences=[nz.diff_text(d) for d in diffs[:10]],
         difference_counts=nz.difference_counts(diffs), hidden=list(plan.hidden))
     orch._normalization = rec
@@ -270,6 +295,7 @@ def normalize_layout(orch: Any, report: Any) -> bool:
                 **({"source_copies": {"count": sc["count"], "files": sc["files"]}} if sc else {}),
                 **({"fed_elsewhere": fed} if fed else {}),
                 **({"system_paths": {"count": sp["count"], "copied": len(sp["kept"])}} if sp else {}),
+                **({"ear_dropped": {"count": ear["count"], "folders": ear["folders"]}} if ear else {}),
                 **({"hidden": rec.hidden} if rec.hidden else {}),
                 **({"uncompiled": len(uncompiled), "compile_error": uncompiled_error} if uncompiled else {}),
                 **({"differences": rec.differences, "difference_counts": rec.difference_counts} if diffs else {})})
@@ -698,13 +724,14 @@ def _compared(counts: dict[str, dict[str, int]]) -> int:
 
 def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touched: set[str] | None = None,
            uncompiled: list[str] | None = None, moved_loose: set[str] | None = None,
-           class_modules: list[str] | None = None
+           class_modules: list[str] | None = None, without_ear: str = ""
            ) -> tuple[bool, dict[str, dict[str, int]], list[dict[str, str]], str]:
     """옮긴 트리를 복사본에서 원래 방식대로 다시 빌드해 목록을 만들고 첫 목록과 양쪽으로 비교한다.
     (통과, 종류별 수, 차이 목록, 이유)를 반환한다. 실패하면 첫 목록과 기록을 되돌려 둔다.
     다른 항목이 적어 옮긴 채로 둘 때도 통과다. 이때는 차이 목록과 이유가 차 있고, 다시 만든 산출물의 목록이 남는다.
     ``uncompiled``는 원래 빌드가 컴파일하지 못한 소스, ``moved_loose``는 그 소스와 새 자리다. 그 java 사본은
-    리소스로 보지 않는다. ``class_modules``의 클래스는 어느 쪽으로도 비교하지 않는다."""
+    리소스로 보지 않는다. ``class_modules``의 클래스는 어느 쪽으로도 비교하지 않는다.
+    ``without_ear``는 EAR 실행을 지운 모듈이다. 그 모듈의 EAR 파일은 비교하지 않는다."""
     pc = getattr(orch.cfg, "packaging_check", None)
     seconds = orch._packaging_time_limit(pc)
     if seconds < 60.0:
@@ -724,7 +751,8 @@ def _prove(orch: Any, first: dict[str, Any], first_bytes: bytes, rec: Any, touch
         # 읽는 사람에게는 정해진 문장만 쓴다. Maven 줄에는 서버 경로가 들어 있어 로그와 저널(증명의 packaging_check)에만 남긴다
         log.warning("normalize: the proof build failed: %s", raw)
         return False, {}, [], rebuild_failed_why(raw)
-    ok, counts, diffs = nz.proof_compare(nz.proof_listing(first, uncompiled or ()),
+    before = nz.proof_listing(first, uncompiled or ())
+    ok, counts, diffs = nz.proof_compare(nz.without_ear(before, without_ear) if without_ear else before,
                                          nz.proof_listing(second, sorted(moved_loose or ())), class_modules or ())
     if not ok:
         why = nz.proof_why(diffs, touched)

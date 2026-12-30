@@ -18118,3 +18118,40 @@ result uses it`; the line about the copied jars says the rest were removed.
 upload is its other copy. A boot module folder the restructure renames after the conversion is not followed (the files stay). A
 class of the result that reads a file of `lib/` by path is not noticed. When the confirming build fails because of an ordinary
 removal, the copied files go back with it. Not verified with the company's project.
+
+## v2.1z-gg — a normalised module whose EAR can no longer be assembled goes on without the EAR
+
+Extends "v2.1z-da". A module that wraps its WAR in an EAR fills the EAR's work folder (`META-INF/application.xml`) with a copy
+step. When that step read from outside the module it is removed with its execution, and the listing holds no loose file of an
+EAR, so nothing takes its place: the proof build stops in `maven-ear-plugin:ear`.
+
+**When.** The proof build failed, the failure stopped in `maven-ear-plugin` (`normalize.stopped_in_ear`, on the sentence of
+`rebuild_failed_why`), the module's packaging is not `ear`, and its pom's main `<build>` holds an execution of that plugin with
+a goal and a phase other than `none`. Then, once:
+
+1. `drop_ear` removes those executions (switched-off ones stay; a plugin entry with nothing left goes), commit
+   `normalize: <module> no longer assembles its EAR`;
+2. the as-is artifact is built and compared again. The `.ear` file of this module is left out of the comparison
+   (`without_ear`): it is no lost entry and no `layout-differs`.
+
+The second proof decides like any proof. When it fails, everything is undone and the reason ends with `; the build without the
+EAR was tried too`.
+
+**Record** (only when the EAR was dropped). `layout_normalization.removals` gets `{"kind": "ear-wrap", "label", "count",
+"gone", "artifact", "folders"}`, shown in the section "Layout normalisation" under "Removed from the upload's pom"; `commit` is
+the second commit; the journal `layout_normalized` gets `ear_dropped: {"count", "folders"}`; one INFO line. `folders`: the
+outside sources of the removed antrun `copy` tasks that wrote into the `earSourceDirectory` / `workDirectory` of the EAR
+execution, without a folder that also held moved files (`ear_copies`). Their files are not listed as left over, and the tasks
+are told as "no longer run", not as done by the standard build.
+
+**Hand-over line** (Korean pattern in `sbmig/report/i18n.py`): `layout normalized: the upload's `<pom>` no longer assembles the
+EAR: <n> `maven-ear-plugin` execution(s) were removed, because the rebuild from the new layout stopped there. The EAR's own
+files came from a copy step that read from outside the module; they stay in `<folder>`. Everything that was compared with the
+as-is artifact is in `<artifact>`, which the module still builds`. The middle sentence is left out when no folder is known.
+
+**Unchanged.** A first proof that passes, a failure in any other place, a module of packaging `ear`, a run that does not
+normalise.
+
+**Limits.** Loose files of an EAR and library jars only the EAR held are not compared. An EAR execution that comes from a parent
+pom or a profile is not removed. A jar execution whose classes folder was filled by the removed compiler execution goes on and
+puts an empty jar into the WAR; the classes are in `WEB-INF/classes`. Not verified with the company's project.
