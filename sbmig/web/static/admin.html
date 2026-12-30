@@ -7,7 +7,7 @@
 <title>panacea-remediating-oss 관리</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231F5BD8'/%3E%3Cpath d='M9 22V10l7 7 7-7v12' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-  /* 메인 화면(index.html)과 같은 색, 글꼴, 간격을 복사해서 쓴다. 사내망은 오프라인이라 외부 파일을 하나도 불러오지 않는다.
+  /* 이 화면의 색, 글꼴, 간격이다. 메인 화면(agent.html)과 값이 다르다. 사내망은 오프라인이라 외부 파일을 하나도 불러오지 않는다.
      숫자가 이 화면의 내용이므로 숫자 칸은 오른쪽 정렬과 고정폭 숫자(tabular-nums)로 맞춘다. */
   :root {
     --blue: #1F5BD8; --blue-deep: #0E2E6E; --blue-mid: #3C73E3; --blue-tint: #E9F0FD; --blue-soft: #F3F7FE;
@@ -873,7 +873,7 @@
   // 3초마다 목록을 받고, 로그가 늘어난 카드와 크게 연 로그만 이어서 받는다. 화면이 가려져 있으면 아무것도 묻지 않는다.
   // 로그와 서버가 보낸 글자는 모두 textContent로만 넣는다
   const LIVE_MS = 3000, LIVE_TIMEOUT_MS = 20000, CARD_LINES = 12, CARD_TAIL = 8192, BIG_TAIL = 65536, BIG_LINES = 3000;
-  // 아래 말은 메인 화면(index.html)의 단계 이름, 업로드 카드, 실행 목록에서 그대로 옮긴 것이다
+  // STEP_KO, FLOW_KO, FW_KO, END_KO, REM_SHORT의 말은 메인 화면(agent.html)과 맞춘다. 파드와 취약점 해결만 다르며 테스트가 비교한다
   const STEP_KO = { job: '파드', intake: '접수', analyze: '분석', plan: '계획', finalize: '마무리', transform: '레시피 적용',
                     restructure: '재구성', verify: '빌드 검증', report: '보고서', jdk21: 'JDK 21', spring: 'Spring',
                     remediation: '취약점 조치', review: '구조 검토' };

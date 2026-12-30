@@ -8,7 +8,7 @@
 
 - 사람용 `report.md`(한국어 결과 보고서)와 도구용 `report.json`(코드와 영어 문장 그대로). 이관에 이어 돈 조치면 `<이관 실행 폴더>/remediation/` 아래.
 - 사람이 받는 이름은 `remediation-report.md` / `remediation-report.json`(`DOWNLOAD_NAMES`, `?download=1`), 결과 ZIP은 `<프로젝트명>-remediation.zip`(없으면 실행 id)이다.
-  폴더 안 이름은 그대로다. 화면은 조치 칸 안의 「조치 결과 보고서 미리보기」에 이 파일 그대로를 그린다.
+  폴더 안 이름은 그대로다. 화면은 결과의 「취약점 조치」 구역에서 보고서를 열면 이 파일 그대로를 그린다.
 - 제목 「# 취약점 조치 결과 — <이름>」: 웹에서 올렸으면 입력한 프로젝트명(`contract.entered_project`; 조치만 하는 실행은 없으면 실행 id 앞부분), 아니면 `source.zip`.
   한국어 이관 보고서가 이 보고서를 가리킬 때도 받는 이름으로 적고(`markdown.received_name`), 영어판은 `remediation/report.md` 경로를 쓴다.
 - 읽는 사람: 프로젝트의 개발자·관리자.

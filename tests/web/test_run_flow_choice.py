@@ -22,7 +22,7 @@ from .test_jobmode_hardening import ZIP, Cluster, _mgr, _seed, _state, _wait
 from .test_worker_env_pin import MAIN_KB, SHARED, _rewrite_record, fake_child, journal, pin, setup, worker_env  # noqa: F401
 from .uploads import runs_url
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 CFG = "configs=artifacts.local-e2e.yml"
 
@@ -247,44 +247,23 @@ def test_worker_refuses_a_flow_that_differs_from_request_json(setup, env_flow, r
 
 
 # ---------------------------------------------------------------- the page
-def test_page_header_is_the_name_only():
-    assert "<title>panacea-remediating-oss</title>" in PAGE
-    header = PAGE.split('<header class="top">', 1)[1].split("</header>", 1)[0]
-    assert '<span class="name">panacea-remediating-oss</span>' in header
-    assert 'class="what"' not in header and "JDK 21" not in header and ".top .what" not in PAGE
-
-
-def test_page_offers_the_two_flows_with_full_as_default():
-    pick = PAGE.split('<fieldset class="flowpick"', 1)[1].split("</fieldset>", 1)[0]
-    assert re.search(r'<input type="radio" name="flow" id="flow-full" value="full" checked>', pick)
-    assert re.search(r'<input type="radio" name="flow" id="flow-remediation" value="remediation">', pick)
-    for text in ("전체 진행", "이관 후 취약점 조치까지 진행합니다", "취약점 해결", "이미 이관된 프로젝트의 취약점만 조치합니다"):
-        assert text in pick, text
-    assert "<select" not in pick                                       # two radio cards, not a dropdown
-    assert ".flowopt:has(input:focus-visible)" in PAGE and ".flowpick { grid-template-columns: 1fr; }" in PAGE
-
-
 def test_page_sends_the_flow_and_follows_it():
-    assert "q.set('flow', flow)" in SCRIPT
-    assert "'취약점 조치 시작'" in SCRIPT and "'마이그레이션 시작'" in SCRIPT
-    assert "const REM_STEPS = ['intake', FLOW_REM, 'finalize'];" in SCRIPT
-    assert "st.flow === FLOW_REM" in SCRIPT and "run.flow === FLOW_REM" in SCRIPT
-    for label in ("'<span class=\"flowtag rem\">취약점 해결</span>'", "'<span class=\"flowtag\">전체 진행</span>'"):
-        assert label in SCRIPT, label
-    # the remediation flow's result: the migration buttons are hidden, the remediation block is the result
-    assert "$('mainline').hidden = remOnly; $('maindl').hidden = remOnly;" in SCRIPT
-    assert "$('remed').classList.toggle('solo', remOnly);" in SCRIPT
+    assert "q.set('flow', up.flow)" in SCRIPT and "up = { file: null, busy: false, turn: 0, flow: FLOW_FULL," in SCRIPT
+    assert "'취약점 조치 시작 →'" in SCRIPT and "'업그레이드 시작 →'" in SCRIPT
+    assert "flow === FLOW_REM ? ['intake', FLOW_REM, 'finalize']" in SCRIPT
+    assert "st.flow === FLOW_REM" in SCRIPT and "run.flow !== FLOW_REM" in SCRIPT
+    # the remediation flow's result: the migration buttons are hidden
+    assert "$('mig-outs').hidden = !outs.mig || remOnly;" in SCRIPT
 
 
 def test_page_shows_the_abort_reason_in_the_result_card():
-    assert re.search(r'<div class="abort" id="abortbox" role="alert" hidden>', PAGE)
+    assert '<p class="why" id="why" hidden></p>' in PAGE
     assert "if (st.abort_reason_ko || st.abort_reason) return String(st.abort_reason_ko || st.abort_reason);" in SCRIPT
     assert "not ready): " not in SCRIPT                          # no string matching of engine sentences in the page
-    assert "setText('aborttext', why);" in SCRIPT
+    assert "setText('why', why);" in SCRIPT
 
 
 def test_page_sentences_for_owners_do_not_say_pod():
-    # '파드' stays only as the rail's stage label (and in code comments)
     code = re.sub(r"\s//.*", "", SCRIPT)                              # drop line comments
     visible = re.findall(r"'([^'\n]*파드[^'\n]*)'", code) + re.findall(r"`([^`\n]*파드[^`\n]*)`", code)
-    assert visible == ["파드"], visible
+    assert visible == [], visible

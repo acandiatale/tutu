@@ -15,16 +15,15 @@ from pathlib import Path
 
 import pytest
 
+from .test_agent_page import PURE
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
-CSS = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
 TITLE = "JDK 21, Jakarta 변환을 마쳤습니다. 변환 뒤 빌드는 통과하지 않았습니다"
-NOTE = "변환 뒤 빌드는 통과하지 않았습니다. 남은 오류는 보고서에 있습니다."
-OLD_NOTE = "빌드 검증 단계가 실패로 끝났습니다"
 
 
 def _function(name: str) -> str:
@@ -54,7 +53,6 @@ def _node(js: str, tmp_path: Path):
     p = subprocess.run([NODE, str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8", check=False)
     assert p.returncode == 0, p.stderr
     return json.loads(p.stdout)
-
 
 
 # ------------------------------------------------------------------------------------------------- 1. describe()
@@ -143,90 +141,15 @@ def test_describe_done_only_for_exit_0_2_or_no_recorded_code(tmp_path):
     assert d[6] == d[7] == {"cls": "bad", "text": "실행이 중간에 끊겼습니다", "short": "끊김"}
 
 
-# ------------------------------------------------------------------------------------------------- 2. the result card
-@needs_node
-def test_result_card_chips_are_the_same_with_and_without_the_key(tmp_path):
-    show = _function("showResult")
-    start = show.index("    const chips = [];")
-    end = show.index("    $('counts').innerHTML = chips.join('');") + len("    $('counts').innerHTML = chips.join('');")
-    js = ("const els = { counts: { innerHTML: '' } }; const $ = (id) => els[id]; let remLlm = null;\n"
-          + _function("llmTotal") + "\nfunction chipsOf(st) {\n" + show[start:end] + "\n  return els.counts.innerHTML;\n}\n"
-          "const base = { state: 'finished', success: false, exit_code: 2, open: 3, blocked: 1, resolved: 0, llm_calls: 0 };\n"
-          "process.stdout.write(JSON.stringify([chipsOf(base), chipsOf({ ...base, conversion_complete: true })]));\n")
-    without, with_key = _node(js, tmp_path)
-    assert with_key == without
-    assert "남은 오류 3건" in with_key and "막힌 항목 1건" in with_key and "LLM 호출 0회" in with_key
-
-
-# ------------------------------------------------------------------------------------------------- 3. the rail
-RAIL_HARNESS = r"""
-const KO = { verify: '빌드 검증', transform: '레시피 적용' };
-function mkStep(node, phase) {
-  const set = new Set();
-  return { dataset: phase ? { node, phase } : { node },
-           classList: { add: (c) => set.add(c), remove: (c) => set.delete(c), contains: (c) => set.has(c),
-                        toggle: (c, on) => { if (on) set.add(c); else set.delete(c); } },
-           classes: () => [...set].sort() };
-}
-let order = [];
-const steps = {};
-function build(list) { order = list.map(([node, phase]) => mkStep(node, phase)); for (const k of Object.keys(steps)) delete steps[k]; for (const s of order) steps[s.dataset.phase || s.dataset.node] = s; }
-build([['intake'], ['analyze'], ['plan'], ['phase', 'transform'], ['phase', 'verify'], ['finalize']]);
-// a tiny selector engine for what the rail code asks: .step, .step[data-node|data-phase="x"] with :not(.c)...
-function match(s, sel) {
-  const m = /^\.step(?:\[data-(node|phase)="([^"]+)"\])?((?::not\(\.[\w-]+\))*)$/.exec(sel);
-  if (!m) throw new Error('selector not supported: ' + sel);
-  if (m[1] && s.dataset[m[1]] !== m[2]) return false;
-  for (const n of (m[3].match(/:not\(\.([\w-]+)\)/g) || [])) if (s.classList.contains(n.slice(6, -1))) return false;
-  return true;
-}
-const els = { railnote: { textContent: '' },
-              rail: { querySelector: (sel) => order.find((s) => match(s, sel)) || null,
-                      querySelectorAll: (sel) => order.filter((s) => match(s, sel)),
-                      set innerHTML(v) { order = []; }, insertAdjacentHTML() {} } };
-const $ = (id) => els[id];
-const CSS = { escape: (s) => s };
-let fwReduced = false, abortNote = '', railFlow = 'full', queueText = '', current = null;
-const FLOW_FULL = 'full', FLOW_REM = 'remediation';
-function placeSkipped() {}
-const FIXED = ['intake', 'analyze', 'plan'], REM_STEPS = ['intake', 'remediation', 'finalize'];
-function stepHtml() { return ''; }
-function loadRemediation() {}
-__CONSTS__
-__FUNCS__
-function journal(ev) {
-  const name = ev.event;
-__JOURNAL__
-}
-function setCurrent(el) { for (const n of railSteps()) n.classList.remove('current'); if (el) el.classList.add('current'); }
-// the finished branch of setStatus, as written in the page
-function finished(st) { const d = {}; function showResult() {}
-__FINISHED__
-}
-function reset() { for (const s of order) for (const c of s.classes()) s.classList.remove(c); els.railnote.textContent = ''; convFailed = false; verifyFailed = false; convDone = null; buildPassed = null; }
-function snap() { return { verify: steps.verify.classes(), note: els.railnote.textContent }; }
-const out = [];
-"""
-
-
+# ------------------------------------------------------------------------------------------------- 2. the build step
 def _rail_js(body: str) -> str:
-    j = _function("journalRow")
-    start = j.index("    // 변환 단계의 결과(step이 있는 rewrite)만 본다")
-    end = j.index("    const tl = $('timeline');")
-    status = _function("setStatus")
-    fin = [ln for ln in status.splitlines() if ln.strip().startswith("if (st.state === 'finished') {")]
-    assert len(fin) == 1
-    consts = "\n".join([
-        _line("const CONV_DONE_TITLE"), _line("const CONV_DONE_NOTE"),
-        _line("let convFailed"), _line("let verifyFailed"), _line("let convDone"), _line("let buildPassed"),
-        _line("const VERIFY_FAIL_NOTE"),
-        _const_block("  const VETO_TITLE = {", "'재구성 실패 (빌드 통과)'] };"),
-    ])
-    funcs = "\n".join(_function(n) for n in ("convDoneOf", "vetoOf", "markVerify", "railSteps", "engineSeen", "isStopReason",
-                                              "isInternalReason", "onNode", "resetRail"))
-    harness = (RAIL_HARNESS.replace("__CONSTS__", consts).replace("__FUNCS__", funcs)
-               .replace("__JOURNAL__", j[start:end]).replace("__FINISHED__", fin[0]))
-    return harness + body + "\nprocess.stdout.write(JSON.stringify(out));\n"
+    """`body` plays a run on the page's own step list; `snap()` is the state of its build step (`warn`: caution)."""
+    return PURE + """
+const out = []; let rail;
+function reset(reduced) { rail = newRail('full'); railNode(rail, { node: 'plan', update: { phases: ['transform', 'verify'] } }); rail.reduced = !!reduced; }
+const journal = (ev) => railJournal(rail, ev), finished = (st) => railStatus(rail, st);
+const step = (name) => rail.steps.find((s) => s.phase === name || s.node === name), snap = () => step('verify').state;
+""" + body + "\nprocess.stdout.write(JSON.stringify(out));\n"
 
 
 VERIFY_FAIL = {"event": "phase_end", "phase": "verify", "ok": False}
@@ -234,128 +157,66 @@ STEP_OK = {"event": "rewrite", "step": "transform.rewrite", "ok": True, "dry_run
 STEP_BAD = {"event": "rewrite", "step": "transform.rewrite", "ok": False, "dry_run": False}
 ATTEMPT_BAD = {"event": "rewrite", "recipes": ["x"], "ok": False, "dry_run": False}   # a single try the runner retries
 DONE = {"state": "finished", "success": False, "exit_code": 2, "conversion_complete": True}
+FAILED = {"state": "finished", "success": False, "exit_code": 2}
 
 
 @needs_node
 def test_live_rail_of_a_reduced_run(tmp_path):
     body = f"""
-    // 1. reduced run, the build fails: the new mark and note
-    reset(); fwReduced = true; journal({json.dumps(ATTEMPT_BAD)}); journal({json.dumps(STEP_OK)}); journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    // 2. reduced run whose conversion failed: the red cross
-    reset(); fwReduced = true; journal({json.dumps(STEP_BAD)}); journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    // 3. rewrite_failed after the build: corrected to the red cross
-    reset(); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); journal({{event: 'rewrite_failed', step: 'transform.rewrite'}}); out.push(snap());
-    // 4. a full run: the red cross as today
-    reset(); fwReduced = false; journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    // 5. the scope becomes known after the phase_end (status framework / plan later)
-    reset(); fwReduced = false; journal({json.dumps(VERIFY_FAIL)}); fwReduced = true; markVerify(); out.push(snap());
+    const FAIL = {json.dumps(VERIFY_FAIL)};
+    // 1. reduced run, the build fails: caution
+    reset(true); journal({json.dumps(ATTEMPT_BAD)}); journal({json.dumps(STEP_OK)}); journal(FAIL); out.push(snap());
+    // 2. reduced run whose conversion failed
+    reset(true); journal({json.dumps(STEP_BAD)}); journal(FAIL); out.push(snap());
+    // 3. rewrite_failed after the build
+    reset(true); journal(FAIL); journal({{event: 'rewrite_failed', step: 'transform.rewrite'}}); out.push(snap());
+    // 4. a full run
+    reset(false); journal(FAIL); out.push(snap());
+    // 5. the scope becomes known after the phase_end
+    reset(false); journal(FAIL); journal({{event: 'framework_project', scope: 'jdk-jakarta'}}); out.push(snap());
     // 6. a build that passed is not touched
-    reset(); fwReduced = true; journal({{event: 'phase_end', phase: 'verify', ok: true}}); out.push(snap());
+    reset(true); journal({{event: 'phase_end', phase: 'verify', ok: true}}); out.push(snap());
     // 7. a dry-run step result is not a failed conversion
-    reset(); fwReduced = true; journal({{event: 'rewrite', step: 'x', ok: false, dry_run: true}}); journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
+    reset(true); journal({{event: 'rewrite', step: 'x', ok: false, dry_run: true}}); journal(FAIL); out.push(snap());
     """
-    out = _node(_rail_js(body), tmp_path)
-    assert out[0] == {"verify": ["buildwarn"], "note": NOTE}
-    assert out[1] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[2] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[3] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[4] == {"verify": ["buildwarn"], "note": NOTE}
-    assert out[5] == {"verify": [], "note": "빌드 검증 단계 끝"}
-    assert out[6] == {"verify": ["buildwarn"], "note": NOTE}
+    assert _node(_rail_js(body), tmp_path) == ["warn", "failed", "failed", "failed", "warn", "pending", "warn"]
 
 
 @needs_node
 def test_final_status_corrects_the_mark_either_way(tmp_path):
     body = f"""
-    const DONE = {json.dumps(DONE)};
-    // live guess was the new mark, the final status says not converted: red cross and the old note
-    reset(); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); finished({{state: 'finished', success: false, exit_code: 2}}); out.push(snap());
-    // live guess was the red cross (scope never seen), the final status says converted
-    reset(); fwReduced = false; journal({json.dumps(VERIFY_FAIL)}); finished(DONE); out.push(snap());
-    // a finished run opened from the list: the status comes first, the journal is replayed after it
-    reset(); finished(DONE); fwReduced = true; journal({json.dumps(ATTEMPT_BAD)}); journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    reset(); finished({{state: 'finished', success: false, exit_code: 2}}); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    // a more important note is never overwritten
-    reset(); fwReduced = false; journal({json.dumps(VERIFY_FAIL)}); els.railnote.textContent = '중단 요청으로 멈췄습니다. 마지막 빌드는 하지 않았습니다.';
-    finished(DONE); out.push(snap());
-    reset(); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); els.railnote.textContent = '취약점 조치 중';
-    finished({{state: 'finished', success: false, exit_code: 2}}); out.push(snap());
+    const DONE = {json.dumps(DONE)}, FAILED = {json.dumps(FAILED)}, FAIL = {json.dumps(VERIFY_FAIL)};
+    const play = (reduced, st, first) => {{ reset(reduced); if (first) finished(st); journal(FAIL); if (!first) finished(st); out.push(snap()); }};
+    play(true, FAILED); play(false, DONE);                      // the live guess was wrong, either way
+    play(true, DONE, true); play(true, FAILED, true);           // opened from the list: the status first, the journal after it
+    play(true, {{ ...DONE, exit_code: 137 }}); play(true, {{ ...DONE, exit_code: 137 }}, true);      // killed after the report
+    play(false, {{ ...DONE, exit_code: null }}); play(false, {{ ...DONE, exit_code: 0 }}); play(true, {{ ...FAILED, exit_code: 0 }});
     // a stopped or refused step keeps its own mark
-    reset(); fwReduced = true; steps.verify.classList.add('stopped'); journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    // exit 137 with the key (pod killed after the report): the red cross, also when the live guess was the new mark
-    reset(); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); finished({{...DONE, exit_code: 137}}); out.push(snap());
-    reset(); finished({{...DONE, exit_code: 137}}); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    // no recorded exit code (older folder) with the key: the new mark
-    reset(); fwReduced = false; journal({json.dumps(VERIFY_FAIL)}); finished({{...DONE, exit_code: null}}); out.push(snap());
-    // exit 0 (the Job-mode Worker's code for a failed build) with the key: the new mark; without it: the red cross
-    reset(); fwReduced = false; journal({json.dumps(VERIFY_FAIL)}); finished({{...DONE, exit_code: 0}}); out.push(snap());
-    reset(); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); finished({{state: 'finished', success: false, exit_code: 0}}); out.push(snap());
-    // exit 1 with the key: the red cross
-    reset(); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); finished({{...DONE, exit_code: 1}}); out.push(snap());
+    for (const own of ['stopped', 'refused']) {{ reset(true); step('verify').state = own; journal(FAIL); out.push(snap()); }}
     """
-    out = _node(_rail_js(body), tmp_path)
-    assert out[0] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[1] == {"verify": ["buildwarn"], "note": NOTE}
-    assert out[2] == {"verify": ["buildwarn"], "note": NOTE}
-    assert out[3] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[4] == {"verify": ["buildwarn"], "note": "중단 요청으로 멈췄습니다. 마지막 빌드는 하지 않았습니다."}
-    assert out[5] == {"verify": ["failed"], "note": "취약점 조치 중"}
-    assert out[6]["verify"] == ["failed", "stopped"]
-    assert out[7] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[8] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[9] == {"verify": ["buildwarn"], "note": NOTE}
-    assert out[10] == {"verify": ["buildwarn"], "note": NOTE}
-    assert out[11] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[12] == {"verify": ["failed"], "note": OLD_NOTE}
+    assert _node(_rail_js(body), tmp_path) == ["failed", "warn", "warn", "failed", "failed", "failed", "warn", "warn", "failed",
+                                               "stopped", "refused"]
 
 
 @needs_node
-def test_reset_rail_forgets_the_previous_run(tmp_path):
-    # opening another run calls resetRail (attach); nothing of the earlier run's verdict survives it
+def test_a_caution_step_counts_as_finished(tmp_path):
     body = f"""
-    reset(); fwReduced = true; journal({json.dumps(STEP_BAD)}); journal({json.dumps(VERIFY_FAIL)}); finished({{state: 'finished', success: false, exit_code: 2}});
-    resetRail('full'); out.push([convFailed, verifyFailed, convDone]);
-    build([['intake'], ['analyze'], ['plan'], ['phase', 'transform'], ['phase', 'verify'], ['finalize']]);
-    fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    resetRail('full'); build([['intake'], ['analyze'], ['plan'], ['phase', 'transform'], ['phase', 'verify'], ['finalize']]);
-    finished({json.dumps(DONE)}); resetRail('full'); out.push([convFailed, verifyFailed, convDone]);
-    """
-    out = _node(_rail_js(body), tmp_path)
-    assert out[0] == [False, False, None]
-    assert out[1] == {"verify": ["buildwarn"], "note": NOTE}
-    assert out[2] == [False, False, None]
-
-
-@needs_node
-def test_a_buildwarn_step_counts_as_finished(tmp_path):
-    body = f"""
-    // engineSeen: a rail whose only finished step is the build step with the new mark
-    reset(); steps.verify.classList.add('buildwarn'); out.push(engineSeen());
-    reset(); out.push(engineSeen());
-    // the chained remediation step becomes current after finalize when the build step carries the new mark
-    build([['intake'], ['analyze'], ['plan'], ['phase', 'transform'], ['phase', 'verify'], ['finalize'], ['remediation']]);
-    for (const n of ['intake', 'analyze', 'plan', 'transform']) steps[n].classList.add('done');
-    fwReduced = true; journal({json.dumps(VERIFY_FAIL)});
-    onNode({{node: 'finalize', update: {{}}}});
-    out.push({{ rem: steps.remediation.classes(), verify: steps.verify.classes(), fin: steps.finalize.classes() }});
+    // the chained remediation is the current step after finalize when the build step carries the caution mark
+    reset(true); for (const n of ['intake', 'analyze', 'transform']) step(n).state = 'done';
+    journal({json.dumps(VERIFY_FAIL)}); journal({{event: 'graph_node', node: 'remediation'}}); railNode(rail, {{ node: 'finalize', update: {{}} }});
+    out.push(['remediation', 'verify', 'finalize'].map((n) => step(n).state));
     // a later engine node does not pick the build step as the next one
-    build([['intake'], ['analyze'], ['plan'], ['phase', 'transform'], ['phase', 'verify'], ['finalize']]);
-    reset(); for (const n of ['intake', 'analyze', 'plan', 'transform']) steps[n].classList.add('done');
-    fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); onNode({{node: 'plan', update: {{}}}});
-    out.push(order.filter((s) => s.classList.contains('current')).map((s) => s.dataset.phase || s.dataset.node));
+    reset(true); for (const n of ['intake', 'analyze', 'transform']) step(n).state = 'done';
+    journal({json.dumps(VERIFY_FAIL)}); railNode(rail, {{ node: 'analyze', update: {{}} }});
+    out.push(rail.steps.filter((s) => s.state === 'current').map((s) => s.phase || s.node));
     """
-    out = _node(_rail_js(body), tmp_path)
-    assert out[0] is True and out[1] is False
-    assert out[2] == {"rem": ["current"], "verify": ["buildwarn"], "fin": ["done"]}
-    assert out[3] == ["finalize"]
+    assert _node(_rail_js(body), tmp_path) == [["current", "warn", "done"], ["finalize"]]
 
 
-def test_rail_mark_style():
-    rule = CSS.split(".rail .step.buildwarn .dot {", 1)[1].split("}", 1)[0]
-    assert "var(--warn)" in rule and "--bad" not in rule
-    assert ".rail .step.buildwarn .label { color: var(--warn); font-weight: 600; }" in CSS
-    # its own mark: a bar and a point, resetting what the check mark of `done` sets (a step can carry both)
-    assert ".rail .step.buildwarn .dot::before, .rail .step.buildwarn .dot::after {" in CSS
-    assert "border: 0; transform: none;" in CSS
-    # drawn after `done` / `failed` so it wins, before `stopped` / `refused` so those win over it
-    assert CSS.index(".rail .step.failed .dot::before") < CSS.index(".rail .step.buildwarn .dot {") < CSS.index(".rail .step.stopped .dot {")
+@needs_node
+def test_result_card_chips_are_the_same_with_and_without_the_key(tmp_path):
+    js = PURE + """
+const base = { state: 'finished', success: false, exit_code: 2, open: 3, blocked: 1, resolved: 2, files: ['result.zip'] };
+process.stdout.write(JSON.stringify([base, { ...base, conversion_complete: true }].map((st) => resultOf(st, null).chips)));"""
+    without, with_key = _node(js, tmp_path)
+    assert with_key == without == [["ok", "해결 2건"]]                      # the counts in the title are not repeated

@@ -1,6 +1,6 @@
 """The run list's 15-second refresh rests while the tab is hidden (INTERFACES "v2.1z-br", visible effect 5).
 
-`startRunsPoll` and `loadRuns` are cut out of `index.html` and run by node with a stubbed `document` (`hidden`,
+`startRunsPoll` and `loadRuns` are cut out of `agent.html` and run by node with a stubbed `document` (`hidden`,
 `addEventListener`) and stubbed timers; `fetchRuns` is a counter. A hidden tab fetches nothing on the interval; the
 tab becoming visible fetches once at once and the same interval goes on. The stream of an open run is not part of it."""
 from __future__ import annotations
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 NODE = shutil.which("node")
 
@@ -70,8 +70,8 @@ def test_hidden_tab_does_not_fetch_and_visible_again_fetches_once(tmp_path):
 
 
 def test_page_starts_the_poll_and_nothing_else_changed():
-    assert "const RUNS_POLL_MS = 15000;" in SCRIPT
-    assert "loadConfigs(); loadRuns(); startRunsPoll(document);" in SCRIPT
+    assert "RUNS_POLL_MS = 15000;" in SCRIPT
+    assert "loadRuns(); startRunsPoll(document);" in SCRIPT
     assert "setInterval(loadRuns" not in SCRIPT and SCRIPT.count("setInterval(") == 1
     body = _fn("startRunsPoll(doc)")
     # the poll reads only the tab state; the open run's stream and the other timers are not in it

@@ -1,14 +1,13 @@
-"""v2.1z-au: the code-change view on the page (`tests/web/pages/classic.html`). One block 「코드 변경」 in the result card
-(after 「취약점 조치」, the last block of the card), shown when the run status carries `code_diff`, closed until opened;
-inside it the self-contained component `CodeDiff` (`mount(host, runId)` / `unmount()`, styles under `.cdiff`) so a
-dialog can host it later. Static checks on the page source, like `test_page_remediation.py`."""
+"""v2.1z-au: the code-change view on the page (`sbmig/web/static/agent.html`). 「코드 변경 보기」 in the result card
+is usable when the run status carries `code_diff`; the view itself is the self-contained component `CodeDiff`
+(`mount(host, runId)` / `unmount()`, styles under `.cdiff`) in the page's dialog. Static checks on the page source."""
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 STYLE = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
 
@@ -25,47 +24,27 @@ def _component() -> str:
     return SCRIPT[start:end]
 
 
-def test_block_sits_after_remediation_as_one_row() -> None:
-    # the report preview moved under the download buttons (user, 2026-12-01); the code-change block ends the card
-    preview, remed, block = PAGE.index('id="preview"'), PAGE.index('id="remed"'), PAGE.index('id="cdblock"')
-    assert preview < remed < block
-    assert PAGE.index("</section>", block) < PAGE.index('id="history"')
-    assert '<details' not in PAGE[block:PAGE.index("</section>", block)]
-    assert '<div class="cdblock" id="cdblock" hidden>' in PAGE
-    assert "<h2>코드 변경</h2>" in PAGE
-    # one row: heading, the summary chips, one button that opens the dialog (the view itself lives in the dialog)
-    assert ('<button class="btn quiet" id="cd-open" type="button" aria-haspopup="dialog" aria-controls="cd-dialog">코드 변경 보기</button>'
-            in PAGE)
-    card = PAGE[PAGE.index('id="cdblock"'):PAGE.index("</section>", PAGE.index('id="cdblock"'))]
-    assert 'id="cd-host"' not in card
-
-
-def test_shown_from_the_status_hidden_for_remediation_runs_and_reset_on_attach() -> None:
-    assert "showCodeDiff(st, remOnly);" in _function("showResult")
-    show = _function("showCodeDiff")
-    assert "st.code_diff" in show and "if (remOnly || !sum || !current) { hideCodeDiff(); return; }" in show
+def test_shown_from_the_status_hidden_for_remediation_runs_and_closed_with_the_run() -> None:
+    outs = _function("outsOf")
+    assert "diff: over && !!st.code_diff" in outs and "mig: solo ? null : mig" in outs and "solo = st.flow === FLOW_REM" in outs
+    assert "$('mig-diff').disabled = !(outs.mig && outs.mig.diff);" in _function("paintRun")
     for chip in ("`파일 ${nf(sum.files)}개`", "`+${nf(sum.added_lines)}줄`", "`−${nf(sum.removed_lines)}줄`", "`위치 이동 ${nf(sum.moved)}개`"):
         assert chip in _function("cdChips"), chip
-    assert "hideCodeDiff();" in _function("attach")
-    hide = _function("hideCodeDiff")
-    assert "closeCodeDiff();" in hide and "$('cdblock').hidden = true;" in hide
-    # opening another run closes an open dialog first (attach → hideCodeDiff → closeCodeDiff)
-    assert "if (dlg.open) dlg.close();" in _function("closeCodeDiff")
+    # opening another run closes an open dialog first
+    assert _function("setView").index("closePanel();") < _function("setView").index("cur = run;")
+    assert "if ($('panel').open) $('panel').close();" in SCRIPT
 
 
 def test_nothing_is_fetched_until_the_dialog_is_opened() -> None:
-    # the page glue mounts only when the dialog opens; the component fetches the index in mount
-    glue = SCRIPT[SCRIPT.index("const cdv = {"):SCRIPT.index("// ---------------------------------------------------------------- 3d. 보고서 보기")]
-    assert "fetch(" not in glue
-    assert glue.count("CodeDiff.mount(") == 1 and "CodeDiff.mount($('cd-host'), cdv.run);" in _function("openCodeDiff")
-    assert "CodeDiff.mount" not in _function("showCodeDiff")
+    # the page mounts only when the dialog opens; the component fetches the index in mount
+    click = SCRIPT.split("$('mig-diff').addEventListener('click', () => {", 1)[1].split("\n  });\n", 1)[0]
+    code = re.sub(r"(?m)^\s*//.*$", "", SCRIPT)
+    assert "fetch(" not in click and code.count("CodeDiff.mount(") == click.count("CodeDiff.mount(") == 1
 
 
 def test_component_is_self_contained() -> None:
     comp = _component()
     assert "return { mount, unmount };" in SCRIPT[SCRIPT.index("const CodeDiff = (() => {"):]
-    top = SCRIPT[SCRIPT.index("3c. 코드 변경"):SCRIPT.index("const CodeDiff = (() => {")]
-    assert "CodeDiff.mount(대화상자 본문, 실행 id)" in top            # the "move into a dialog later" note on top
     # no page state, no page element ids: everything is built inside host
     code = re.sub(r"//.*", "", comp)
     for page_thing in (r"\$\(", r"(?<![-\w])current\b", r"\brunFlow\b", r"\blastState\b", r"getElementById", r"\bauthProblem\b", r"\btoast\("):
@@ -74,7 +53,7 @@ def test_component_is_self_contained() -> None:
     for token in ("c.abort()", "clearTimeout(t)", "s.root.remove()"):
         assert token in unmount, token
     # every rule of the component lives under .cdiff
-    css = STYLE[STYLE.index("/* ---- CodeDiff"):STYLE.index("/* ---- 4. 지난 실행")]
+    css = STYLE[STYLE.index("/* ---- CodeDiff"):]
     rules = [r.strip() for r in re.findall(r"([^{}]+)\{[^{}]*\}", re.sub(r"/\*.*?\*/", "", css, flags=re.S))]
     selectors = [s for r in rules for s in r.split(",") if not re.fullmatch(r"\s*(\d+%|from|to)\s*", s)]
     assert selectors and all(s.strip().startswith(".cdiff") for s in selectors), [s for s in selectors if not s.strip().startswith(".cdiff")]
@@ -112,9 +91,8 @@ def test_one_file_at_a_time() -> None:
 
 
 def test_texts_from_the_server_go_in_as_text() -> None:
-    comp = _component()
-    assert "innerHTML" not in comp and "insertAdjacentHTML" not in comp
-    assert "innerHTML" not in _function("showCodeDiff") and "innerHTML" not in _function("hideCodeDiff")
+    for code in (_component(), _function("cdChips")):
+        assert "innerHTML" not in code and "insertAdjacentHTML" not in code
 
 
 def test_states_and_korean_texts() -> None:
@@ -147,7 +125,7 @@ def test_expansion_hidden_for_deleted_added_and_not_expandable_files() -> None:
 
 
 def test_look_uses_the_page_tokens_and_keeps_marks_besides_colour() -> None:
-    css = STYLE[STYLE.index("/* ---- CodeDiff"):STYLE.index("/* ---- 4. 지난 실행")]
+    css = STYLE[STYLE.index("/* ---- CodeDiff"):]
     for token in ("var(--blue)", "var(--line)", "var(--ok)", "var(--bad)", "var(--mono)", "var(--radius-s)"):
         assert token in css, token
     assert "white-space: pre" in css and "tab-size: 4" in css and "overflow-x: auto" in css
@@ -156,13 +134,9 @@ def test_look_uses_the_page_tokens_and_keeps_marks_besides_colour() -> None:
     assert "'+', text" in row and "'−', text" in row             # the + / − marks stay next to the colours
 
 
-def test_new_page_comments_read_hand_written() -> None:
-    start = SCRIPT.index("// ---------------------------------------------------------------- 3c. 코드 변경")
-    end = SCRIPT.index("// ---------------------------------------------------------------- 실행에 연결 (SSE)")
-    comments = [ln.split("//", 1)[1] for ln in SCRIPT[start:end].splitlines() if "//" in ln and "://" not in ln]
-    css = STYLE[STYLE.index("/* ---- 3c."):STYLE.index("/* ---- 4. 지난 실행")]
-    comments += re.findall(r"/\*(.*?)\*/", css, re.S)
-    comments += re.findall(r"<!--(.*?)-->", PAGE[PAGE.index('id="remed-act"'):PAGE.index("</section>", PAGE.index('id="cdblock"'))], re.S)
+def test_page_comments_read_hand_written() -> None:
+    comments = [ln.split("//", 1)[1] for ln in _component().splitlines() if "//" in ln and "://" not in ln]
+    comments += re.findall(r"/\*(.*?)\*/", STYLE[STYLE.index("/* ---- CodeDiff"):], re.S)
     assert comments
     for c in comments:
         assert not re.search(r"[—→]|\bv\d+\.\d|\d{4}-\d{2}-\d{2}|\*\*", c), c

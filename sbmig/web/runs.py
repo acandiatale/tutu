@@ -628,7 +628,7 @@ def _recorded_upload(rd: Path, records: _RunRecords | None = None) -> str | None
 
 
 # 프로젝트명 규칙. 영문, 숫자, _, -만 받는다. 실행 id 앞부분이 되므로 셸에서 치기 쉬워야 한다.
-# 화면(index.html의 PROJECT_RE)도 같은 식을 쓴다
+# 화면(agent.html의 PROJECT_RE)도 같은 식을 쓴다
 PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,29}$")
 PROJECT_REQUIRED = ("project name is required", "프로젝트명을 입력해 주세요.")
 PROJECT_INVALID = ("project name: letters, digits, _ and - only, at most 30 characters, starting with a letter or a digit",

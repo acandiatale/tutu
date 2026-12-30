@@ -1,7 +1,7 @@
 """The inline part of the report view (`MdView`) takes time linear in the length of a line (INTERFACES "v2.1z-br",
 visible effect 4) and draws the same nodes as before.
 
-The renderer is cut out of `index.html` the way `test_page_report_view.py` does and run by node. The expected nodes
+The renderer is cut out of `agent.html` the way `test_page_report_view.py` does and run by node. The expected nodes
 below were produced by the renderer of c1ebe82 (before this change) and are pinned: the rewrite was compared with that
 renderer node for node over every report sample of the repository and generated edge cases while it was written.
 The timing check runs one crafted line of about 195 KB made of the constructs that used to take quadratic time."""
@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")

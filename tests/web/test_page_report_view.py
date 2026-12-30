@@ -1,6 +1,6 @@
 """The rendered report view (INTERFACES "v2.1z-bg" point 1) and the names a person receives (point 2) on the page.
 
-The Markdown renderer `MdView` of `index.html` is cut out of the page and executed by node against a small fake DOM,
+The Markdown renderer `MdView` of `agent.html` is cut out of the page and executed by node against a small fake DOM,
 on real reports (the Korean migration guide, the English diagnostic layout, the remediation report) and on hostile
 text. Every attribute the renderer sets is recorded, so a test can say which attributes exist at all. Static checks
 cover the wiring (dialog, toggle, download names)."""
@@ -14,8 +14,10 @@ from pathlib import Path
 
 import pytest
 
+from .test_agent_page import PURE
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 STYLE = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
 NODE = shutil.which("node")
@@ -194,32 +196,68 @@ def test_renderer_builds_nodes_only():
 
 
 def test_dialog_and_toggle_in_the_page():
-    dlg = PAGE[PAGE.index('<dialog class="cdmodal rvmodal" id="rv-dialog"'):]
+    dlg = PAGE[PAGE.index('<dialog class="panel" id="panel"'):]
     dlg = dlg[:dlg.index("</dialog>")]
-    for marker in ('aria-labelledby="rv-title"', 'id="rv-view"', 'id="rv-raw"', 'id="rv-dl"', 'id="rv-close"',
-                   'data-mode="view"', 'data-mode="raw"'):
+    for marker in ('aria-labelledby="ptitle"', 'id="pbody"', 'id="pdl"', 'id="pclose"', 'data-how="view"', 'data-how="raw"',
+                   ">원문<", ">보기<"):
         assert marker in dlg, marker
-    prev = PAGE[PAGE.index('<details class="preview" id="preview" hidden>'):]
-    prev = prev[:prev.index("</details>")]
-    assert 'id="report-view"' in prev and '<pre class="report" id="report" hidden></pre>' in prev
-    assert 'id="report-big"' in prev and "크게 보기" in prev and ">원문<" in prev and ">보기<" in prev
     assert ".mdv .mdv-tw { margin: 10px 0; overflow-x: auto;" in STYLE
     assert ".mdv .mdv-pre { margin: 10px 0; padding: 10px 12px; overflow-x: auto;" in STYLE
-    assert "src.addEventListener('report', (e) => { if (mine()) setReportText(JSON.parse(e.data)); });" in SCRIPT
+    assert "on('report', (text) => { run.report = String(text || ''); paintSoon(run); });" in SCRIPT
     # the raw text goes in as text only
-    assert "$('report').textContent = text;" in SCRIPT and "$('rem-report').textContent = text;" in SCRIPT
-    assert "$('rv-raw').textContent = src.text;" in SCRIPT
+    assert "raw = el('pre', 'raw', text);" in SCRIPT and "if (text != null) e.textContent = String(text);" in SCRIPT
 
 
-def test_download_names_on_the_page():
-    assert "const MIG_DL = { 'report.md': 'migration-report.md', 'report.json': 'migration-report.json' };" in SCRIPT
-    assert "const REM_DL = { 'report.md': 'remediation-report.md', 'report.json': 'remediation-report.json' };" in SCRIPT
-    assert '<span>보고서 받기 <span class="sub">migration-report.md</span></span>' in PAGE
-    # the report button takes its name from MIG_DL, the ZIP button the status's zip_name (v2.1z-bt)
-    assert "set('dl-report', 'report.md', MIG_DL['report.md']); set('dl-zip', 'result.zip', zipName);" in SCRIPT
-    assert "if (has) { a.href = fileUrl(name, true); a.setAttribute('download', shown); }" in SCRIPT
-    assert "a.href = remUrl(runId, '/files/' + name + (REM_DL[name] ? '?download=1' : '')); a.setAttribute('download', shown);" \
-        in SCRIPT
-    # the remediation report is read in its own preview; its 「크게 보기」 opens the dialog (no separate 보고서 보기 button)
-    assert "$('rem-report-big').addEventListener('click', openRemReport);" in SCRIPT
-    assert "href: remUrl(runId, '/files/report.md?download=1'), dl: REM_DL['report.md']" in SCRIPT
+def _cut(name: str) -> str:
+    i = SCRIPT.index(f"function {name}(")
+    i = SCRIPT.rindex("\n", 0, i) + 1
+    return SCRIPT[i:SCRIPT.index("\n  }\n", i) + 5]
+
+
+def _node(tmp_path: Path, js: str):
+    f = tmp_path / "panel.js"
+    f.write_text(PURE + """
+const files = (x) => (x && Array.isArray(x.files) ? x.files : []);
+const runUrl = (run, tail) => `/api/runs/${run.id}/files/${tail}`, remUrl = (run, tail) => `/api/remediations/${run.id}/files/${tail}`;
+""" + _cut("reportOf") + js, encoding="utf-8")
+    p = subprocess.run([NODE, str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8", check=False)
+    assert p.returncode == 0, p.stderr
+    return json.loads(p.stdout)
+
+
+@needs_node
+def test_each_report_has_its_own_address_and_download_name(tmp_path):
+    out = _node(tmp_path, """
+const st = { state: 'finished', flow: 'full', files: ['report.md'] }, rem = { status: 'SUCCEEDED', files: ['report.md', 'report.json'] };
+const pick = ({ title, url, dl, files }) => [title, url, dl, files.length];
+process.stdout.write(JSON.stringify([reportOf({ id: 'R', st, rem }, 'mig'), reportOf({ id: 'R', st, rem }, 'rem'),
+  reportOf({ id: 'R', st: { ...st, flow: 'remediation' }, rem }, 'rem'), reportOf({ id: 'R', st: { ...st, flow: 'remediation' }, rem: null }, 'rem')].map(pick)));""")
+    rem = ["취약점 조치 보고서", "/api/remediations/R/files/report.md", "remediation-report.md", 2]
+    run = "/api/runs/R/files/report.md"
+    # a remediation-only run whose remediation wrote no report shows the run's own report
+    assert out == [["마이그레이션 보고서", run, "migration-report.md", 1], rem, rem, ["실행 보고서", run, "migration-report.md", 1]]
+    assert "$('pdl').href = rep.url + '?download=1'; $('pdl').setAttribute('download', rep.dl);" in SCRIPT
+
+
+@needs_node
+def test_a_late_report_is_dropped_and_a_failed_one_is_said(tmp_path):
+    out = _node(tmp_path, """
+const els = {}, calls = [], pan = { seq: 0, how: 'view' };
+const mk = () => ({ open: true, kids: [], setAttribute() {}, replaceChildren(...k) { this.kids = k; } });
+const $ = (id) => els[id] || (els[id] = mk());
+function setText(id, s) { $(id).text = s; }
+function el(tag, cls, text) { return { tag, text }; }
+function mdInto(view, text) { view.text = text; } function paintHow() {}
+function fetch(url) { return new Promise((done) => calls.push({ url, done })); }
+""" + "async " * ("async function showReport" not in _cut("showReport")) + _cut("showReport") + """
+const run = { id: 'R', st: { state: 'finished', flow: 'full', files: ['report.md'] }, rem: { status: 'SUCCEEDED', files: ['report.md'] }, report: '' };
+const body = () => $('pbody').kids.map((k) => k.text), ok = (t) => ({ ok: true, text: async () => t }), out = [];
+(async () => {
+  const a = showReport(run, 'mig'), b = showReport(run, 'rem');
+  calls[1].done(ok('REM')); await b; out.push(body());
+  calls[0].done(ok('MIG')); await a; out.push(body());
+  const c = showReport(run, 'mig'); calls[2].done({ ok: false }); await c; out.push(body());
+  const d = showReport({ ...run, report: 'HELD' }, 'mig'); await d; out.push(body(), calls.length);
+  process.stdout.write(JSON.stringify(out));
+})();""")
+    assert out == [["REM", "REM"], ["REM", "REM"], ["보고서를 불러오지 못했습니다. 잠시 뒤에 다시 시도해 주세요."], ["HELD", "HELD"], 3]

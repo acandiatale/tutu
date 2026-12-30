@@ -1861,7 +1861,7 @@ def live_result(st: dict[str, Any]) -> str:
     """끝난 실행이 어떻게 끝났는지를 단어 하나로 반환한다. 메인 화면이 실행 목록에 쓰는 구분과 같다.
     실시간 화면이 이 단어를 메인 화면과 같은 한국어로 바꾼다. 빈 문자열이면 아직 끝나지 않은 실행이다.
 
-    Mirrors `describe()` of index.html: stopped, refused, error, cut, ok, converted, incomplete, a `build_veto` flag,
+    Mirrors `describe()` of agent.html: stopped, refused, error, cut, ok, converted, incomplete, a `build_veto` flag,
     `remediation:<status>`, done, `exit <n>`."""
     if st.get("state") != "finished":
         return ""

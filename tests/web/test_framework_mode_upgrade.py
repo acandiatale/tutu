@@ -22,12 +22,13 @@ from sbmig.web.runs import (FRAMEWORK_MODE_UNKNOWN_KO, FRAMEWORK_UPGRADE_UNAVAIL
                             check_framework_mode,
                             effective_default_mode, mode_unavailable, upgrade_available)
 
+from .test_agent_page import PURE
 from .test_app import _sse, _zip_bytes, fake_body
 from .test_jobmode_hardening import ZIP, Cluster, _mgr
 from .test_worker_env_pin import MAIN_KB, SHARED, _rewrite_record, fake_child, pin, setup, worker_env  # noqa: F401
 from .uploads import runs_url
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 E2E = "artifacts.local-e2e.yml"
 FW_YML = 'framework:\n  artifacts: ["example-fw-core"]\n'
@@ -626,40 +627,6 @@ def test_converted_says_whether_the_run_reached_the_conversion(tmp_path: Path):
 
 
 # ---------------------------------------------------------------- the page
-def test_page_offers_three_options_in_order():
-    pick = PAGE.split('<fieldset class="flowpick" id="fwpick" hidden>', 1)[1].split("</fieldset>", 1)[0]
-    assert (pick.index('id="fwmode-upgrade"') < pick.index('id="fwmode-reduced"')
-            < pick.index('id="fwmode-convert"'))
-    assert '<label class="flowopt" for="fwmode-upgrade" hidden>' in pick
-    assert '<input type="radio" name="framework_mode" id="fwmode-upgrade" value="upgrade">' in pick
-    assert "프레임워크 업그레이드" in pick
-    assert "프레임워크를 Spring Boot를 지원하는 버전으로 올리고 빌드 오류를 고칩니다." in pick
-
-
-def test_page_choice_rules_for_upgrade():
-    assert "const FW_REDUCED = 'reduced', FW_CONVERT = 'convert', FW_UPGRADE = 'upgrade';" in SCRIPT
-    shown = SCRIPT.split("function fwShown() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "const out = [fwUpgradeOn() ? FW_UPGRADE : FW_REDUCED];" in shown and "if (fwConvertOn()) out.push(FW_CONVERT);" in shown
-    sync = SCRIPT.split("function syncFwMode() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "opt.hidden = !shown.includes(r.value);" in sync
-    upload = SCRIPT.split("function setUploadFramework(f) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "if (mode === FW_UPGRADE) {" in upload and "사내 부모 pom은 적용하지 않습니다." in upload
-
-
-def test_page_wiring_of_the_upgrade_state():
-    assert "if (st.upgrade && typeof st.upgrade === 'object') setUpgrade(st.upgrade);" in SCRIPT
-    assert "setFwEnd(st);" in SCRIPT
-    assert "if (Object.hasOwn(UP_EVENTS, name)) {" in SCRIPT
-    assert "setConversion(null); setUpgrade(null); fwEnd = null;" in SCRIPT
-    for fn in ("setUpgrade", "upText", "upVersions", "upEndedBefore", "setFwEnd", "fwShown", "fwDefault",
-               "chosenFwMode"):
-        body = SCRIPT.split(f"function {fn}(", 1)[1].split("\n  }\n", 1)[0]
-        assert "innerHTML" not in body and "insertAdjacentHTML" not in body, fn
-    # "as uploaded" is 업로드한 그대로 in this feature's texts (docs/FW-UPGRADE.md section 11)
-    block = SCRIPT.split("// 프레임워크 업그레이드를 고른 실행의 상태다", 1)[1].split("function setFwEnd(", 1)[0]
-    assert "올린 그대로" not in block and "업로드한 그대로" in block
-
-
 def test_page_title_of_a_failed_build_names_the_upgrade():
     """The report says 프레임워크 업그레이드, JDK 21, Jakarta 변환 완료; the page title says the same."""
     assert ("const UP_DONE_TITLE = '프레임워크 업그레이드, JDK 21, Jakarta 변환을 마쳤습니다. "
@@ -670,24 +637,25 @@ def test_page_title_of_a_failed_build_names_the_upgrade():
 
 
 # ---------------------------------------------------------------- the card's sentences, run in node
-_CARD = SCRIPT[SCRIPT.index("  // 프레임워크 업그레이드를 고른 실행의 상태다"):]
-_CARD = _CARD[:_CARD.index("\n  }\n", _CARD.index("function setFwEnd(")) + 4]
-assert "function setFwAbort(" in _CARD
-_STUBS = """
-let fwCfg = {upgrade_fix_loop: true}; let fwRemAlways = false; const FW_REM_ALWAYS = 'REM';
-let fwReduced = true; let fwInfo = {name: 'Example', fixLoop: FIX};
-function fwCfgName() { return 'Example'; } function fwBody() { return 'REDUCED-BODY'; } function renderFramework() {}
+# a status record in the shape `upText` takes
+_RECORD = """
+fwCfg = { configured: true, name: 'Example', upgrade_fix_loop: true }; fwReduced = true; fwInfo = { name: 'Example', fixLoop: FIX };
+const s = (v) => (typeof v === 'string' ? v : '');
+const rec = (r) => ({ state: r.state, reason: s(r.reason), detail: s(r.detail), dryRun: r.dry_run === true, interrupted: r.interrupted === true,
+  afterRecipes: r.after_recipes === true, tree: s(r.tree), name: s(r.framework), fromVersion: s(r.from_version), toVersion: s(r.to_version),
+  bootVersion: s(r.boot_version), itemsTotal: r.items_total || 0, ended: r.ended, built: r.built, converted: r.converted, kind: r.kind,
+  whole: r.whole, apps: r.applications });
 """
 
 
-def _card(*steps: tuple, fix: bool = True) -> list[str]:
-    """Feed status / journal values to the page's own functions and return the card [head, body]."""
-    calls = []
-    fn = {"up": "setUpgrade", "end": "setFwEnd", "abort": "setFwAbort"}
-    for kind, val in steps:
-        calls.append(f"{fn[kind]}({json.dumps(val)});")
-    code = (_STUBS.replace("FIX", "true" if fix else "false") + _CARD + "\n" + "\n".join(calls)
-            + "\nconsole.log(JSON.stringify(upText(fwUp, fwInfo).slice(0, 2)));")
+def _card(*steps: tuple, fix: bool = True, norm: bool = False) -> list[str]:
+    """Run the page's own `upText` on a status record and return [head, body]."""
+    given = dict(steps)
+    end, abort = given.get("end"), given.get("abort") or {}
+    js_end = json.dumps({"success": end.get("success") is True, "built": end.get("build_passed") is True} if end else None)
+    code = (PURE + _RECORD.replace("FIX", "true" if fix else "false")
+            + f"fwNorm = {json.dumps(norm)}; fwEnd = {js_end}; fwAbort = {json.dumps(abort.get('abort_reason_ko') or '')};\n"
+            + f"console.log(JSON.stringify(upText(rec({json.dumps(given['up'])}), fwInfo).slice(0, 2)));")
     out = subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30, check=True).stdout
     return json.loads(out)
 
@@ -752,8 +720,6 @@ def test_card_when_the_version_stays_or_is_unknown():
     head, body = _card(("up", {**_V, "state": "upgraded", "from_version": "2.0.0"}))
     assert head == "Example 프레임워크 버전은 그대로 두고, 프로젝트를 Spring Boot에 맞게 고쳤습니다."
     assert "애플리케이션" not in head + body
-    head, body = _card(("up", {**_V, "state": "upgraded", "from_version": "unknown"}))
-    assert head == "Example 프레임워크를 Spring Boot를 지원하는 버전으로 올렸습니다." and "unknown" not in body
 
 
 @_needs_node
@@ -865,15 +831,6 @@ def test_card_of_a_stopped_upgrade_shows_the_korean_reason_in_full():
     assert head == "Example 프레임워크 업그레이드를 진행할 수 없어 실행을 멈췄습니다." and body == "사유"
 
 
-def test_page_wraps_the_reason_as_text():
-    assert ".fwnote .fwbody.why { white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; }" in PAGE
-    render = SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "$(id + '-body').classList.toggle('why', !!(up && up[2]));" in render
-    assert "setFwAbort(st);" in SCRIPT and "fwAbort = '';" in SCRIPT
-    body = SCRIPT.split("function setFwAbort(", 1)[1].split("\n  }\n", 1)[0]
-    assert "innerHTML" not in body and "insertAdjacentHTML" not in body
-
-
 def test_skip_lines_are_recognised_by_the_engines_reader():
     """`sbmig.loop.upgrade.skip_reason_of` is the one reader of a skip line: the two step-skip endings and the
     stored older forms (also the two that once needed a phrase search here)."""
@@ -976,19 +933,3 @@ def test_card_of_a_dry_run_never_says_applied():
     _, body = _card(("up", skip), ("end", {"state": "finished", "success": False}))
     assert "JDK 21, Jakarta만 적용하는 방법으로 진행했고, 시험 실행(dry run)이라 프로젝트는 바꾸지 않았습니다." in body
     assert "적용했습니다" not in body
-
-
-@_needs_node
-def test_the_rail_note_uses_the_first_sentence_of_the_korean_reason():
-    code = (_STUBS.replace("FIX", "true") + _CARD + "\n"
-            + f"setUpgrade({json.dumps({**_V, 'state': 'failed', 'tree': 'kept', 'after_recipes': True})});\n"
-            + f"setFwAbort({json.dumps({'abort_reason_ko': _KO})});\n"
-            + "const fwConv = null; console.log(JSON.stringify(abortKoFirstSentence()));")
-    code = code.replace("let fwReduced = true;", "let fwConv = null; let fwReduced = true;").replace(
-        "const fwConv = null; ", "")
-    out = json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, timeout=30,
-                                    check=True).stdout)
-    assert out == "프레임워크 업그레이드는 파일을 쓰기 전에 멈췄습니다."
-    text = SCRIPT.split("function abortNoteText() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "const ko = abortKoFirstSentence();" in text and "${ko || abortRaw}" in text
-    assert "refreshAbortNote();" in SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]

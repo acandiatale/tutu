@@ -15,7 +15,7 @@ node / journal / log / report 이벤트 → 보고서와 결과 ZIP 내려받기
   `업그레이드 시작` → 네 단계와 진행 기록 → 업그레이드·취약점 조치별 보고서·결과 ZIP(업그레이드는 코드 변경도). 「추가 설정」의 진행 방식: 전체 진행(기본, 이관 후 조치) / 취약점 조치만([11](11-remediations.md)).
   화면은 이것과 관리자 페이지(`/admin`)뿐이다. 멈춘 조치의 재개는 API만 있다(`POST /api/remediations/<id>/resume`, [11](11-remediations.md)).
   설정 파일은 서버가 정한다: `sbmig serve --config <이름>`(여러 번) 또는 `SBMIG_WEB_CONFIGS=a.yml,b.yml`, 없으면 `config/artifacts.yml` →
-  `artifacts.local-e2e.yml` 중 있는 것(`GET /api/configs`의 `default`). 고급 설정(숨김, 그 값은 안 보냄)과 그 밖의 파일 목록은 화면에 없다(파일은 관리자 페이지).
+  `artifacts.local-e2e.yml` 중 있는 것(`GET /api/configs`의 `default`). 고급 설정과 그 밖의 파일 목록은 화면에 없다(파일은 관리자 페이지).
   시작은 파일과 맞는 이름이 있어야 눌린다. 실행 폴더 `<프로젝트명>-YYYYmmdd-HHMMSS-<hex 6>`(`ls /data/out | grep <프로젝트명>`; 예전 이름도 그대로),
   프로젝트 목록은 프로젝트명 먼저. 접수 거절(Ant, 풀기 한도를 넘은 ZIP 등)은 사유를
   문장으로. 목록은 최근 3일(`GET /api/runs?days=`; 대기·실행 중, 조치 대기, 열어 둔 실행 `keep`은 늘 보임; 「이전 실행 보기」로 전체,
@@ -128,7 +128,7 @@ digest와 sbmig 버전을 다시 적는다)을 쓰고, 틀 `deploy/k8s/81-web-jo
 `creating`을 적어 응답이 끊겨도 같은 이름의 Job을 이어받는다) → 파드의 `python -m sbmig.web.worker`가 zip은 request.json
 과, 설정 digest·버전은 state.json의 값(없는 옛 파일이면 request.json)과 대조하고(다르면 exit 3, 저널 `worker_refused`) `sbmig run --out /data/out
 --run-id <run id>`로 같은 실행 폴더에 저널·로그·보고서·`result.zip`을 쓰고, 비밀값을 지우고(`sbmig/web/redact.py`) `job-status.json
-{exit_code, run_id, attempt}`를 쓴다 → 웹은 그 폴더를 tail해 SSE로 보낸다(`graph_node_end` → 화면 `node`, 레일 앞 '파드' 단계: 결과 파일이 있으면
+{exit_code, run_id, attempt}`를 쓴다 → 웹은 그 폴더를 tail해 SSE로 보낸다(`graph_node_end` → 화면 `node`, 맨 앞 '실행 환경 준비' 단계: 결과 파일이 있으면
 종료 코드 3이어도 `completed`, 결과 없이 죽었거나 Worker가 거부했을 때만 `failed`) → Main은 지금 attempt의 상태 파일만 받는다(없으면 `verified:
 false`). 멈춤 = 웹이 `<run dir>/stop.request`를 쓰고 엔진이 노드 사이에서 멈춘다(종료 3); `SBMIG_JOB_STOP_GRACE_S`
 뒤에도 돌면 자기 라벨의 Job만 지우고 사라질 때까지 기다린다. 파드가 시작 전(Creating / Pending)이면 바로 지운다(못 뜨는 이유: [10](10-open-items-and-history.md)).

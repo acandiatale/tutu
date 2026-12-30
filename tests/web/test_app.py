@@ -26,8 +26,6 @@ from sbmig.web.runs import RUN_ID_RE, _jsonable, _new_lines
 from datetime import datetime, timezone
 from .uploads import runs_url
 
-CLASSIC = Path(__file__).resolve().parent / "pages" / "classic.html"        # the page before this one, not served
-
 
 def _now_iso() -> str:
     """Journal timestamps like Workspace.journal (the web stream sorts each tick by them, round 9)."""
@@ -103,16 +101,9 @@ def _manager(client: TestClient) -> RunManager:
 def test_page_static_configs_and_empty_runs(client):
     r = client.get("/")
     assert r.status_code == 200 and "EventSource" in r.text
-    # the page before this one is not served any more; its file is the reference copy of the tests
     assert client.get("/classic").status_code == 404 and client.get("/static/index.html").status_code == 404
-    old = CLASSIC.read_text(encoding="utf-8")
-    # 2026-11-05 redesign: the drop zone is the page, the stage rail replaces the graph strip, two download buttons
-    for marker in ('id="drop"', 'id="zip"', 'id="rail"', 'id="dl-report"', 'id="dl-zip"', 'id="start"', 'id="stop"',
-                   'id="log"', 'id="timeline"', 'id="adv"'):
-        assert marker in old, marker
     # offline company network: no CDN script, no web font, no stylesheet from elsewhere (the favicon is a data: URI)
-    for text in (r.text, old):
-        assert 'src="http' not in text and 'href="http' not in text and "@import" not in text and "fonts.g" not in text
+    assert 'src="http' not in r.text and 'href="http' not in r.text and "@import" not in r.text and "fonts.g" not in r.text
     assert client.get("/static/agent.html").status_code == 200
     d = client.get("/api/configs").json()
     assert d["configs"] == ["artifacts.local-e2e.yml"]          # default.yml hidden
@@ -319,7 +310,6 @@ def test_jsonable_and_new_lines(tmp_path):
 def test_shutdown_ends_open_streams_and_stops_running_runs(tmp_path, repo, monkeypatch):
     """Server shutdown (lifespan): the open event stream of a running run ends with `end` (reason server shutdown)
     instead of holding the uvicorn connection open, the run is asked to stop, live Maven children are killed."""
-    import sbmig.web.runs as runs_mod
     started = threading.Event()
 
     def slow_body(self, run):
@@ -471,19 +461,21 @@ def test_a_run_gets_the_normal_kb_and_records_no_switches(client, tmp_path):
 
 
 def test_page_has_no_v21i_switches(client):
-    html = CLASSIC.read_text(encoding="utf-8")
+    html = client.get("/").text
     assert 'id="fixedits"' not in html and 'id="nokb"' not in html and "fix_mode" not in html
     assert "no_kb" not in html and "KB off" not in html and 'id="start"' in html and 'id="stop"' in html
 
 
-def test_page_pod_step_states(client):
+def test_page_pod_step_states(client, tmp_path):
     """2026-11-10 (an ADF run rejected at analyze showed the pod step as failed): the pod step closes on `completed` (the
-    verified job-status.json) as done; `failed` / `missing` still mark it failed; an engine abort reason stays on the rail note."""
-    html = CLASSIC.read_text(encoding="utf-8")
-    assert "s === 'completed'" in html
-    # v2.1z-aj: the sentence for project owners no longer says 파드 (only the stage label does)
-    assert "s === 'failed' || s === 'missing'" in html and "실행 환경을 준비하지 못했습니다: " in html
-    assert "abortNote" in html and "abortNote = ''" in html                         # sticky abort reason, reset with the rail
+    verified job-status.json) as done; `failed` / `missing` still mark it failed, after a stop request stopped."""
+    from .test_agent_page import NODE, _run
+    if NODE is None:
+        pytest.skip("node is not installed")
+    out = _run(tmp_path, """return data.map(([state, asked]) => { const r = newRail('full'); r.stopAsked = asked;
+      railNode(r, { node: 'job', update: { state } }); return r.steps.find((s) => s.node === 'job').state; });""",
+               [["completed", False], ["failed", False], ["missing", False], ["missing", True], ["stopped-before-start", True]])
+    assert out == ["done", "failed", "failed", "stopped", "stopped"]
 
 
 # ---------------------------------------------------------------- 2026-11-05: the server decides the config files

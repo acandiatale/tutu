@@ -4,7 +4,7 @@
 # 고친 뒤에는 두 이미지를 빌드 · push 하고 웹 파드를 재시작한다. CHANGE_ME 가 남은 값(주석 줄은 빼고)이 있으면 웹 파드가 뜨지 않는다
 # (MIGRATION_TEMPLATE_INVALID). 이미지 없이 틀만 바꾸는 클러스터는 ConfigMap 으로 마운트하고 SBMIG_JOB_TEMPLATE 으로 가리킨다(40-deployment.yaml).
 #   SBMIG_SOURCE_ZIP=/data/out/<run id>/source.zip, SBMIG_OUT=/data/out, SBMIG_RUN_ID, SBMIG_CONFIG(/app/config/<yml> …),
-#   SBMIG_STOP_AFTER / SBMIG_LLM_PROVIDER(고급 설정일 때만) — 그 밖의 값은 이 파일 그대로.
+#   SBMIG_STOP_AFTER / SBMIG_LLM_PROVIDER(요청에 값이 있을 때만, 화면은 보내지 않는다) — 그 밖의 값은 이 파일 그대로.
 # 이 파드는 빌드 이미지로 뜬다. 웹 파드(40-deployment.yaml)의 웹 이미지와 같은 체크아웃에서 같은 때에 만든 것이라야 한다(회사 artifacts.yml 이 둘 다에 구워져 있다). 같은 ConfigMap / Secret, 같은 PVC 를 같은 경로(/data)에 마운트해야 한다. 두 파드가 동시에
 # 마운트하므로 PVC 는 ReadWriteMany 여야 한다(회사: nfs-csi, 10-storage.yaml; RWO 만 되면 hostname nodeSelector 로 웹 파드와 같은 노드에).
 # v2.1z-ac (2026-11-09, 배포팀 명세): Worker 는 `python -m sbmig.web.worker` — control/request.json 의 digest(zip·설정·sbmig 버전)를 대조한 뒤 sbmig run 을

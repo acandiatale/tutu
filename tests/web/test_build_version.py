@@ -17,7 +17,7 @@ from sbmig.web import contract, worker
 from sbmig.web.app import create_app
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 NODE = shutil.which("node")
 ENV = contract.IMAGE_VERSION_ENV
@@ -137,18 +137,15 @@ def test_a_part_that_fails_is_empty(monkeypatch):
 
 # ---------------------------------------------------------------- the page
 
-def _build_js() -> str:
-    start = SCRIPT.index("  function buildText(b) {")
-    return SCRIPT[start:SCRIPT.index("  async function loadConfigs() {", start)]
+def _build_text() -> str:
+    i = SCRIPT.index("  function buildText(b) {")
+    return SCRIPT[i:SCRIPT.index("\n  }\n", i) + 4]
 
 
 def test_the_line_is_filled_with_text_content_only():
-    assert PAGE.count('id="buildline"') == 1
-    assert re.search(r'<p class="muted small" id="buildline"[^>]* hidden></p>\s*</main>', PAGE)
-    js = _build_js()
-    assert "el.textContent = buildText(b)" in js and "innerHTML" not in js and "insertAdjacentHTML" not in js
-    assert "new Date" not in js
-    assert "showBuild(d.build);" in SCRIPT
+    assert PAGE.count('id="build"') == 1 and '<small id="build"></small>' in PAGE
+    assert "setText('build', buildText(d.build));" in SCRIPT
+    assert "innerHTML" not in _build_text() and "new Date" not in _build_text()
 
 
 @pytest.mark.skipif(NODE is None, reason="node is not installed")
@@ -163,12 +160,10 @@ def test_what_the_line_says():
         ({"image_version": 7}, ""),
         (None, ""),
     ]
-    js = ("const el = { textContent: '', hidden: true }; const $ = () => el;\n" + _build_js()
-          + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}"
-            ".map((b) => { showBuild(b); return [el.textContent, el.hidden]; })));")
+    js = _build_text() + f"\nconsole.log(JSON.stringify({json.dumps([c for c, _ in cases])}.map(buildText)));"
     p = subprocess.run([NODE, "-e", js], capture_output=True, text=True, timeout=60, encoding="utf-8")
     assert p.returncode == 0, p.stderr
-    assert json.loads(p.stdout) == [[want, not want] for _, want in cases]
+    assert json.loads(p.stdout) == [want for _, want in cases]
 
 
 # ---------------------------------------------------------------- the build pod

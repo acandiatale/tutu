@@ -18253,4 +18253,9 @@ and the log view. The routes behind them are unchanged: a waiting remediation is
 `POST /api/remediations/{id}/resume`, and the two files are still served under the run's files. The main page keeps
 its sentence that tells the requester to ask the operator.
 
+**Tests.** The old page's file is not in the repository. The tests of the logic the main page shares with it read
+`agent.html`; the tests of what only the old page had (its upload card and question, its preview boxes, the resume form,
+the line under the steps, the log view) went with it. Of the main page, the default choice of a way, the stop button
+and the person line are drawn but no test reads them as directly as the old page's tests did.
+
 **Unchanged.** The main page, the admin page, sign-on, every API route.

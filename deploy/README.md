@@ -470,7 +470,7 @@ env 가 아닌 것: `artifacts.yml`(이미지에 구운 파일), `settings.xml`(
 담당자 브라우저 ──zip 업로드──▶ 웹 파드 (sbmig serve --mode k8s-job)
                                   │ 1 /data/out/<run id>/source.zip 에 보관, 저널 첫 줄
                                   │ 2 Job 생성 (k8s/81-web-job.template.yaml + 실행별 env: SBMIG_SOURCE_ZIP, SBMIG_OUT, SBMIG_RUN_ID, SBMIG_CONFIG, SBMIG_FLOW)
-                                  │ 3 Job/파드 상태 감시 → 화면 레일의 '파드' 단계 (생성 중 → 준비됨 → 결과 파일을 받으면 체크)
+                                  │ 3 Job/파드 상태 감시 → 화면의 '실행 환경 준비' 단계 (파드가 뜨거나 결과 파일을 받으면 완료)
                                   ▼
                             빌드 Job 파드 (빌드 이미지, run-job.sh → sbmig run --out /data/out --run-id <run id>)
                                   │ 4 같은 실행 폴더에 journal.jsonl / sbmig.log / report.md / result.zip 을 쓴다
@@ -653,7 +653,7 @@ pom인 최소 pom을 같은 위치에 쓰고 같은 명령을 다시 실행한�
 
 | 바뀐 것 | 보이는 것 | 할 일 |
 |---|---|---|
-| 자리는 그 Job 이 **끝난 것을 확인한 뒤** 다음 업로드로 넘어간다 | 결과가 나온 뒤에도 파드가 남으면 화면 레일에 "파드가 끝나기를 기다립니다", 1분마다 로그 경고. `SBMIG_JOB_EXIT_GRACE_S`(120 초) 뒤 웹 파드가 그 Job 을 지우고(저널 `job_deleted`) 사라질 때까지 기다린다 | 대개 없음. 오래 가면 `kubectl -n agent describe job sbmig-<run id>` |
+| 자리는 그 Job 이 **끝난 것을 확인한 뒤** 다음 업로드로 넘어간다 | 결과가 나온 뒤에도 파드가 남으면 화면에 "작업이 정리되기를 기다립니다.", 1분마다 로그 경고. `SBMIG_JOB_EXIT_GRACE_S`(120 초) 뒤 웹 파드가 그 Job 을 지우고(저널 `job_deleted`) 사라질 때까지 기다린다 | 대개 없음. 오래 가면 `kubectl -n agent describe job sbmig-<run id>` |
 | 쿠버네티스 API 장애는 실행을 **실패로 끝내지 않고** 자리를 붙잡는다 | `SBMIG_JOB_API_GRACE_S`(300 초, 이제 알림만) 넘게 답이 없으면 로그 ERROR 한 줄, 저널 `job_api_unavailable`, 화면 안내(그 뒤 10분마다 로그). 자리가 다 찼으면 다음 업로드는 `queued`. 다시 답하면 저널 `job_api_back`, 줄이 저절로 풀린다 | 웹 파드의 API 접근(kubeconfig Secret 의 토큰·인증서, 서비스 계정, 네트워크)을 고친다. 자격 증명을 바꿨으면 웹 파드를 재시작해 다시 읽게 한다 — 고치기 전의 재시작은 소용없다(시작 검증이 API 를 불러 웹 파드가 뜨지 않는다) |
 | 우리 라벨(`sbmig-owner` + `sbmig-run-id`)이 없는 같은 이름의 Job 은 **이어받지도 지우지도 않는다** | Job 을 만들 때나 웹 파드 재시작 뒤에 만나면 그 실행이 오류로 끝난다(이유에 그 Job 이 이 요청의 것이 아니라는 말). 멈춤 때는 지우지 않고 저널에 `job_delete_refused` | `kubectl -n agent get job sbmig-<run id> --show-labels` 로 누가 만든 Job 인지 보고, 지워도 되면 `kubectl -n agent delete job sbmig-<run id>` 뒤 다시 올린다 |
 | 결과 파일은 **실행이 끝난 뒤에** | 실행 중 파일 목록에는 `sbmig.log` / `journal.jsonl` 만, 그 밖의 파일(`report.md` …)을 주소로 직접 받으면 HTTP 409 | 끝날 때까지 기다린다 |
@@ -678,7 +678,7 @@ pom인 최소 pom을 같은 위치에 쓰고 같은 명령을 다시 실행한�
 같다(40 · 81 의 `resources`). 넷이 같이 돌려면 CPU 8 / 메모리 32Gi 의 여유가
 있어야 한다. Job 모드의 웹 파드는 빌드를 하지 않으므로(화면, Job 만들기, 로그 읽기) vCPU 를 아껴야 하면 웹 파드를
 줄이는 것이 가장 싸다(예: CPU 500m / 메모리 1Gi). 빌드 파드의 메모리는 Maven 힙(`openrewrite.jvm_args` `-Xmx4g`)보다 2 GiB 이상 커야 한다.
-CPU 2 로 이관 한 건이 얼마나 걸리는지는 재지 않았다 — 보고서 머리 표의 소요 시간으로 PC 실행과 비교한다. 모자라면 그 파드는 `Pending` 으로 서 있고 화면의 '파드' 단계가 넘어가지 않는다(`kubectl -n agent describe pod <파드 이름>` 의 Events).
+CPU 2 로 이관 한 건이 얼마나 걸리는지는 재지 않았다 — 보고서 머리 표의 소요 시간으로 PC 실행과 비교한다. 모자라면 그 파드는 `Pending` 으로 서 있고 화면의 '실행 환경 준비' 단계가 넘어가지 않는다(`kubectl -n agent describe pod <파드 이름>` 의 Events).
 namespace 에 ResourceQuota 가 있으면 파드가 만들어지지 않을 수 있다(`kubectl -n agent describe job sbmig-<run id>` 의 Events). 데이터 볼륨의 `/data/.m2` 에는
 저장소가 셋 생기므로 용량을 본다: `kubectl -n agent exec deploy/sbmig -- du -sh /data/.m2`. KB 가 있는 NFS 는 마운트 옵션에
 `nocto` 가 없어야 한다(기본값이면 된다: 잠금을 잡은 뒤 연 파일이 앞 파드가 쓴 내용을 보여 준다는 보장). 하드 링크가 안 되는 저장소면 스크립트 파일은 "없을 때만 만들기"(배타적 생성)로 쓴다.
@@ -696,8 +696,8 @@ namespace 에 ResourceQuota 가 있으면 파드가 만들어지지 않을 수 �
 업로드는 도는 수가 한도 아래로 내려온 뒤에 시작한다.
 
 **파드가 `ContainerCreating` 에서 넘어가지 않으면.** sbmig 가 아니라 쿠버네티스 쪽에서 파드를 띄우지 못하고 있는 것이다(볼륨 붙이기 / 마운트,
-이미지 받기, 파드 네트워크). 화면의 '파드' 단계가 넘어가지 않고, `SBMIG_JOB_PENDING_NOTICE_S`(기본 300 초)가 지나면 웹 파드가 이유를 찾아 그 단계 아래에
-"빌드 파드가 아직 시작되지 못했습니다(N분째)." 와 이유 한 문장, 쿠버네티스 원문 한 줄을 보여 준다(로그 WARNING `… has not started for Ns: <Reason>: <message>`,
+이미지 받기, 파드 네트워크). 화면의 '실행 환경 준비' 단계가 넘어가지 않고, `SBMIG_JOB_PENDING_NOTICE_S`(기본 300 초)가 지나면 "실행이 아직 시작되지 못했습니다. …"
+한 줄이 나온다. 이유는 화면에 없고 웹 파드가 찾아 남긴 기록에 있다(로그 WARNING `… has not started for Ns: <Reason>: <message>`,
 저널 `job_pod_pending`). 원문은 `kubectl -n agent describe pod <파드 이름>` 의 Events 에 있는 것과 같다:
 
 | Events 에 보이는 줄 | 뜻 | 할 일 |
@@ -759,12 +759,12 @@ namespace 에 ResourceQuota 가 있으면 파드가 만들어지지 않을 수 �
 7. ConfigMap `sbmig-env` 의 `SBMIG_WEB_MODE: "k8s-job"` 과 `SBMIG_K8S_NAMESPACE: "agent"` 는 **켜진 채로 나간다**(2026-11-10). 그 전의 파일로 올린
    클러스터는 두 줄을 넣고 `kubectl apply -f deploy/k8s/20-configmap.yaml`, Deployment 를 고쳤으면 `kubectl apply -f deploy/k8s/40-deployment.yaml`
    (`unchanged` 로 나오면 `kubectl -n agent rollout restart deploy/sbmig`).
-8. 확인: 시작 로그 `sbmig web UI ready (… mode k8s-job — job template …)`, 업로드 뒤 `kubectl -n agent get jobs -l app=sbmig,kind=run`, 화면 레일의 '파드' 단계,
+8. 확인: 시작 로그 `sbmig web UI ready (… mode k8s-job — job template …)`, 업로드 뒤 `kubectl -n agent get jobs -l app=sbmig,kind=run`, 화면의 '실행 환경 준비' 단계,
    실행 폴더에 파드가 쓴 `sbmig.log` / `job-status.json`.
 
 **빌드 파드는 언제 사라지나.** 동시에 도는 빌드 파드는 `SBMIG_JOB_MAX_PARALLEL` 개까지다(넘는 업로드는 줄을 선다). 이관이 끝나면 파드의 프로세스가 끝날 뿐 아무도 삭제 명령을 내리지
 않는다: 파드는 `Completed`(거절·중단처럼 종료 코드 3 이면 `Error`)로 **꺼진 채** 목록에 남고 CPU·메모리는 그때 반납된다. `Error` 여도 결과 파일을 남겼으면
-화면의 '파드' 단계는 체크다(파드는 제 일을 했다. '파드' 가 X 인 것은 파드가 결과 없이 죽었거나 Worker 가 요청을 거부한 때뿐이다). 그 기록(Job 과 파드, 파드 로그)은
+화면의 '실행 환경 준비' 단계는 완료다(파드는 제 일을 했다. 이 단계가 실패인 것은 파드가 결과 없이 죽었거나 Worker 가 요청을 거부한 때뿐이다). 그 기록(Job 과 파드, 파드 로그)은
 81 틀의 `ttlSecondsAfterFinished`(3600 = 1 시간) 뒤 쿠버네티스가 지운다 — 하루 수십 건이 돌아도 목록에는 지난 한 시간에 끝난 것만 보인다. 결과와 `sbmig.log` 는
 볼륨(`/data/out/<run id>/`)에 남는다. 웹 파드가 Job 을 지우는 것은 예외 셋뿐이고 자기 라벨 둘이 붙은 Job 만 지운다: 중단을 눌렀는데 `SBMIG_JOB_STOP_GRACE_S`
 (2700초) 뒤에도 돌 때, 결과 파일을 쓰고도 파드가 `SBMIG_JOB_EXIT_GRACE_S`(120초) 넘게 남을 때, 웹 쪽 오류로 실행이 끝났는데 Job 이 남았을 때. 4 시간을 넘긴
@@ -1065,10 +1065,9 @@ preflight / ADF / 내부 오류)이면 3. `SBMIG_FAIL_JOB_ON_BUILD_FAIL=1` 이�
     `off`가 아니면 다른 곳에서 못 찾은 프로젝트마다 분석 단계에서 `mvn dependency:tree`가 한 번 더 돈다.
   * `framework.recipe_sets`: 돌릴 레시피 세트(기본 `[jdk21, jakarta]`). 기본 jakarta 세트는 서블릿 API를 서블릿 5.0 기준으로 올린다.
     Tomcat 10.1 이상에 올릴 프로젝트면 `servlet_jakarta_10`을 더한다. 회사가 정할 값이다.
-* 확인: 프레임워크를 쓰는 작은 프로젝트를 올리면 Job 파드 로그의 결과 줄에 `scope=jdk-jakarta`와 `llm=0`이 붙고(`llm=`에는 이어 돈 조치의 수정 루프 호출도 들어간다), 화면의 실행 카드와 결과 카드에
-  프레임워크 이름이 든 안내 상자가 나오며 재구성·구조 검토 단계가 `하지 않음`으로 보인다. 올리기 카드에는 고른 처리 방법의 안내가,
-  고르지 않았으면 서버 기본값의 안내가 「<이름> 프레임워크를 쓰는 프로젝트는 …」으로 보인다(`framework.scope: jdk-jakarta`일 때). `remediation.after_migration`이 켜져 있고 `remediation.after_failed_build`가
-  `framework`면(수정 루프 설정과 상관없다) 안내에 「취약점 조치는 빌드 결과와 관계없이 이어서 합니다.」가 붙는다. 빌드가 실패한 뒤 버전을 바꾼 조치는 「조치함 · 빌드 미확인」,
+* 확인: 프레임워크를 쓰는 작은 프로젝트를 올리면 Job 파드 로그의 결과 줄에 `scope=jdk-jakarta`와 `llm=0`이 붙고(`llm=`에는 이어 돈 조치의 수정 루프 호출도 들어간다), 화면의 실행 카드에는
+  실제로 진행한 방법이 회색 한 줄로 나오며(고른 방법 그대로면 없다) 재구성·구조 검토 단계가 `하지 않음`으로 보인다. ZIP을 고르면 프레임워크 프로젝트인지 미리 보고
+  「이 프로젝트는 <이름> 프로젝트입니다. 마이그레이션 방향을 골라 주세요.」를 보인다(Spring Boot 최신화를 고른 채일 때). 빌드가 실패한 뒤 버전을 바꾼 조치는 「조치함 · 빌드 미확인」,
   결과 ZIP에 「빌드 미확인」 표시(새 빌드 오류를 만든 수정본이면 「빌드 실패본」)로 보인다.
   이름이 틀리면 위 `framework.name`을 적는다. 붙지 않으면 저널의 `framework_check` 줄이 확인하지 못한 곳(`unchecked`)을 알려 준다.
 * 취약점 조치에서는 프레임워크와 그것이 가져오는 라이브러리가 사내 그룹 `framework`(`remediation.inhouse_groups` 기본값에 들어 있음) 몫이 되어

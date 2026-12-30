@@ -25,7 +25,7 @@
 
 ## 2. 누가 고르나
 
-- 화면: 프레임워크가 설정되고 업그레이드나 전환을 쓸 수 있으면 프로젝트명 아래에 「<이름> 프레임워크 프로젝트인가요?」(예 / 아니요, 처음엔 고르지 않음)가 보이고, 예일 때만 그 아래 처리 방법이 나온다. 선택지는 「프레임워크 업그레이드」(쓸 수 없으면 「JDK 21, Jakarta만 적용」)와 「사내 규정으로 전환」(쓸 수 있을 때)이고, 서버 기본값이 그중에 없으면 더한다. 미리 고른 값은 늘 서버 기본값이다. 아니요나 답이 없으면 값을 보내지 않고 안내 상자는 「…를 쓰는 프로젝트는」으로 쓴다. 취약점 해결 흐름이면 숨는다. `GET /api/configs` 의 `framework` 에서 `upgrade_available`, `upgrade_fix_loop`, `mode`(실제로 쓰일 기본값, `sbmig/web/runs.py` 의 `effective_default_mode`)를 읽는다.
+- 화면: 업그레이드 방식 카드 셋. 「Spring Boot 최신화」(처음 선택)는 값을 보내지 않으므로 프레임워크 프로젝트면 서버 기본값으로 돈다. 「<이름> 유지 · 업그레이드」는 `upgrade`, 「<이름> to Springboot」는 `convert` 를 보낸다. 서버가 쓸 수 없는 방법의 카드는 꺼져 있고, 「추가 설정」의 진행 방식이 취약점 조치만이면 셋 모두 꺼진다. ZIP을 고르면 프레임워크 프로젝트인지 미리 보고 한 줄로 알린다(선택을 바꾸지는 않는다). `GET /api/configs` 의 `framework` 에서 `upgrade_available`, `convert_available`, `mode`(실제로 쓰일 기본값, `sbmig/web/runs.py` 의 `effective_default_mode`)를 읽는다.
 - CLI: `sbmig run <프로젝트> --framework-mode upgrade`.
 - 서버 기본값: `framework.mode`(기본 `upgrade`). 고르지 않았는데 업그레이드를 쓸 수 없으면 `reduced` 로 실행하고 저널 `framework_mode` 에 `fallback` 을 적는다. 화면에서 쓸 수 없는 `upgrade` 를 보내면 업로드에서 400 으로 거절한다. CLI 로 골랐는데 쓸 수 없으면 `aborted:upgrade-unavailable` 로 멈춘다.
 

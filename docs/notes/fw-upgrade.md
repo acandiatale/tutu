@@ -149,7 +149,7 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   user after the demo: "선택 안하고 그냥 접수하면 default 동작으로는 프레임워크 업그레이드로 돌면 되고", with a
   예 / 아니오 question under the project name and the picker only after 예. `framework.mode` defaults to
   `upgrade`; the fallback to `reduced` on a server without the upgrade way is untouched. On the page
-  (`sbmig/web/static/index.html`: `#fwask`, `#fwpick`) 아니요 or no answer sends NO `framework_mode`: the
+  of that time (its three cards replaced the question: web-ui.md, "The page is a workspace") 아니요 or no answer sent NO `framework_mode`: the
   answer is a gate for the picker, not a statement the server acts on (the server finds the framework by
   itself). Contract `docs/INTERFACES.md` "v2.1z-dj". Rules that are easy to break: answering 예 alone must
   give the server's default way (the picker always holds that way and pre-selects it); until 예 the notice

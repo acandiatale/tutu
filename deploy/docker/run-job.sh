@@ -16,7 +16,7 @@
 #   SBMIG_SOURCE_ZIP=/data/out/<run id>/source.zip   웹이 둔 업로드 zip (git / URL 대신)
 #   SBMIG_OUT=/data/out  SBMIG_RUN_ID=<run id>       sbmig run --out/--run-id → 실행 폴더 = 웹이 만든 그 폴더(저널·로그·보고서·result.zip 이 거기 쌓인다)
 #   SBMIG_KB_DIR=/data/kb-v2                         파일 KB (git 없이); 없으면 설정 파일의 kb.dir
-#   SBMIG_STOP_AFTER / SBMIG_LLM_PROVIDER             화면의 고급 설정 값
+#   SBMIG_STOP_AFTER / SBMIG_LLM_PROVIDER             요청에 값이 있을 때만(화면은 보내지 않는다)
 #   결과 push 없음 — 모든 산출물이 이미 볼륨에 있다. 끝나면 <run dir>/job-status.json {exit_code, finished_at} 을 쓴다(웹의 보조 신호).
 set -uo pipefail
 WS="${SBMIG_WORKSPACE:-/workspace}"

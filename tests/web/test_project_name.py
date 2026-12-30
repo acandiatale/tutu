@@ -38,7 +38,7 @@ from sbmig.web.runs import PROJECT_RE, RUN_ID_RE, check_project, resume_job_name
 from .test_jobmode_hardening import ZIP, Cluster, _mgr, _wait
 from .uploads import PROJECT, runs_url
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 ADMIN_PAGE = (Path(sbmig.web.__file__).parent / "static" / "admin.html").read_text(encoding="utf-8")
 DNS1123 = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
@@ -392,36 +392,21 @@ def test_admin_filter_matches_the_project_field():
 
 # ---------------------------------------------------------------- the page
 def _input_tag() -> str:
-    m = re.search(r'<input[^>]*id="project"[^>]*>', PAGE)
+    m = re.search(r'<input[^>]*id="name"[^>]*>', PAGE)
     assert m, "no project input"
     return m.group(0)
 
 
 def test_page_field_label_and_attributes():
     tag = _input_tag()
-    assert re.search(r'<label[^>]*for="project"[^>]*>[^<]*프로젝트명', PAGE)
-    for attr in ('required', 'maxlength="30"', 'autocomplete="off"', 'autocapitalize="off"', 'spellcheck="false"',
-                 'pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,29}"', 'aria-describedby="project-hint"'):
+    assert re.search(r'<label[^>]*for="name"[^>]*>[^<]*프로젝트명', PAGE)
+    for attr in ('maxlength="30"', 'autocomplete="off"', 'autocapitalize="off"', 'spellcheck="false"', 'placeholder="레포지토리 이름"',
+                 'aria-describedby="fname err hint help"'):
         assert attr in tag, attr
     assert "value=" not in tag                                 # empty at first
-    assert 'id="project-hint"' in PAGE and "영문, 숫자, _, - 만" in PAGE and "공백 없이 30자까지" in PAGE
+    assert 'id="help"' in PAGE and "프로젝트명과 파일은 모두 필수" in PAGE
     # before the file is chosen
-    assert PAGE.index('id="project"') < PAGE.index('id="drop"')
-
-
-def test_page_hint_asks_for_the_repository_name_with_its_chain_code():
-    """The user (2026-11-20): the hint under the field must be easy to see and read
-    "6자리 체인코드가 포함된 레포지토리 이름으로 작성해 주세요."; the character rule stays as a quieter second line."""
-    hint = PAGE[PAGE.index('<div class="phint" id="project-hint">'):]
-    hint = hint[:hint.index("</div>")]
-    assert '<p class="pmain">6자리 체인코드가 포함된 레포지토리 이름으로 작성해 주세요.</p>' in hint
-    assert '<p class="prule">영문, 숫자, _, - 만 쓸 수 있고 공백 없이 30자까지입니다.</p>' in hint
-    tag = _input_tag()
-    assert 'placeholder="레포지토리 이름"' in tag and "order-admin" not in tag      # no example without a chain code
-    style = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
-    main = style.split(".projfield .phint .pmain {", 1)[1].split("}", 1)[0]
-    assert "color: var(--ink)" in main and "font-weight: 600" in main and "--bad" not in main and "--faint" not in main
-    assert "--bad" not in style.split(".projfield .phint {", 1)[1].split("}", 1)[0]
+    assert PAGE.index('id="name"') < PAGE.index('id="zip"')
 
 
 def test_page_rule_is_the_server_one():
@@ -432,19 +417,17 @@ def test_page_rule_is_the_server_one():
 def test_page_messages_and_disabled_rule():
     assert "'프로젝트명을 입력해 주세요.'" in SCRIPT
     assert "'프로젝트명은 영문, 숫자, _, - 만 쓸 수 있습니다(공백 없이 30자까지, 첫 글자는 영문이나 숫자).'" in SCRIPT
-    assert "function canStart()" in SCRIPT and "projectOk()" in SCRIPT
+    assert "$('start').disabled = up.busy || !up.file || !$('name').value;" in SCRIPT
+    assert "bad = nameProblem(project);" in SCRIPT and "if (bad) { showErr(bad, true);" in SCRIPT
     assert "setAttribute('aria-invalid', 'true')" in SCRIPT
-    assert "q.set('project', projectValue())" in SCRIPT
+    assert "const project = $('name').value" in SCRIPT and "q.set('project', project)" in SCRIPT
     assert "d.message_ko" in SCRIPT                             # the server's refusal beside the field
-    # never filled from the file name
-    setfile = SCRIPT.split("function setFile(f) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "$('project')" not in setfile and "project" not in setfile.replace("canStart", "")
 
 
 def test_page_shows_the_project_as_the_run_name():
-    assert "run.project ?" in SCRIPT and "setRunName(st.project, st.upload)" in SCRIPT
-    assert 'class="upname"' in SCRIPT                            # the file name beside it, quieter
-    assert "const fname = run.upload ? String(run.upload) : run.run_id;" in SCRIPT      # older runs as before
+    assert "name: String(run.project || run.upload || run.run_id)" in SCRIPT                  # older runs as before
+    assert "setText('title', String(st.project || st.upload || run.id));" in SCRIPT
+    assert "if (w.hint.upload) { const u = el('span', 'up');" in SCRIPT      # the file name beside it, quieter
 
 
 def test_runs_url_helper():

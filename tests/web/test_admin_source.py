@@ -234,7 +234,7 @@ def test_one_info_line_per_download_without_client_data(out, client, caplog) -> 
 # ---- the page
 
 PAGE = (Path(sbmig.web.__file__).parent / "static" / "admin.html").read_text(encoding="utf-8")
-PUBLIC = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PUBLIC = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 
 
 def test_admin_page_offers_the_original() -> None:

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 STYLE = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
 
@@ -26,48 +26,38 @@ def _component() -> str:
 # ---- the dialog
 
 def test_native_dialog_labelled_by_its_title_with_a_close_button() -> None:
-    assert '<dialog class="cdmodal" id="cd-dialog" aria-labelledby="cd-title">' in PAGE
-    dlg = PAGE[PAGE.index('<dialog class="cdmodal"'):PAGE.index("</dialog>")]
-    assert '<h2 id="cd-title">코드 변경</h2>' in dlg and 'id="cd-dname"' in dlg and 'id="cd-dcounts"' in dlg
-    assert '<button class="btn ghost cdm-close" id="cd-close" type="button">닫기</button>' in dlg
-    assert '<div class="cdm-body" id="cd-host"></div>' in dlg
+    assert '<dialog class="panel" id="panel" aria-labelledby="ptitle">' in PAGE
+    dlg = PAGE[PAGE.index('<dialog class="panel"'):PAGE.index("</dialog>")]
+    assert '<h2 id="ptitle"></h2>' in dlg and 'id="pname"' in dlg and 'id="pcounts"' in dlg
+    assert '<button class="btn" id="pclose" type="button">닫기</button>' in dlg
+    assert '<div class="body" id="pbody"></div>' in dlg
 
 
 def test_open_mounts_and_close_unmounts() -> None:
-    opener = _function("openCodeDiff")
-    assert "dlg.showModal();" in opener and "CodeDiff.mount($('cd-host'), cdv.run);" in opener
-    assert opener.index("dlg.showModal();") < opener.index("CodeDiff.mount(")
-    assert "cdv.opener = document.activeElement;" in opener
-    assert "$('cd-dname').textContent = cdv.name;" in opener                      # the upload name as text
-    closed = _function("onCodeDiffClosed")
+    opener = _function("openPanel")
+    assert "$('panel').showModal();" in opener and "pan.opener = document.activeElement;" in opener
+    assert "setText('pname', $('title').textContent);" in opener                  # the project's name as text
+    click = SCRIPT.split("$('mig-diff').addEventListener('click', () => {", 1)[1].split("\n  });\n", 1)[0]
+    assert "CodeDiff.mount($('pbody'), cur.id);" in click
+    assert click.index("openPanel(cur, '코드 변경', true);") < click.index("CodeDiff.mount(")
+    closed = SCRIPT.split("$('panel').addEventListener('close', () => {", 1)[1].split("\n  });\n", 1)[0]
     assert "CodeDiff.unmount();" in closed and "back.focus()" in closed           # focus returns to the opener
-    assert "$('cd-dialog').addEventListener('close', onCodeDiffClosed);" in SCRIPT
-    assert "$('cd-open').addEventListener('click', openCodeDiff);" in SCRIPT
-    assert "$('cd-close').addEventListener('click', () => $('cd-dialog').close());" in SCRIPT
+    assert "$('pclose').addEventListener('click', closePanel);" in SCRIPT
 
 
 def test_backdrop_click_and_escape_close() -> None:
     # the backdrop: a click whose target is the dialog element itself (its content fills it edge to edge)
-    assert "$('cd-dialog').addEventListener('click', (e) => { if (e.target === $('cd-dialog')) $('cd-dialog').close(); });" in SCRIPT
-    assert ".cdmodal { width: min(96vw, 1680px);" in STYLE and "padding: 0;" in STYLE.split(".cdmodal {", 1)[1].split("}", 1)[0]
-    # Tab wraps inside the dialog instead of leaving for the browser's address bar
-    assert "if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }" in SCRIPT
-    assert "else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }" in SCRIPT
+    assert "$('panel').addEventListener('click', (e) => { if (e.target === $('panel')) closePanel(); });" in SCRIPT
+    assert "padding: 0;" in STYLE.split(".panel {", 1)[1].split("}", 1)[0]
     # Esc: the native dialog's cancel closes it and ends in the same close event; nothing in the component swallows Esc
     assert "Escape" not in _component()
 
 
-def test_size_backdrop_scroll_lock_and_motion() -> None:
-    rule = STYLE.split(".cdmodal {", 1)[1].split("}", 1)[0]
-    assert "width: min(96vw, 1680px)" in rule and "height: 92vh" in rule
-    assert ".cdmodal::backdrop { background: rgba(19, 33, 58, .55); }" in STYLE          # the page's ink, dimmed
-    phone = STYLE.split("@media (max-width: 640px) {\n    .cdmodal {", 1)[1].split("}", 1)[0]
-    assert "width: 100vw; height: 100dvh" in phone
-    assert ".cdmodal .cdm-body { flex: 1 1 auto; min-height: 0; overflow: auto;" in STYLE
-    assert "html.cdm-lock, html.cdm-lock body { overflow: hidden; }" in STYLE
-    assert "document.documentElement.classList.add('cdm-lock');" in _function("openCodeDiff")
-    assert "document.documentElement.classList.remove('cdm-lock');" in _function("onCodeDiffClosed")
-    assert "@media (prefers-reduced-motion: reduce) { .cdmodal[open] { animation: none; } }" in STYLE
+def test_size_and_backdrop() -> None:
+    assert ".panel.wide { width: min(96vw, 1680px); }" in STYLE and "height: 90vh" in STYLE.split(".panel {", 1)[1].split("}", 1)[0]
+    assert ".panel::backdrop { background: rgba(26,34,51,.45); }" in STYLE               # the page's ink, dimmed
+    assert ".panel, .panel.wide { width: 100vw; height: 100dvh;" in STYLE.split("@media (max-width: 900px)", 1)[1]
+    assert ".panel .body { flex: 1; min-height: 0; overflow: auto;" in STYLE
 
 
 # ---- one file at a time

@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import shutil
 from dataclasses import replace
 from pathlib import Path
@@ -32,7 +31,6 @@ from .test_jobmode_hardening import TEMPLATE, ZIP, Cluster, _journal, _seed, _st
 from .test_remediation_resume import finished_run, resume_state
 
 CFG = ["artifacts.local-e2e.yml"]
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 
 
 @pytest.fixture
@@ -494,16 +492,3 @@ def test_the_korean_sentences():
         "빌드 파드가 아직 시작되지 못했습니다(28분째). 볼륨을 붙이지 못하고 있습니다. 인프라 담당자에게 문의해 주세요.")
     for text in POD_WAIT_KO.values():
         assert "—" not in text and "→" not in text
-
-
-def test_the_page_shows_the_notice_under_the_pod_step_and_the_stop_line():
-    assert re.search(r'<div class="rail" id="rail"[^>]*></div>\s*<!--[^>]*-->\s*<div class="podwait" id="podwait" role="status" hidden>',
-                     PAGE)
-    assert "중단을 누르면 이 실행을 바로 정리합니다." in PAGE
-    # the Korean sentences that say '파드' come from the server (hint_ko, message_ko, stop_reason_ko), never page literals
-    assert not re.search(r"'[^'\n]*빌드 파드[^'\n]*'", PAGE)
-    for token in ("'pod-pending'", "'pod-started'", "'stopped-before-start'", "setPodWait(u.pending)", "u.message_ko",
-                  "st.job.pending", "p.hint_ko", "st.stop_reason_ko"):
-        assert token in PAGE, token
-    # a stopped run still reads "중단되었습니다"
-    assert "text: '중단되었습니다'" in PAGE

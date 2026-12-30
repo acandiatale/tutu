@@ -532,7 +532,7 @@
     };
   }
   const $ = (id) => document.getElementById(id);
-  // ================ 화면 요소를 만들지 않는 함수. 이름이 index.html과 같은 함수는 내용도 같아야 하며 테스트가 비교한다
+  // ================ 화면 요소를 만들지 않는 함수. 테스트가 이 구간을 잘라 node로 실행한다
   const fmtWhen = (sec) => { try { return new Date(sec * 1000).toLocaleString('ko-KR', {hour12:false, month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit'}); } catch (e) { return ''; } };
   const FLOW_FULL = 'full', FLOW_REM = 'remediation';
   const CONV_DONE_TITLE = 'JDK 21, Jakarta 변환을 마쳤습니다. 변환 뒤 빌드는 통과하지 않았습니다';
@@ -1000,7 +1000,7 @@
   }
 
   // ---------------------------------------------------------------- 진행 단계
-  // index.html의 단계 레일과 같은 규칙을 화면 요소 없이 배열로 다룬다
+  // 엔진 단계의 상태를 화면 요소 없이 배열로 다룬다
   const KO = { job: '실행 환경 준비', intake: '접수', analyze: '분석', plan: '계획', finalize: '마무리',
                transform: '레시피 적용', restructure: '재구성', verify: '빌드 검증', report: '보고서', jdk21: 'JDK 21', spring: 'Spring',
                remediation: '취약점 조치', review: '구조 검토', phase: '변환' };
@@ -1183,7 +1183,7 @@
     if (st.upgrade && typeof st.upgrade === 'object' && st.upgrade.state !== 'skipped') return FW_UPGRADE;
     return st.framework || st.conversion_skipped || st.upgrade ? FW_REDUCED : '';
   }
-  // 끝난 실행에서 그 방법을 실제로 적용하지 않았으면 index.html이 쓰는 안내를, 적용했으면 빈 문자열을 반환한다
+  // 끝난 실행에서 그 방법을 실제로 적용하지 않았으면 그 안내를, 적용했으면 빈 문자열을 반환한다
   // 멈춘 사유 전문은 결과 카드에 있으므로 붙이지 않는다. moved는 모듈 밖 폴더의 파일을 모듈로 옮긴 실행인지다
   function fwOutcome(st, cfgName, moved) {
     const up = st.upgrade && typeof st.upgrade === 'object' ? st.upgrade : null, skip = st.conversion_skipped;
@@ -1419,7 +1419,7 @@
   }
   const ICON = { done: 'M5 12.5l4.5 4.5L19 7.5', failed: 'M7 7l10 10M17 7L7 17', warn: 'M12 5v8.5M12 18.5v.1', refused: 'M12 5v8.5M12 18.5v.1', stopped: 'M8 8h8v8H8z', cut: 'M8 8h8v8H8z', skipped: 'M7 12h10' };
 
-  // ---------------------------------------------------------------- 코드 변경과 보고서 (index.html과 같은 코드)
+  // ---------------------------------------------------------------- 코드 변경과 보고서
   const CodeDiff = (() => {
     const BIG_LINES = 400;        // 바뀐 줄이 이보다 많은 파일은 접은 채로 시작한다
     const MOVED_ONLY_SHOWN = 200; // 위치만 바뀐 파일이 이 개수 이하면 처음부터 목록에 함께 보인다

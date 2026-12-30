@@ -16,7 +16,7 @@
 
 정하는 곳은 셋이고 앞의 것이 이긴다.
 
-1. 화면: 올리기 카드의 「<이름> 프레임워크 프로젝트인가요?」에 예를 고르면 나오는 「<이름> 프레임워크 프로젝트 처리 방법」. 아니요나 무응답이면 값을 보내지 않는다. 질문은 `framework.artifacts` 가 있고 `framework.scope: jdk-jakarta` 이며 전환(`convert.enabled` 와 프레임워크 이름)이나 업그레이드를 쓸 수 있을 때만 보이고(`GET /api/configs` 의 `framework` 안 `convert_available`, `upgrade_available`), 취약점 해결 흐름에서는 숨는다. 값은 `POST /api/runs?framework_mode=`, Job 모드에서는 `SBMIG_FRAMEWORK_MODE` 와 Worker 의 `--framework-mode` 로 간다.
+1. 화면: 업그레이드 방식 카드 셋 중 「<이름> to Springboot」. 「Spring Boot 최신화」(처음 선택)는 값을 보내지 않는다. `framework.artifacts` 가 있고 `framework.scope: jdk-jakarta` 이며 전환을 쓸 수 있을 때만(`convert.enabled` 와 프레임워크 이름; `GET /api/configs` 의 `framework` 안 `convert_available`) 고를 수 있고, 아니면 카드가 꺼져 있다. 진행 방식이 취약점 조치만이면 카드 셋이 모두 꺼진다. 값은 `POST /api/runs?framework_mode=`, Job 모드에서는 `SBMIG_FRAMEWORK_MODE` 와 Worker 의 `--framework-mode` 로 간다.
 2. CLI: `sbmig run <프로젝트> --framework-mode reduced|upgrade|convert`. 빈 값은 주지 않은 것과 같다.
 3. 서버 기본값: `framework.mode`(기본 `upgrade`, [16](16-framework-upgrade.md)). 그 방법을 쓸 수 없는 서버라면 아무것도 고르지 않은 업로드는 `reduced` 로 처리한다.
 
@@ -96,7 +96,7 @@ Spring Boot 4) → `restructure.boot_pom`([06](06-company-rules-restructure.md))
 | `report.json` | `framework_mode`, `conversion`: `converted`, `framework`, `project`, `package`, `modules`, `commit`, `counts`, `datasource`(`configured:<벤더>`, `not_found`, `jndi`, `unknown_vendor`, `unresolved`), `queue`, `queue_total`, `unexposed`, `skipped`, `errors`, `web_xml`, `web_xml_total`, `carried`, `carried_libraries`, `context_imports`, `own_module`, `own_left`, `own_left_total`, `own_left_counts`, `forced`, `names_from`(목록은 200건까지) |
 | 한국어 보고서 | 머리 표 아래 「<이름> 프레임워크 프로젝트를 사내 규정으로 전환했습니다」: 만든 프로젝트, 이름을 최상위 pom 에서 읽었으면 그 파일(「패키지와 프로젝트 이름은 `APP/pom.xml`에서 가져왔습니다.」)와 pom 만 있어 뺀 pom, 프레임워크 파일 없이 전환했으면 서비스 정의로 만든 코드가 없다는 한 문장, 개수 표, 실제로 한 단계(`markdown.conversion_stages`), DB 연결, 「원본에서 옮긴 코드와 설정」, 「옮기지 않은 원본 코드와 설정」, 「옮기지 않은 web.xml 설정」, 「직접 확인해 주세요」(종류별 묶음, 묶음마다 20개까지), 「노출하지 않은 주소」, 「주소가 없는 서비스 기능」, 「둘 곳을 짐작해 정한 파일」, 「읽지 않은 파일」, 「전환 중 남은 오류」. 강제 전환의 머리글은 등록되지 않은 원본 컨트롤러 수와 그 주소가 응답하지 않는다는 것을 말하고, 「확인해 주세요」에도 따로 한 항목이 생긴다 |
 | 영어 보고서 | 머리 표 아래 `## Framework conversion`(같은 사실과 `names_from`, 이유 꼬리표별 묶음, 옮긴 코드, 옮기지 않은 코드, web.xml 선언) |
-| 화면 | 실행·결과 카드의 안내 「<이름> 프레임워크 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환합니다.」. 프레임워크 파일 없이 전환했으면 한 문장이 더 붙고, 고른 실행을 전환하지 않았으면 그 사실과 이유를 주의 색 안내로 보인다(실행 상태의 `conversion_skipped {reason, chosen}`). 재구성·구조 검토는 실제로 돈다 |
+| 화면 | 고른 방식대로 전환했으면 안내가 따로 없다. 고르지 않았는데 전환했으면 실행 카드에 「<이름> 프로젝트로 확인되어 '사내 규정으로 전환' 방법으로 진행했습니다.」, 고른 실행을 전환하지 않았으면 그 사실과 이유가 한 줄로 나온다(실행 상태의 `conversion_skipped {reason, chosen}`). 재구성·구조 검토는 실제로 돈다 |
 
 전환하지 않은 실행은 보고서에 전환 절이 없다. 고른 실행이면 인계의 맨 앞에 「사내 규정으로 전환을 선택했지만 전환하지
 않았습니다.」 문장과 이유가, 고르지 않은 실행이면 「확인해 주세요」 끝에 「사내 규정 전환은 하지 않았습니다. …」 한 줄이 나온다. 생성한 컨트롤러에 주소가 겹치면 「겹치는 주소」 한 줄이
@@ -176,7 +176,7 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 | 전환을 골랐는데 전환되지 않았다 | 인계 맨 앞 줄, 저널 `framework_convert_skipped` 의 `reason` 과 `chosen` | `carry off`(원본 코드 옮기기가 꺼짐), `nothing to carry`(옮길 소스와 화면 파일이 없음, dry run 도 같다), `nothing to convert`·`nothing readable`(서버 설정이 `convert.force: never`), `dry_run`. `chosen` 값이 false 면 서버 기본값으로만 `convert` 가 된 실행이다(`convert.force: always` 설정이면 전환한다) |
 | 루트 pom 이 없다고 멈춘다 | 중단 이유 문장 | pom 이 없거나, 최상위 pom 을 못 묶거나 그 pom 의 groupId·artifactId 를 쓸 수 없다(6절) |
 | 서비스 코드가 하나도 생성되지 않았다 | 플래그 `convert-forced`, 저널 `framework_converted` 의 `forced` | 프레임워크 파일이 없는 트리라 정상이다(2절) |
-| 화면에 처리 방법 선택이 없다 | `GET /api/configs` 의 `framework` 안 `configured`, `convert_available`, `upgrade_available` | `framework.artifacts` 가 비었거나, 전환과 업그레이드를 모두 쓸 수 없다. 선택은 질문에 예를 고른 뒤에 보인다 |
+| 화면에서 프레임워크 카드가 꺼져 있다 | `GET /api/configs` 의 `framework` 안 `configured`, `convert_available`, `upgrade_available` | `framework.artifacts` 가 비었거나, 그 카드의 방법을 서버가 쓸 수 없다. 진행 방식이 취약점 조치만일 때도 꺼진다 |
 | 패키지·모듈 이름이 이상하다 | 저널 `framework_converted` 의 `names_from`, 로그 `접수: 사내 규정 전환 시작 (…)` | 그 pom 의 groupId / artifactId 가 쓰였다. pom 이 없으면 3절 마지막 규칙 |
 | 원본 클래스가 결과에 없다(소스가 `DEV/src` 같은 곳에 있음) | 「옮기지 않은 원본 코드와 설정」, 「둘 곳을 짐작해 정한 파일」 | 경로가 패키지와 맞지 않거나(`class:unreadable`), pom 이 컴파일하는 폴더 밖이라 읽지 않았다(7절) |
 | 애플리케이션이 시작하지 않는다(DataSource 설정 오류) | 「DB 연결」 줄, `conversion.datasource` | 원본에서 DB 를 못 찾았다(`not_found`, `jndi`, `unknown_vendor`, `unresolved`) |

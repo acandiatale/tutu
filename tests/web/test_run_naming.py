@@ -20,7 +20,7 @@ from .test_app import _sse, _zip_bytes, fake_body, repo  # noqa: F401
 from .test_jobmode_hardening import ZIP, Cluster, _mgr, _seed, _wait
 from .uploads import PROJECT
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 NOW = datetime(2026, 11, 12, 9, 30, 5)
 DNS1123 = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
@@ -185,18 +185,11 @@ def test_no_abort_reason_ko_when_nothing_translates(tmp_path: Path, repo: Path):
 
 
 # ---------------------------------------------------------------- the page
-def test_page_has_no_footer():
-    assert "<footer" not in PAGE and "footer {" not in PAGE and "$('foot')" not in SCRIPT and 'id="foot"' not in PAGE
-    assert "$('cfgnote').textContent = s;" in SCRIPT          # the config name on the upload card stays
-
-
 def test_page_shows_the_upload_name():
-    assert '<p class="fname" id="runname" hidden></p>' in PAGE
-    assert "const fname = run.upload ? String(run.upload) : run.run_id;" in SCRIPT
-    assert '<span class="fname" title="${esc(fname)}">${esc(fname)}</span>' in SCRIPT     # escaped, full name in title
+    assert "setText('upload', String(st.upload || st.project || run.id));" in SCRIPT
+    # as text, the full name in the title; v2.1z-be: the project name leads, the file name stands beside it
+    assert "u.appendChild(el('span', 'cut', w.hint.upload));" in SCRIPT and "b.title = [w.name, w.hint.upload," in SCRIPT
     assert "text-overflow: ellipsis" in PAGE
-    # v2.1z-be: the project name leads, the file name beside it; an older run (no project) shows the file name alone
-    assert "n.textContent = name;" in SCRIPT and "if (st.upload || st.project) setRunName(st.project, st.upload);" in SCRIPT
 
 
 @pytest.mark.parametrize("name", ["주문관리시스템_최종본(2026년 11월 수정 반영) 배포용.zip", "2026-11-12.zip", "123.zip"])

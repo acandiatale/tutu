@@ -353,7 +353,7 @@ def test_the_two_routes_write_nothing(web, tmp_path):
 # ---------------------------------------------------------------------------------------------------- the page
 STATIC = Path(sbmig.web.__file__).parent / "static"
 PAGE = (STATIC / "admin.html").read_text(encoding="utf-8")
-MAIN = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+MAIN = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 LIVE = PAGE.split("---- 실시간\n", 1)[1].split("---- 시작\n", 1)[0]
 
 
@@ -364,12 +364,15 @@ def test_the_live_part_puts_text_only_and_sits_above_the_usage():
 
 
 def test_the_words_are_the_main_pages_words():
-    for const in ("STEP_KO", "FLOW_KO", "FW_KO", "STOP_AFTER_KO", "LLM_KO", "END_KO", "REM_SHORT"):
+    # what the main page has no word for: its flow is 취약점 조치만 and the pod step 실행 환경 준비.
+    # STOP_AFTER_KO and LLM_KO are not compared: the main page never sends either
+    own = {"취약점 해결", "파드"}
+    for const in ("STEP_KO", "FLOW_KO", "FW_KO", "END_KO", "REM_SHORT"):
         body = re.search(r"const " + const + r" = \{(.*?)\};", LIVE, re.DOTALL).group(1)
         words = [w for w in re.findall(r"'([^']*[가-힣][^']*)'", body)]
         assert words, const
         for w in words:
-            assert w in MAIN, (const, w)
+            assert w in own or w in MAIN, (const, w)
 
 
 _DOM = r"""

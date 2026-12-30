@@ -22,7 +22,7 @@
 
 ## 2. 전제
 
-- 대상 실행: 처리 방법 `upgrade`. `upgrade.min_version`(Spring Boot 버전의 첫 버전, 회사 값)이 설정되고 `upgrade.enabled` 가 켜져 있고 프레임워크가 설정된 서버에서만 쓸 수 있다. 화면에서 요청자가 「프레임워크 업그레이드」를 고르고, 고르지 않으면 서버 기본값 `framework.mode` 를 따른다([16](16-framework-upgrade.md) 2절).
+- 대상 실행: 처리 방법 `upgrade`. `upgrade.min_version`(Spring Boot 버전의 첫 버전, 회사 값)이 설정되고 `upgrade.enabled` 가 켜져 있고 프레임워크가 설정된 서버에서만 쓸 수 있다. 화면에서 요청자가 「<이름> 유지 · 업그레이드」를 고르고, 고르지 않으면 서버 기본값 `framework.mode` 를 따른다([16](16-framework-upgrade.md) 2절).
 - 대상 프로젝트: pom 이 사내 프레임워크 계열 아티팩트를 선언한 Maven 프로젝트. 이미 Spring Boot 버전이고 Boot 방식이면 건너뛴다(FW 3절).
 - 실행 순서: 접수에서 판단과 사실 모으기, 레시피(JDK 21, jakarta, Spring 프로젝트면 Spring Framework 7)는 업로드한 그대로의 트리에서 먼저, JSP 의 javax 이름 변환, 업그레이드 단계 `transform.framework_upgrade`(커밋 `upgrade: framework on Spring Boot`), 빌드와 수정 루프 순서다([16](16-framework-upgrade.md) 3절).
 - 대상 버전: 프레임워크는 `upgrade.version`(비우면 저장소의 최신 릴리스, `upgrade.min_version` 보다 낮으면 멈춤), Spring Boot 는 `target.spring_boot_version`, Java 는 `target.java_version`.

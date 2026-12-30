@@ -1,7 +1,7 @@
 // ⑫ 마무리: 취약점 조치 뒤(그래프의 finalize·remediation 노드가 끝나면) Orchestrator._finalize 가 판정 → 오류 기록(errors.md) →
 // 지식베이스 기록 → 보고서(report.md, 요청자 안내서, 취약점 조치 요약 포함) → changes.patch → result.zip 순서로 만든다.
 // 확인한 코드: sbmig/loop/orchestrator.py (_run_guard, build_succeeded, _finalize, _finalize_errors), sbmig/report/guide_ko.py
-// (head_lines, purpose_lines), sbmig/web/static/index.html (보고서 받기 / 변환된 프로젝트 받기).
+// (head_lines, purpose_lines), 이전 메인 화면의 버튼 이름 (보고서 받기 / 변환된 프로젝트 받기).
 module.exports = {
   title: "⑫ 마무리: 결과를 정리해 보고서와 파일로 드립니다",
   notes: "마지막 단계에서는 결과를 판정하고, 보고서와 결과 파일을 만들어 드립니다. 취약점 조치를 이어서 했다면 그것까지 끝난 뒤에 이 단계가 진행되고, 이관 보고서에 조치 결과가 짧게 들어갑니다. 그래서 보고서와 결과 파일은 취약점 조치까지 끝나야 내려받을 수 있습니다.\n\n" +

@@ -5,16 +5,14 @@ the project being the one the run status reports (in memory, else `control/reque
 journal's `web_run` line); every other file keeps its name; withholding and the 404s are unchanged. Every run status
 (`GET /api/runs/{id}`, the run list rows, the event stream) carries `zip_name`, present whether or not the ZIP exists.
 
-Page: the migration button 「변환된 프로젝트 받기」 shows the status's `zip_name` as its small file name and uses it as the
-`download` attribute; the remediation button 「결과 ZIP 받기」 does the same with the remediation status's `zip_name`;
-both fall back to `result.zip`; no text a reader sees names `result.zip` any more."""
+Page: its ZIP buttons give no name of their own, so the file is saved under the name the server sends; no text a reader
+sees names `result.zip`."""
 from __future__ import annotations
 
 import io
 import json
 import re
 import shutil
-import subprocess
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,10 +27,8 @@ from sbmig.web.runs import RunManager
 
 from .uploads import runs_url
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "agent.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
-NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")
 
 JOB_ID = "Shop_Api-2-20261123-101010-abc123"
 WEB_ID = "order-admin-20261123-101010-def456"
@@ -240,142 +236,6 @@ def test_the_unreadable_row_carries_the_run_id_name(tmp_path, client, monkeypatc
 
 
 # --------------------------------------------------------------------------------------------------- page (rule 5)
-def _between(start: str, end: str) -> str:
-    i = SCRIPT.index(start)
-    j = SCRIPT.index(end, i) + len(end)
-    return SCRIPT[i:j]
-
-
-def _function(name: str) -> str:
-    m = re.search(r"\n  function " + name + r"\(.*?\n  }\n", SCRIPT, re.DOTALL)
-    assert m, name
-    return m.group(0)
-
-
-def _node(js: str, tmp_path: Path) -> dict:
-    f = tmp_path / "run.js"
-    f.write_text(js, encoding="utf-8")
-    p = subprocess.run([NODE, str(f)], capture_output=True, text=True, timeout=60, encoding="utf-8", check=False)
-    assert p.returncode == 0, p.stderr
-    return json.loads(p.stdout)
-
-
-MIG_BLOCK_START = "    // 변환된 프로젝트 ZIP은 서버가 상태에 담아 보낸 이름"
-MIG_BLOCK_END = "set('dl-zip', 'result.zip', zipName);\n"
-REM_BLOCK_START = "    const shownName = (name) =>"
-REM_BLOCK_END = "      dl.appendChild(a);\n    };\n"
-
-
-def test_page_buttons_take_the_name_from_the_status():
-    assert '<span>변환된 프로젝트 받기 <span class="sub" id="dl-zip-name"></span></span>' in PAGE
-    mig = _between(MIG_BLOCK_START, MIG_BLOCK_END)
-    assert mig in _function("showResult")
-    assert "const zipName = zipNameOf(st);" in mig and "setText('dl-zip-name', zipName);" in mig
-    rem = _between(REM_BLOCK_START, REM_BLOCK_END)
-    assert "name === 'result.zip' ? zipNameOf(st) : name" in rem
-    assert "function renderRemediation(runId, st, force)" in SCRIPT
-    assert SCRIPT.index("function renderRemediation(runId, st, force)") < SCRIPT.index(REM_BLOCK_START)
-    # names go in as text, never as markup
-    assert "innerHTML" not in mig and "innerHTML" not in rem
-    assert "st.zip_name" in _function("zipNameOf")
-
-
-@needs_node
-def test_zip_name_of_falls_back_to_result_zip(tmp_path):
-    cases = [{"zip_name": "shop-api-migration.zip"}, {"zip_name": " shop-api-remediation.zip "}, {}, {"zip_name": ""},
-             {"zip_name": None}, {"zip_name": 3}, {"zip_name": {"x": 1}}, None]
-    js = _function("zipNameOf") + f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map(zipNameOf)));\n"
-    assert _node(js, tmp_path) == ["shop-api-migration.zip", "shop-api-remediation.zip", "result.zip", "result.zip",
-                                   "result.zip", "result.zip", "result.zip", "result.zip"]
-
-
-MIG_HARNESS = r"""
-const mk = (id) => ({ id, textContent: '', href: '', attrs: {},
-  setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; if (k === 'href') this.href = ''; } });
-const els = { 'dl-report': mk('dl-report'), 'dl-zip': mk('dl-zip'), 'dl-zip-name': mk('dl-zip-name') };
-const $ = (id) => els[id];
-function setText(id, s) { const el = $(id); if (el.textContent !== s) el.textContent = s; }
-let current = 'shop-api-20261123-101010-abc123';
-function fileUrl(name, download) { return `/api/runs/${encodeURIComponent(current)}/files/${name}` + (download ? '?download=1' : ''); }
-const MIG_DL = { 'report.md': 'migration-report.md', 'report.json': 'migration-report.json' };
-__ZIPNAMEOF__
-function show(st) {
-  const files = st.files || [];
-__BLOCK__
-  const pick = (id) => ({ href: els[id].href || null, download: els[id].attrs.download || null,
-                          disabled: els[id].attrs['aria-disabled'] });
-  return { sub: els['dl-zip-name'].textContent, zip: pick('dl-zip'), report: pick('dl-report') };
-}
-const out = [
-  show({ files: ['report.md', 'result.zip'], zip_name: 'shop-api-migration.zip' }),
-  show({ files: ['report.md'], zip_name: 'shop-api-migration.zip' }),
-  show({ files: ['report.md', 'result.zip'] }),
-];
-process.stdout.write(JSON.stringify(out));
-"""
-
-
-@needs_node
-def test_migration_button_shows_and_downloads_the_status_name(tmp_path):
-    js = (MIG_HARNESS.replace("__ZIPNAMEOF__", _function("zipNameOf"))
-          .replace("__BLOCK__", _between(MIG_BLOCK_START, MIG_BLOCK_END)))
-    with_zip, without_zip, older_server = _node(js, tmp_path)
-    url = "/api/runs/shop-api-20261123-101010-abc123/files/"
-    assert with_zip == {"sub": "shop-api-migration.zip",
-                        "zip": {"href": url + "result.zip?download=1", "download": "shop-api-migration.zip",
-                                "disabled": "false"},
-                        "report": {"href": url + "report.md?download=1", "download": "migration-report.md",
-                                   "disabled": "false"}}
-    # no ZIP yet: the name is shown, the button is disabled and carries no download name
-    assert without_zip["sub"] == "shop-api-migration.zip"
-    assert without_zip["zip"] == {"href": None, "download": None, "disabled": "true"}
-    # a status without zip_name (an older server) falls back to result.zip
-    assert older_server["sub"] == "result.zip" and older_server["zip"]["download"] == "result.zip"
-
-
-REM_HARNESS = r"""
-function el(tag, cls, text) {
-  return { tag, className: cls || '', textContent: text != null ? String(text) : '', kids: [], attrs: {}, href: '',
-           setAttribute(k, v) { this.attrs[k] = String(v); }, appendChild(c) { this.kids.push(c); } };
-}
-function remUrl(id, tail) { return `/api/remediations/${encodeURIComponent(id)}` + (tail || ''); }
-const REM_DL = { 'report.md': 'remediation-report.md', 'report.json': 'remediation-report.json' };
-__ZIPNAMEOF__
-function render(runId, st) {
-  const files = st.files, dl = el('div', 'dl');
-__BLOCK__
-  link('report.md', '조치 결과 보고서', 'quiet');
-  link('result.zip', '결과 ZIP 받기', 'quiet', '빌드 실패본', 'bad');
-  link('result-verified.zip', '검증된 이전 라운드 결과 받기', 'quiet');
-  link('fix.patch', '자동 수정 내용 받기', 'quiet');
-  return dl.kids.map((a) => ({ href: a.href, download: a.attrs.download, label: a.kids[0].textContent,
-                               sub: a.kids[0].kids[0].textContent, badge: a.kids[1] ? a.kids[1].textContent : null }));
-}
-const files = ['report.md', 'result.zip', 'result-verified.zip', 'fix.patch'];
-process.stdout.write(JSON.stringify([
-  render('shop-api-20261123-101010-abc123', { files, zip_name: 'shop-api-remediation.zip' }),
-  render('shop-api-20261123-101010-abc123', { files }),
-]));
-"""
-
-
-@needs_node
-def test_remediation_button_shows_and_downloads_the_remediation_status_name(tmp_path):
-    js = (REM_HARNESS.replace("__ZIPNAMEOF__", _function("zipNameOf"))
-          .replace("__BLOCK__", _between(REM_BLOCK_START, REM_BLOCK_END)))
-    named, older = _node(js, tmp_path)
-    base = "/api/remediations/shop-api-20261123-101010-abc123/files/"
-    assert [(x["href"], x["download"], x["sub"]) for x in named] == [
-        (base + "report.md?download=1", "remediation-report.md", "remediation-report.md"),
-        (base + "result.zip", "shop-api-remediation.zip", "shop-api-remediation.zip"),
-        (base + "result-verified.zip", "result-verified.zip", "result-verified.zip"),
-        (base + "fix.patch", "fix.patch", "fix.patch"),
-    ]
-    assert named[1]["label"] == "결과 ZIP 받기 " and named[1]["badge"] == "빌드 실패본"
-    # the remediation status of an older server has no zip_name: result.zip, the others unchanged
-    assert [x["download"] for x in older] == ["remediation-report.md", "result.zip", "result-verified.zip", "fix.patch"]
-
-
 def _script_code_only() -> str:
     # the script without comments: whole-line comments, and trailing ones that start after every quote is closed
     lines = []
@@ -395,10 +255,12 @@ def test_no_text_a_reader_sees_names_result_zip():
     # HTML outside the script and the styles, comments removed
     html = re.sub(r"<script>.*?</script>|<style>.*?</style>|<!--.*?-->", "", PAGE, flags=re.DOTALL)
     assert "result.zip" not in html
-    # in the script, `result.zip` is only the file key and the fallback: never inside a longer string
+    # in the script, `result.zip` is only the file key and its address: never inside a longer string
     code = _script_code_only()
     literals = re.findall(r"'[^'\n]*result\.zip[^'\n]*'|\"[^\"\n]*result\.zip[^\"\n]*\"|`[^`\n]*result\.zip[^`\n]*`", code)
-    assert literals and set(literals) == {"'result.zip'"}, literals
+    assert literals and set(literals) == {"'result.zip'", "'result.zip?download=1'"}, literals
+    # the page names no file: an empty `download` takes the name the server sends
+    assert "a.setAttribute('download', '');" in SCRIPT
     # the code-change view's sentence names the ZIP without the old file name, and no longer the patch nobody offers
     assert "const NOT_SHOWN = '변환된 프로젝트 ZIP에서 확인해 주세요.';" in SCRIPT
     assert "changes.patch" not in code

@@ -1,8 +1,7 @@
 """The page (`sbmig/web/static/agent.html`, `GET /`, contract v2.1z-gh).
 
 One offline file, Korean texts, server text only as text. The part of its script that builds no element (names, errors, the
-ZIP reader, steps, result) is cut out and run by node. The code it shares with the page before it (the reference copy
-`tests/web/pages/classic.html`, not served) is compared line for line."""
+ZIP reader, steps, result) is cut out and run by node."""
 from __future__ import annotations
 
 import base64
@@ -21,7 +20,6 @@ import sbmig.web
 
 STATIC = Path(sbmig.web.__file__).parent / "static"
 PAGE = (STATIC / "agent.html").read_text(encoding="utf-8")
-MAIN = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 MARKUP = PAGE.split("<script>", 1)[0]
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 STYLE = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
@@ -129,39 +127,6 @@ def test_calls_are_the_contract_ones():
     assert calls == {"/api/me", "/api/inspect", "/api/runs", "/api/runs/", "/api/remediations/", "/api/configs"}
     assert "llm_provider" not in SCRIPT and "set('stop_after'" not in SCRIPT and "configs=" not in SCRIPT
     assert "headers: { 'Content-Type': 'application/zip' }, body: up.file" in SCRIPT
-
-
-def test_shared_code_is_the_code_of_the_main_page():
-    names = ["par", "qpos", "buildText", "fwUpgradeOn", "fwConvertOn", "fwChoiceOn", "fwCfgName", "fwServerMode", "noPerson", "registryDown", "refusalKo", "notYours", "convDoneOf", "vetoOf", "describe", "userStop", "isInternalReason", "engineRefusal", "isStopReason", "remTitle", "remShort", "abortText", "jobActive", "remActive", "remCountChips", "loadRuns", "startRunsPoll",
-             "remBuildOnly", "fwName", "fwHead", "fwBody", "skipHead", "skipBody", "upSame", "upVersions", "upAppTarget", "upFix",
-             "upEndedBefore", "upEnded", "upText"]
-    main = MAIN.split("<script>", 1)[1]
-
-    def source(script: str, name: str) -> str:
-        m = re.search(r"\n  function " + name + r"\([^\n]*\n(?:(?!  function |  const |  let ).*\n)*?(?=  \S)", script)
-        assert m, name
-        return m.group(0).split("\n  // ")[0].strip()
-
-    for name in names:
-        assert source(SCRIPT, name) == source(main, name), name
-    for const in ("CONV_DONE_TITLE", "UP_DONE_TITLE", "VETO_TITLE", "REM_TITLE", "REM_SHORT", "FW_LABEL_TO", "PROJECT_RE",
-                  "PROJECT_EMPTY", "PROJECT_BAD", "NO_PERSON_KO", "REGISTRY_DOWN_KO", "LEGACY_WAITING_NOTE", "fmtWhen",
-                  "REM_KO", "REM_UNCONFIRMED_KO", "FW_REM_ALWAYS", "UP_STATES", "CONVERT_SKIP_REASONS"):
-        line = re.search(r"\n(  const " + const + r"\b.*?;)[ \n]", SCRIPT, re.DOTALL).group(1)
-        assert line in main, const
-    for start, end in (("  const CodeDiff = (() => {", "\n  })();\n"), ("  const MdView = (() => {", "\n  })();\n"),
-                       ("  function mdInto(host", "\n  }\n"), ("  function cdChips(sum) {", "\n  }\n")):
-        i = main.index(start)
-        assert main[i:main.index(end, i) + len(end)] in SCRIPT, start
-    for start, end in (("  /* ---- Markdown 화면.", "\n  /* ---- 3b."), ("  /* ---- CodeDiff 화면.", "\n  /* ---- 4. 지난 실행")):
-        i = MAIN.index(start)
-        assert MAIN[i:MAIN.index(end, i)].rstrip("\n") in STYLE, start
-
-
-def test_the_names_of_the_ways_are_the_words_of_the_upload_card():
-    card = MAIN.split("<main>", 1)[1].split('<label class="drop"', 1)[0]
-    for text in ("전체 진행", "프레임워크 업그레이드", "JDK 21, Jakarta만 적용", "사내 규정으로 전환"):
-        assert text in card and text in SCRIPT, text
 
 
 # ------------------------------------------------------------------------------------------------ names and refusals

@@ -843,10 +843,9 @@ def test_sso_probe_not_configured_or_refused_is_3(monkeypatch):
 # ── pages and deploy ──────────────────────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("page", ["pages/classic.html", "agent.html", "admin.html"])
+@pytest.mark.parametrize("page", ["agent.html", "admin.html"])
 def test_the_page_wraps_fetch_once(page):
-    folder = Path(__file__).resolve().parent if "/" in page else Path(sso.__file__).parent / "static"
-    text = (folder / page).read_text(encoding="utf-8")
+    text = (Path(sso.__file__).parent / "static" / page).read_text(encoding="utf-8")
     assert text.count("window.fetch = async") == 1 and "body.sso === true" in text
     assert "location.assign('/')" in text and "sessionStorage" in text and "10000" in text
     head = text[text.index("<script>"):]

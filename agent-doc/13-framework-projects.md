@@ -157,7 +157,7 @@ profile·속성 선언)는 `direct`로 적고, 더 깊은 노드는 `transitive`
 | 변환 단계의 pom 정정 | pom 인코딩, 소스 인코딩, scope 정정은 빌드 오류가 아니다. 한국어 안내서는 「코드 수정 내역」의 자동 변환에 "sbmig가 변환 단계에서 직접 고친 pom" 으로 적는다. `errors.md` 에서는 `seen` `transform` 항목이다(en: Error list의 "transform — pom corrections by sbmig, …", Handover의 `pom corrections by sbmig`). 고친 시도가 없었던 버전 행의 비고는 "OpenRewrite 레시피"(en: `recipe`)다 |
 | 찾았지만 전체 이관 | 절 제목이 `## 사내 프레임워크`, 설정(`framework.scope: full` 또는 `framework.transitive: note`)에 따라 전체 이관했다는 한 줄 |
 | 「확인해 주세요」(인수인계) | 사내 프레임워크 프로젝트라는 줄(근거, JDK 21과 jakarta만, 재구성·구조 검토 없음, 부모 pom·프레임워크 버전 유지). 수정 루프가 꺼져 있으면 빌드 오류를 고치지 않았다는 한 줄이 더 붙는다 |
-| 웹 화면 | 실행 카드와 결과 카드에 강조한 안내 상자: 위 문장을 굵게, 그 아래 하지 않는 일. 단계 줄의 재구성·구조 검토는 점선 원과 `하지 않음`으로 보인다(저널 `framework_project`나 `plan`의 `scope`를 받으면 켜짐). 서버 기본 설정에 `framework.artifacts`가 있고 `framework.scope`가 `jdk-jakarta`면 올리기 카드에는 처리 방법에 맞는 안내가 보인다. `remediation.after_migration`이 켜져 있고 `remediation.after_failed_build`가 `framework`면(수정 루프 설정과 무관) 안내에 「취약점 조치는 빌드 결과와 관계없이 이어서 합니다.」가 붙는다. 조치 표시는 8절 |
+| 웹 화면 | 실행 카드에 회색 한 줄: 실제로 진행한 방법이 고른 것과 다를 때 「<이름> 프로젝트로 확인되어 'JDK 21, Jakarta만 적용' 방법으로 진행했습니다.」, 골랐으면 「선택한 방법을 적용할 수 없는 프로젝트라 …」. 끝났는데 변환을 마치지 못했으면 그 대신 위 첫 문장이 나온다. 재구성·구조 검토 단계는 `하지 않음`(저널 `framework_project`나 `plan`의 `scope`를 받으면 켜짐). `reduced`는 고를 수 없다. 고르는 자리는 [16](16-framework-upgrade.md) 2절, 조치 표시는 8절 |
 | HTTP | `GET /api/configs`의 `framework: {configured, name, fix_loop, remediation_always}`(`remediation_always` = 위 조건), `GET /api/runs/{id}`의 `framework: {name, scope, fix_loop}`(줄인 범위로 돈 실행만)와 `remediation`의 `baseline_tolerated`, `reasons` |
 | 저장 파일 | `profile.json`과 `report.json`의 `framework`에 `name`, `fix_loop` |
 
@@ -198,9 +198,9 @@ profile·속성 선언)는 `direct`로 적고, 더 깊은 노드는 `transitive`
 요청자는 빌드 오류를 고친 뒤 바뀐 버전으로 빌드한다. 바꾼 것이 없거나 수정본이 빌드되면 보통 조치처럼 끝난다(`baseline_build_failed` 없음). 수정본에
 새 빌드 오류가 생기면 `FAILED`. 규칙과 기록은 [11](11-remediations.md) 1.1.
 
-화면: 사유가 `baseline_build_failed` 하나뿐인 `INCOMPLETE`는 「일부만 조치됨」 대신 「조치함 · 빌드 미확인」(조치 상태; 「지난 실행」에는
-조치 상태를 붙이지 않는다), 「조치했지만 빌드로 확인하지 못했습니다」(이관 보고서)다. 다른 사유가 남으면 「일부만 조치됨」. 결과 ZIP의
-「빌드 미확인」 표시와 「취약점 조치」 칸의 안내는 결과 ZIP이 `build_tolerated`이고 적용한 변경이 있을 때만, 새 오류를 만든 수정본은 「빌드 실패본」.
+화면: 사유가 `baseline_build_failed` 하나뿐인 `INCOMPLETE`는 「일부만 조치됨」 대신 「조치함 · 빌드 미확인」(조치 단계의 말; 왼쪽 목록에는
+붙이지 않는다), 「조치했지만 빌드로 확인하지 못했습니다」(이관 보고서)다. 다른 사유가 남으면 「일부만 조치됨」. 결과 ZIP의
+「빌드 미확인」 표시는 결과 ZIP이 `build_tolerated`이고 적용한 변경이 있을 때만, 새 오류를 만든 수정본은 「빌드 실패본」.
 
 ## 9. 고칠 자리
 

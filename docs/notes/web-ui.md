@@ -46,9 +46,8 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   `inline` is the old loop, reports are identical by test); the web UI is FastAPI (`uvicorn sbmig.web.app:app` or
   `sbmig serve`), runs migrations in-process through `stream_graph` (one worker thread per run, per-run `sbmig.log`
   by thread filter) and streams `node` / `journal` / `log` / `report` events over SSE to the page
-  (one file, vanilla HTML / CSS / JS, no web font or CDN — the company network is offline; redesigned 2026-11-05 in the
-  company's blue: drop zone → stage rail → 진행 기록 / 로그 tabs → two download buttons report.md / result.zip; the log
-  pane keeps a ring buffer and renders ≤ 1,500 lines, the fix for the browser lag). The config files every upload runs with
+  (one file, vanilla HTML / CSS / JS, no web font or CDN — the company network is offline; what it
+  shows is in "The page is a workspace" below; it reads neither `log` nor `console`). The config files every upload runs with
   are the server's choice (`sbmig serve --config` / `SBMIG_WEB_CONFIGS`, else `artifacts.yml` / `artifacts.local-e2e.yml`;
   `GET /api/configs` → `default`); the page no longer shows 고급 설정 or the list of other run files (hidden / removed 2026-11-20; logs and other files come from the admin page). Stop takes effect between graph nodes
   only. In-process: one migration at a time, further uploads are `queued`; Job mode: `SBMIG_JOB_MAX_PARALLEL` at a time (v2.1z-ae).
@@ -79,8 +78,8 @@ while the tab is visible. Rules that came out of it: (1) polling, not a stream: 
 (2) the log route never walks the output folder (one `lstat` of the run's own folder), and `live` rescans folders
 only every 30 s; (3) no person's id in either answer; (4) the remediation log is withheld until its final redaction
 pass exactly as the log ZIP withholds it, so in Job mode it cannot be followed live (`sbmig.log` can); (5) the words
-on a card are the upload card's words (a test compares the value words with the page's); 아니요 and no answer to
-the framework question cannot be told apart, because the upload sends nothing for either; (6) time on a card is
+on a card are the main page's words (a test compares them); "Spring Boot 최신화" and no choice cannot be told apart,
+because the upload sends nothing for either; (6) time on a card is
 since the upload (the server knows no other start), so it includes waiting. Not verified in Job mode on a cluster.
 The review of the same evening (v2.1z-fg) found four cards saying what was not so: a remediation that never
 started read as carried on, a restart of the web process reset 「올린 지」, a resumed remediation that succeeded
@@ -201,9 +200,9 @@ how many it left out.
   only that page offered has no page now, namely the form resuming a remediation that waits for confirmation or was stopped
   (the API stays), `result-verified.zip`, `fix.patch` and the log view.
 - Rules that are easy to break:
-  (1) **The wording of a run has a reference copy.** The functions that word a run, `CodeDiff`, `MdView`, `mdInto`, `cdChips`
-  and their styles came from the page before; `tests/web/test_agent_page.py` compares them with `tests/web/pages/classic.html`,
-  which many page tests read. It is not in the package: a change here is made there too.
+  (1) **The page tests run the page's own script.** `tests/web/test_agent_page.py` cuts the part without page elements
+  (`PURE`, between two marker comments) out of `agent.html` and runs it under node; other page tests import it or cut single
+  functions by name. Moving a function out of that part, or renaming one, breaks tests that say nothing about its place.
   (2) **Four steps are drawn from the engine's steps, never from time.** `stepItems` says what each engine step came to,
   `fourSteps` groups them: job and intake; analyze and plan; the phases before `verify`; `verify` and the remediation.
   A remediation-only run has the remediation third and `finalize` fourth. A step that did not run is never drawn done.

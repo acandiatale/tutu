@@ -28,11 +28,10 @@ def test_one_self_contained_file() -> None:
     assert PAGE.count("<script>") == 1 and PAGE.count("<style>") == 1
 
 
-def test_same_tokens_as_the_main_page() -> None:
-    main = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
+def test_the_tokens_of_the_page() -> None:
     for token in ("--blue: #1F5BD8", "--blue-deep: #0E2E6E", "--paper: #F4F7FC", "--line: #D5DEEE", "--ink: #13213A",
                   "--muted: #5E6E8C", "--radius: 12px", "--radius-s: 8px", '--sans: "Segoe UI", "Malgun Gothic"'):
-        assert token in main and token in STYLE, token
+        assert token in STYLE, token
     assert "font-variant-numeric: tabular-nums" in STYLE
 
 
@@ -164,7 +163,6 @@ def test_text_rules() -> None:
         assert not re.search("—|–|→|⇒|←", text), text
         assert not re.search(r"\bv2\.\d|20\d\d-\d\d-\d\d", text), text
     assert "app-" not in PAGE                                  # sample names stay in the fake server
-
 
 
 # ---- default order: newest received first (the owner, 2026-11-19: "접수받은 순서대로 … 최신이 제일 위로")

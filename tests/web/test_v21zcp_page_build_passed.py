@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import json
 
+from .test_agent_page import PURE
 from .test_v21zck_page_fw_done import (
-    NOTE,
     OLD,
-    OLD_NOTE,
     SCRIPT,
     TITLE,
     VERIFY_FAIL,
@@ -88,41 +87,34 @@ def test_the_reason_is_the_hand_over_line(tmp_path):
     assert out[3] is None
 
 
-def test_result_card_shows_the_reason_in_the_caution_box():
-    show = _function("showResult")
-    # the abort lines are untouched; the reason of a passed build fills the same box, through textContent only
-    assert "$('abortbox').hidden = !why; setText('aborttext', why);" in show
-    assert ("if (veto && veto.why) { $('abortbox').hidden = false; setText('aborttext', veto.why); "
-            "$('abortbox').classList.add('refused'); }") in show
-    assert "const veto = !why ? vetoOf(st) : null;" in show
-    assert "innerHTML" not in _function("vetoOf")
+@needs_node
+def test_result_card_shows_the_reason(tmp_path):
+    cases = [HOLLOW, {**HOLLOW, "exit_code": 3, "abort_reason": "x", "abort_reason_ko": "멈춘 이유"}, {**BASE, "open": 3}]
+    js = PURE + f"\nprocess.stdout.write(JSON.stringify({json.dumps(cases)}.map((st) => resultOf(st, null)).map((r) => [r.cls, r.why])));\n"
+    # the abort lines are untouched; the reason of a passed build takes the same place, in the caution tone
+    assert _node(js, tmp_path) == [["warn", HOLLOW_KO], ["warn", "멈춘 이유"], ["warn", ""]]
 
 
 @needs_node
 def test_the_build_step_of_a_passed_build_is_not_a_red_cross(tmp_path):
     body = f"""
-    const HOLLOW = {json.dumps(HOLLOW)};
-    // the verify phase ended ok (as in a real hollow reactor): the finished status leaves the check mark
-    reset(); journal({{event: 'phase_end', phase: 'verify', ok: true}}); finished(HOLLOW); out.push(snap());
+    const HOLLOW = {json.dumps(HOLLOW)}, FAIL = {json.dumps(VERIFY_FAIL)};
+    // the verify phase ended ok (as in a real hollow reactor): the finished status leaves the step alone
+    reset(); step('verify').state = 'done'; journal({{event: 'phase_end', phase: 'verify', ok: true}}); finished(HOLLOW); out.push(snap());
     // a verify phase_end that said failed, with a passed final build: the step is done, not a red cross
-    reset(); journal({json.dumps(VERIFY_FAIL)}); finished(HOLLOW); out.push(snap());
+    reset(); journal(FAIL); finished(HOLLOW); out.push(snap());
     // opened from the list: the status first, the journal after it
-    reset(); finished(HOLLOW); journal({json.dumps(VERIFY_FAIL)}); out.push(snap());
-    // an ordinary failed build and an old folder: the red cross as before
-    reset(); journal({json.dumps(VERIFY_FAIL)}); finished({{state: 'finished', success: false, exit_code: 2, build_passed: false}}); out.push(snap());
-    reset(); journal({json.dumps(VERIFY_FAIL)}); finished({{state: 'finished', success: false, exit_code: 2}}); out.push(snap());
-    // a framework run whose conversion is done keeps its warning mark
-    reset(); fwReduced = true; journal({json.dumps(VERIFY_FAIL)}); finished({{state: 'finished', success: false, exit_code: 2, conversion_complete: true, build_passed: false}}); out.push(snap());
+    reset(); finished(HOLLOW); journal(FAIL); out.push(snap());
+    // an ordinary failed build and an old folder
+    reset(); journal(FAIL); finished({{state: 'finished', success: false, exit_code: 2, build_passed: false}}); out.push(snap());
+    reset(); journal(FAIL); finished({{state: 'finished', success: false, exit_code: 2}}); out.push(snap());
+    // a framework run whose conversion is done keeps its caution mark
+    reset(true); journal(FAIL); finished({{state: 'finished', success: false, exit_code: 2, conversion_complete: true, build_passed: false}}); out.push(snap());
     """
-    out = _node(_rail_js(body), tmp_path)
-    assert out[0] == {"verify": [], "note": "빌드 검증 단계 끝"}
-    assert out[1]["verify"] == ["done"] and out[2]["verify"] == ["done"]
-    assert out[3] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[4] == {"verify": ["failed"], "note": OLD_NOTE}
-    assert out[5] == {"verify": ["buildwarn"], "note": NOTE}
+    assert _node(_rail_js(body), tmp_path) == ["done", "done", "done", "failed", "failed", "warn"]
 
 
 def test_list_line_and_title_use_the_same_describe():
-    # the list of 「지난 실행」 words each row with describe(run).short, the card with describe(st).text
-    assert "const s = describe(run);" in SCRIPT and "${esc(s.short)}" in SCRIPT
-    assert "const d = describe(st);" in SCRIPT
+    # the list words each row with headline(run).short, the card with headline(st).text; both come from describe()
+    assert "const d = describe(st), tail" in _function("headline")
+    assert "[headline(run).short, remShort(run)]" in SCRIPT and "let d = headline(st);" in _function("resultOf")

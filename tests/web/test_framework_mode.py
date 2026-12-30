@@ -26,8 +26,6 @@ from .test_jobmode_hardening import ZIP, Cluster, _mgr, _seed, _wait
 from .test_worker_env_pin import MAIN_KB, SHARED, _rewrite_record, fake_child, journal, pin, setup, worker_env  # noqa: F401
 from .uploads import runs_url
 
-PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
-SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 E2E = "artifacts.local-e2e.yml"
 FW_YML = 'framework:\n  artifacts: ["example-fw-core"]\n'
 CONFIGS = [E2E, "site.yml"]
@@ -464,75 +462,6 @@ def test_old_runs_read_as_before(tmp_path: Path, repo: Path):
         assert "framework_mode" not in st and "conversion" not in st and "conversion_skipped" not in st, rid
 
 
-# ---------------------------------------------------------------- the page
-def test_page_offers_the_choice_like_the_flow_choice():
-    intake = PAGE.split('class="card intake"', 1)[1].split("</section>", 1)[0]
-    pick = intake.split('<fieldset class="flowpick" id="fwpick" hidden>', 1)[1].split("</fieldset>", 1)[0]
-    assert '<legend id="fwpick-title">사내 프레임워크 프로젝트 처리 방법</legend>' in pick
-    assert '<input type="radio" name="framework_mode" id="fwmode-reduced" value="reduced" checked>' in pick
-    assert '<input type="radio" name="framework_mode" id="fwmode-convert" value="convert">' in pick
-    for text in ("JDK 21, Jakarta만 적용", "프레임워크는 그대로 둡니다. 빌드 오류는 고치지 않습니다.", "사내 규정으로 전환",
-                 "Spring Boot 프로젝트로 다시 만들고 사내 부모 pom을 적용한 뒤 빌드 오류를 고칩니다.",
-                 "프레임워크 프로젝트가 아니면 이 선택은 쓰이지 않습니다."):
-        assert text in pick, text
-    assert pick.count('class="flowopt') == 3 and "<select" not in pick     # upgrade, reduced, convert
-    # below the notice, the flow choice, the project name and the question
-    assert (intake.index('id="fwupload"') < intake.index('id="flowpick"') < intake.index('class="projfield"')
-            < intake.index('id="fwask"') < intake.index('id="fwpick"'))
-
-
-def test_page_choice_rules():
-    # the question is shown only when the server names a framework and can upgrade or convert, hidden for the
-    # remediation flow; the picker only below a 예 (tests/web/test_page_fw_question.py runs it)
-    assert "fwCfg.configured === true && (fwUpgradeOn() || fwConvertOn())" in SCRIPT
-    assert "function fwAskShown() { return fwChoiceOn() && chosenFlow() !== FLOW_REM; }" in SCRIPT
-    assert "$('fwpick').hidden = !ask || fwAnswer() !== 'yes';" in SCRIPT
-    assert "setDropLimit(); describeConfigs(); syncFwMode();" in SCRIPT
-    # preselected = the server's effective default, which is always among the shown options, also after a successful
-    # start (tests/web/test_page_fw_question.py runs it)
-    assert "if (!out.includes(fwServerMode())) out.push(fwServerMode());" in SCRIPT
-    assert "return shown.includes(fwServerMode()) ? fwServerMode() : shown[0];" in SCRIPT
-    assert SCRIPT.count("setFwChoice(fwDefault());") == 2
-    # the title and the reduced sub-line follow the configuration
-    assert "`${name} 프레임워크 프로젝트 처리 방법`" in SCRIPT
-    assert "'프레임워크는 그대로 둡니다. 빌드 오류도 고칩니다.'" in SCRIPT
-    # sent only after a 예, locked while uploading
-    assert "if (fwMode) q.set('framework_mode', fwMode);" in SCRIPT
-    assert "if (!fwAskShown() || fwAnswer() !== 'yes') return '';" in SCRIPT
-    assert "$('fwask').disabled = true; $('fwask').classList.add('locked');" in SCRIPT
-    assert "$('fwpick').disabled = true; $('fwpick').classList.add('locked');" in SCRIPT
-    assert "$('fwpick').disabled = false; $('fwpick').classList.remove('locked');" in SCRIPT
-    # the server's refusal of the choice is a toast, not a message under the project name
-    refusal = "if (r.status === 400 && d.message_ko && d.field === 'framework_mode') { toast(String(d.message_ko), true); return; }"
-    assert refusal in SCRIPT
-    assert SCRIPT.index(refusal) < SCRIPT.index("if (r.status === 400 && d.message_ko) { showProjectMsg(")
-
-
-def test_page_notices_of_a_conversion():
-    assert "`${name} 프레임워크 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환합니다.`" in SCRIPT
-    assert "'사내 프레임워크 프로젝트를 사내 규정의 Spring Boot 프로젝트로 전환합니다.'" in SCRIPT
-    # the upload notice follows the choice
-    upload = SCRIPT.split("function setUploadFramework(f) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "if (mode === FW_CONVERT) {" in upload and "picked ? convHead(name) :" in upload
-    # the run and result cards: from the status and from the journal event
-    assert "if (st.conversion && typeof st.conversion === 'object') setConversion(st.conversion);" in SCRIPT
-    assert "if (name === 'framework_converted') setConversion(ev);" in SCRIPT
-    render = SCRIPT.split("function renderFramework() {", 1)[1].split("\n  }\n", 1)[0]
-    assert "$(id).hidden = !fwReduced && !fwConv && !fwUp && !skip;" in render
-    assert "fwConv ? convHead(fwConv.name)" in render and "fwConv ? convBody(fwConv)" in render
-    # a converted run runs 재구성 / 구조 검토: no reduced scope, so placeSkipped draws nothing
-    conv = SCRIPT.split("function setConversion(src) {", 1)[1].split("\n  }\n", 1)[0]
-    assert "if (fwConv) { fwInfo = null; fwReduced = false; }" in conv and "placeSkipped();" in conv
-    assert "if (fw && fwConv) return;" in SCRIPT
-    assert "if (!fwReduced || railFlow === FLOW_REM) return;" in SCRIPT
-    # a new run starts without it
-    assert "resetRail(runFlow); setFramework(null); setConversion(null);" in SCRIPT
-    # values from a run go in as text
-    for fn in ("setConversion", "convBody", "convHead", "syncFwMode"):
-        body = SCRIPT.split(f"function {fn}(", 1)[1].split("\n  }\n", 1)[0]
-        assert "innerHTML" not in body and "insertAdjacentHTML" not in body, fn
-
-
 # ---------------------------------------------------------------- review follow-up
 def test_configs_report_the_effective_default(tmp_path: Path):
     """`framework.mode: convert` on a server that cannot convert reads as `reduced` (the engine applies the same
@@ -556,10 +485,6 @@ def test_an_explicit_convert_is_still_refused_where_the_default_says_convert(tmp
     client = TestClient(create_app(tmp_path / "out", repo, default_configs=CONFIGS))
     assert _post(client, f"name=p.zip&{CFG_Q}&framework_mode=convert").status_code == 400
     assert _post(client, f"name=p.zip&{CFG_Q}").status_code == 202        # nothing chosen: the effective default
-
-
-def test_page_preselects_from_the_reported_default():
-    assert "return shown.includes(fwServerMode()) ? fwServerMode() : shown[0];" in SCRIPT
 
 
 @pytest.mark.parametrize("changes,named", [({"framework_mode": "bogus"}, "framework_mode"),
