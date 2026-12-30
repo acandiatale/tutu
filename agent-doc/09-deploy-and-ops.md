@@ -13,7 +13,7 @@ node / journal / log / report 이벤트 → 보고서와 결과 ZIP 내려받기
 
 - 메인 화면 `/`(`sbmig/web/static/agent.html` 한 파일, 폰트·CDN 없음): 업그레이드 방식 셋 중 하나 → 프로젝트명(필수, `runs.PROJECT_RE`: 영문·숫자·`_`·`-` 30자; 어기면 400) + zip →
   `업그레이드 시작` → 네 단계와 진행 기록 → 업그레이드·취약점 조치별 보고서·결과 ZIP(업그레이드는 코드 변경도). 「추가 설정」의 진행 방식: 전체 진행(기본, 이관 후 조치) / 취약점 조치만([11](11-remediations.md)).
-  이전 화면은 `/classic`(`index.html`, 링크 없음): 로그 탭과 조치 이어서 진행은 여기에만 있다.
+  화면은 이것과 관리자 페이지(`/admin`)뿐이다. 멈춘 조치의 재개는 API만 있다(`POST /api/remediations/<id>/resume`, [11](11-remediations.md)).
   설정 파일은 서버가 정한다: `sbmig serve --config <이름>`(여러 번) 또는 `SBMIG_WEB_CONFIGS=a.yml,b.yml`, 없으면 `config/artifacts.yml` →
   `artifacts.local-e2e.yml` 중 있는 것(`GET /api/configs`의 `default`). 고급 설정(숨김, 그 값은 안 보냄)과 그 밖의 파일 목록은 화면에 없다(파일은 관리자 페이지).
   시작은 파일과 맞는 이름이 있어야 눌린다. 실행 폴더 `<프로젝트명>-YYYYmmdd-HHMMSS-<hex 6>`(`ls /data/out | grep <프로젝트명>`; 예전 이름도 그대로),

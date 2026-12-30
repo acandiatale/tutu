@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import sbmig.web
 from sbmig.web import RunManager, contract, create_app
 from sbmig.web.contract import RequestRecord
 from sbmig.web.k8s import job_name
@@ -21,7 +20,7 @@ from .test_app import _sse, _zip_bytes, fake_body, repo  # noqa: F401
 from .test_jobmode_hardening import ZIP, Cluster, _mgr, _seed, _wait
 from .uploads import PROJECT
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 NOW = datetime(2026, 11, 12, 9, 30, 5)
 DNS1123 = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")

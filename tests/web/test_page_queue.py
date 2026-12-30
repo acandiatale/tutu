@@ -1,4 +1,4 @@
-"""v2.1z-ae (2026-11-10): up to N build Jobs at a time, the rest wait — the page (`sbmig/web/static/index.html`) tells a waiting
+"""v2.1z-ae (2026-11-10): up to N build Jobs at a time, the rest wait — the page (`tests/web/pages/classic.html`) tells a waiting
 person that they wait, how many are ahead and that the run starts by itself, from `parallel` / `queue` in the status answers; a
 notice on the upload card says when every slot is taken. Static checks on the page source (the browser behaviour was checked
 with a headless Chromium when the page changed); `tests/web/test_app.py` already pins the offline rule for `src="http` /
@@ -8,9 +8,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import sbmig.web
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 
 
 def test_page_reads_parallel_and_queue() -> None:

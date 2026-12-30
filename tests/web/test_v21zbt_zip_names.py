@@ -22,7 +22,6 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-import sbmig.web
 from sbmig.core.config import PACKAGE_ROOT
 from sbmig.web import create_app
 from sbmig.web.contract import ControlState, RequestRecord, zip_download_name
@@ -30,7 +29,7 @@ from sbmig.web.runs import RunManager
 
 from .uploads import runs_url
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(NODE is None, reason="node is not installed")

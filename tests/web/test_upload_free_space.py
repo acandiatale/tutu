@@ -75,5 +75,5 @@ def test_enough_space_or_a_zero_floor_lets_the_upload_through(tmp_path, repo, mo
 
 
 def test_the_page_has_a_korean_sentence_for_507():
-    page = (PACKAGE_ROOT / "sbmig" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+    page = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
     assert "r.status === 507" in page and "저장 공간이 부족" in page

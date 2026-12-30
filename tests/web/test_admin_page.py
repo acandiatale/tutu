@@ -29,7 +29,7 @@ def test_one_self_contained_file() -> None:
 
 
 def test_same_tokens_as_the_main_page() -> None:
-    main = (STATIC / "index.html").read_text(encoding="utf-8")
+    main = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
     for token in ("--blue: #1F5BD8", "--blue-deep: #0E2E6E", "--paper: #F4F7FC", "--line: #D5DEEE", "--ink: #13213A",
                   "--muted: #5E6E8C", "--radius: 12px", "--radius-s: 8px", '--sans: "Segoe UI", "Malgun Gothic"'):
         assert token in main and token in STYLE, token

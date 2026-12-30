@@ -313,7 +313,7 @@ also written here.
 
 ## 10. Web app and Job mode
 
-`sbmig serve` (uvicorn `sbmig.web.app:app`) serves one HTML page (`sbmig/web/static/index.html`, no CDN) and streams `status`,
+`sbmig serve` (uvicorn `sbmig.web.app:app`) serves one HTML page (`sbmig/web/static/agent.html`, no CDN) and streams `status`,
 `node`, `journal`, `log`, `report` events over SSE. The config files every upload runs with are the server's choice
 (`sbmig serve --config` / `SBMIG_WEB_CONFIGS`). Stop takes effect between graph nodes. The token guard refuses with 403 any
 request other than GET / HEAD / OPTIONS that carries `Sec-Fetch-Site: cross-site` or an `Origin` whose host is not the request's
@@ -338,7 +338,7 @@ before the body is read (400 otherwise; rule and sentences in `deploy/README.md`
 `web-status.json` and the journal's `web_run`. A run directory is named `<project>-YYYYmmdd-HHMMSS-<6 hex>`; `job_name` cuts the
 front of a long id and keeps the timestamp tail (also for `…-rem<attempt>`). Older folders (`run-…`, `web-…`, file-name slugs) keep working.
 
-The page renders the reports itself (`MdView` in `index.html`: DOM nodes only, links only `http(s)` and files of the run,
+The page renders the reports itself (`MdView` in `agent.html`: DOM nodes only, links only `http(s)` and files of the run,
 images never loaded) in the result card and a large dialog, with the raw text one click away. A person receives
 `migration-report.md` / `.json` and `remediation-report.md` / `.json` (`runs.DOWNLOAD_NAMES`, the remediation files
 route's `?download=1`); inside the run directory the files keep their names (`report.md`, `report.json`,

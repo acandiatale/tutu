@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-import sbmig.web
 from sbmig.web import RunManager, contract, create_app, worker
 from sbmig.web.contract import OWNER_LABEL, RUN_LABEL, RequestRecord
 from sbmig.web.k8s import job_name
@@ -23,7 +22,7 @@ from .test_jobmode_hardening import ZIP, Cluster, _mgr, _seed, _state, _wait
 from .test_worker_env_pin import MAIN_KB, SHARED, _rewrite_record, fake_child, journal, pin, setup, worker_env  # noqa: F401
 from .uploads import runs_url
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 CFG = "configs=artifacts.local-e2e.yml"
 

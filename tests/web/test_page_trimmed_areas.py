@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-PAGE = (Path(__file__).resolve().parents[2] / "sbmig" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 
 
 def test_advanced_settings_are_hidden_but_their_fields_stay_for_the_start_request():

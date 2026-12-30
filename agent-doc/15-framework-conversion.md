@@ -201,7 +201,7 @@ restored` 가 붙는다. 뒤쪽이면 작업 트리를 믿지 말고 실행을 �
 | pom·애플리케이션 클래스·`application.yml` | `sbmig/fwconvert/skeleton.py`, DB 연결 읽기는 `sbmig/fwconvert/datasource.py` |
 | SQL 파일, 서비스 XML, 생성 클래스, 화면 복사, ajax | `sbmig/fwconvert/` 의 해당 모듈(`docs/FW-CONVERT.md` 8절 표) |
 | 회사 낱말(activity 클래스, 외부 호출 낱말, 위험 점수) | 회사 yml 의 `convert.rules`(코드가 아니다) |
-| 화면의 선택과 안내 | `sbmig/web/static/index.html`, `sbmig/web/runs.py`(`convert_available`), `sbmig/web/app.py` |
+| 화면의 선택과 안내 | `sbmig/web/static/agent.html`, `sbmig/web/runs.py`(`convert_available`), `sbmig/web/app.py` |
 | 처리 방법 값의 전달 | `sbmig/web/contract.py`, `sbmig/web/worker.py`, `sbmig/cli.py` |
 
 규칙을 바꾸면 `docs/FW-CONVERT.md` 도 고친다. 새 확인 항목 꼬리표는 보고서 묶음(`CONVERT_GROUPS`)에도 한 줄을 더한다.

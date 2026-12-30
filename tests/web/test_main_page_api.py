@@ -1,4 +1,4 @@
-"""The server side of the page: `GET /` and `GET /classic`, `GET /api/me`, `POST /api/inspect`.
+"""The server side of the page: `GET /` and `GET /admin`, `GET /api/me`, `POST /api/inspect`.
 
 Made-up values only: SSO answers on `sso.example.invalid`, the framework `com.example.fw:example-fw-core`."""
 from __future__ import annotations
@@ -92,8 +92,8 @@ def _sso_app(tmp_path, monkeypatch, body, item: str | None = "2", **kw):
 COOKIE = {"cookie": f"{KEY}={SID}"}
 
 
-# ── GET / and GET /classic ───────────────────────────────────────────────────────────────────────────────────────
-PAGES = {"/": "agent.html", "/index.html": "agent.html", "/classic": "index.html"}
+# ── GET / and GET /admin ─────────────────────────────────────────────────────────────────────────────────────────
+PAGES = {"/": "agent.html", "/index.html": "agent.html", "/admin": "admin.html"}
 
 
 def test_the_pages_are_static_files_or_a_plain_404(tmp_path, monkeypatch):
@@ -103,7 +103,11 @@ def test_the_pages_are_static_files_or_a_plain_404(tmp_path, monkeypatch):
         r = c.get(path)
         assert r.status_code == 200 and r.text == (static / name).read_text(encoding="utf-8"), path
         assert r.headers["content-type"] == "text/html; charset=utf-8" and r.headers["cache-control"] == "no-store"
-    assert c.get("/temp").status_code == 404 and c.get("/agent").status_code == 404
+    for gone in ("/classic", "/static/index.html", "/temp", "/agent"):
+        assert c.get(gone).status_code == 404, gone
+    # these two pages are all the package has, and the page addresses are these three
+    assert sorted(p.name for p in static.iterdir()) == ["admin.html", "agent.html"]
+    assert set(app_mod.PAGE_PATHS) == set(PAGES) and len(app_mod.PAGE_PATHS) == 3
     monkeypatch.setattr(app_mod, "STATIC_DIR", tmp_path)
     for path, name in PAGES.items():
         r = c.get(path)

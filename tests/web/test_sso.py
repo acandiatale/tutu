@@ -257,7 +257,7 @@ def test_api_without_session_is_401_with_sso_true(tmp_path, repo, sso_env):
     app, _ = _app(tmp_path, repo, FakeSso())
     c = _client(app)
     for method, path in (("GET", "/api/runs"), ("GET", "/api/configs"), ("POST", "/api/runs/x/stop"),
-                         ("GET", "/static/index.html"), ("HEAD", "/")):
+                         ("GET", "/static/agent.html"), ("HEAD", "/")):
         r = c.request(method, path)
         assert r.status_code == 401, path
         if method != "HEAD":
@@ -843,9 +843,10 @@ def test_sso_probe_not_configured_or_refused_is_3(monkeypatch):
 # ── pages and deploy ──────────────────────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("page", ["index.html", "admin.html"])
+@pytest.mark.parametrize("page", ["pages/classic.html", "agent.html", "admin.html"])
 def test_the_page_wraps_fetch_once(page):
-    text = (Path(sso.__file__).parent / "static" / page).read_text(encoding="utf-8")
+    folder = Path(__file__).resolve().parent if "/" in page else Path(sso.__file__).parent / "static"
+    text = (folder / page).read_text(encoding="utf-8")
     assert text.count("window.fetch = async") == 1 and "body.sso === true" in text
     assert "location.assign('/')" in text and "sessionStorage" in text and "10000" in text
     head = text[text.index("<script>"):]

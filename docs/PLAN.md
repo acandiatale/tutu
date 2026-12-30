@@ -3625,3 +3625,12 @@ Contract: docs/INTERFACES.md "v2.1z-gi".
 | A real sign-on, a cluster, browsers other than Chromium | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gj".
+
+## Status — 2026-12-30, the page before the workspace page is no longer served (v2.1z-gk)
+
+| Part | State |
+|---|---|
+| `GET /classic` removed; the old page file is out of the package; `sbmig/web/static/` holds the main page and the admin page | done |
+| Resuming a remediation that waits for confirmation from a page | not built: the API only |
+
+Contract: docs/INTERFACES.md "v2.1z-gk".

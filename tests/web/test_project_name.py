@@ -38,7 +38,7 @@ from sbmig.web.runs import PROJECT_RE, RUN_ID_RE, check_project, resume_job_name
 from .test_jobmode_hardening import ZIP, Cluster, _mgr, _wait
 from .uploads import PROJECT, runs_url
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 ADMIN_PAGE = (Path(sbmig.web.__file__).parent / "static" / "admin.html").read_text(encoding="utf-8")
 DNS1123 = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")

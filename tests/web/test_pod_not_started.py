@@ -20,7 +20,6 @@ from pathlib import Path
 
 import pytest
 
-import sbmig.web
 import sbmig.web.runs as runs_mod
 from sbmig.core.config import PACKAGE_ROOT
 from sbmig.core.workspace import STOP_REQUEST_FILE
@@ -33,7 +32,7 @@ from .test_jobmode_hardening import TEMPLATE, ZIP, Cluster, _journal, _seed, _st
 from .test_remediation_resume import finished_run, resume_state
 
 CFG = ["artifacts.local-e2e.yml"]
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 
 
 @pytest.fixture

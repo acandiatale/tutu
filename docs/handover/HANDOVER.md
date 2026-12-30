@@ -311,7 +311,7 @@ PC의 웹 실행은 `out/web/<실행 id>/`, 명령으로 돌린 실행은 `out/<
 
 - 8,000줄이 넘는 파일: `sbmig/loop/orchestrator.py`(약 9,600), `sbmig/loop/fixloop.py`(약 8,600)
 - 5,000줄이 넘는 파일: `sbmig/restructure/restructurer.py`(약 7,400), `sbmig/report/markdown.py`(약 5,300), `sbmig/report/i18n.py`(약 5,100)
-- 3,500줄이 넘는 파일: `sbmig/remediations/graph.py`(약 4,300), `sbmig/web/static/index.html`(약 4,200), `sbmig/report/guide_ko.py`(약 4,000), `sbmig/web/runs.py`(약 3,700)
+- 3,500줄이 넘는 파일: `sbmig/remediations/graph.py`(약 4,300), `sbmig/report/guide_ko.py`(약 4,000), `sbmig/web/runs.py`(약 3,700)
 
 ### 먼저 읽을 파일 열 개
 1. `sbmig/graph/engine.py`: 짧습니다. 단계가 어떤 순서로 이어지는지 한눈에 보입니다.
@@ -336,7 +336,7 @@ PC의 웹 실행은 `out/web/<실행 id>/`, 명령으로 돌린 실행은 `out/<
 | 라이브러리의 Jakarta 빌드 찾기 | `sbmig/build/jakarta_discovery.py`, `knowledge/libraries/jakarta_libraries.yml` |
 | 요청자 보고서 문장 바꾸기 | `sbmig/report/guide_ko.py`, `sbmig/report/i18n.py` |
 | 결과 줄과 종료 코드 | `sbmig/report/result_line.py` |
-| 화면과 관리자 페이지 | `sbmig/web/static/agent.html`(메인 화면), `sbmig/web/static/index.html`(이전 화면, `/classic`), `sbmig/web/app.py`, `sbmig/web/static/admin.html`, `sbmig/web/admin.py` |
+| 화면과 관리자 페이지 | `sbmig/web/static/agent.html`(메인 화면), `sbmig/web/app.py`, `sbmig/web/static/admin.html`, `sbmig/web/admin.py` |
 | Job이 뜨지 않을 때 | `sbmig/web/k8s.py`, `sbmig/web/worker.py`, `deploy/k8s/81-web-job.template.yaml` |
 | 올릴 버전 고르는 규칙 | `sbmig/remediations/planner.py` |
 
@@ -519,7 +519,7 @@ ConfigMap에 환경 변수를 새로 넣으면 81번 틀에도 한 줄을 더해
 
 ### 결정이 필요한 것
 - 업그레이드가 만드는 시작 클래스의 `scanBasePackages` 값을 바꿀지 정해야 합니다. 지금은 실행이 만든 클래스들의 패키지입니다.
-- 이전 메인 화면을 `/classic`에 계속 둘지 정해야 합니다. 대기 중인 취약점 조치를 이어서 진행하는 입력은 그 화면에만 있습니다.
+- 확인을 기다리는 취약점 조치를 이어서 진행하는 입력을 메인 화면에 넣을지 정해야 합니다. 지금은 그 입력이 있는 화면이 없고 `POST /api/remediations/{id}/resume` 호출로만 이어 갈 수 있습니다.
 - 프로젝트 밖 파일을 옮기지 못하면 멈추는 규칙이 원하는 동작인지 확인해야 합니다. 멈추는 조건은 좁혀 둔 상태입니다.
 - 스크립트만 있는 배치 폴더와 WAR에 의존하는 EAR을 실행에서 뺄지 정해야 합니다. 지금은 함께 빌드합니다.
 - 조치의 저장소 경계 점검 `remediation.foreign_repository`를 회사 설정에서 어떤 값으로 둘지 정해야 합니다.

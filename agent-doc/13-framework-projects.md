@@ -214,7 +214,7 @@ profile·속성 선언)는 `direct`로 적고, 더 깊은 노드는 `transitive`
 | 보호 키, 가드, javax 차단, 제안 문장 | `sbmig/loop/fixloop.py` (`_framework_guard`, `_framework_javax_block`, `framework_owner_suggestion`, `framework_via_suggestions`) |
 | 프롬프트 | `sbmig/fix/prompts/script_system_v1.md`, `sbmig/fix/context.py` |
 | 보고서 절, 결과 줄 | `sbmig/report/markdown.py` (`framework_lines`, 한국어 안내서 `sbmig/report/guide_ko.py`가 같은 함수를 부름), `sbmig/report/result_line.py` (`run_scope`), 한국어 `sbmig/report/i18n.py` |
-| 화면 | `sbmig/web/static/index.html` (`setFramework`, `SKIP_STEPS`, `fwBody`, `remBuildOnly`, `remUnconfirmed`, `remShort`), `sbmig/web/runs.py` (`framework_info`) |
+| 화면 | `sbmig/web/static/agent.html` (`fwLine`, `fwBody`, `wayOf`, `remBuildOnly`, `remShort`), `sbmig/web/runs.py` (`framework_info`) |
 | 조치의 `framework` 그룹 | `sbmig/remediations/inhouse.py` (`InhouseKeys`, `framework_patterns`) |
 
 픽스처: `fixtures/projects/fw-pom-ms949`, `fixtures/projects/fw-direct`, `fixtures/projects/fw-parent`, `fixtures/projects/fw-transitive`, `fixtures/projects/fw-transitive-note`

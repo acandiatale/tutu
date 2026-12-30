@@ -84,7 +84,7 @@ def test_without_a_token_only_loopback_clients_are_served(tmp_path, repo):
 def test_token_required_bearer_cookie_and_query(tmp_path, repo):
     app = create_app(tmp_path / "out", repo, token=TOKEN)
     anon = TestClient(app, client=("10.20.30.40", 5000))
-    for path in ("/api/runs", "/api/configs", "/api/threads", "/api/runs/x/files/result.zip", "/static/index.html"):
+    for path in ("/api/runs", "/api/configs", "/api/threads", "/api/runs/x/files/result.zip", "/static/agent.html"):
         r = anon.get(path)
         assert r.status_code == 401, path
     assert anon.get("/").status_code == 401 and "?token=" in anon.get("/").text

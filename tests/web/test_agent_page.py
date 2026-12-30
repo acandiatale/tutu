@@ -1,8 +1,8 @@
 """The page (`sbmig/web/static/agent.html`, `GET /`, contract v2.1z-gh).
 
 One offline file, Korean texts, server text only as text. The part of its script that builds no element (names, errors, the
-ZIP reader, steps, result) is cut out and run by node. The code it shares with `index.html` (`GET /classic`) is compared line
-for line, so that both pages keep saying the same thing about a run."""
+ZIP reader, steps, result) is cut out and run by node. The code it shares with the page before it (the reference copy
+`tests/web/pages/classic.html`, not served) is compared line for line."""
 from __future__ import annotations
 
 import base64
@@ -21,7 +21,7 @@ import sbmig.web
 
 STATIC = Path(sbmig.web.__file__).parent / "static"
 PAGE = (STATIC / "agent.html").read_text(encoding="utf-8")
-MAIN = (STATIC / "index.html").read_text(encoding="utf-8")
+MAIN = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 MARKUP = PAGE.split("<script>", 1)[0]
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 STYLE = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]

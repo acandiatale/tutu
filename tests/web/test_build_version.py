@@ -17,7 +17,7 @@ from sbmig.web import contract, worker
 from sbmig.web.app import create_app
 
 ROOT = Path(__file__).resolve().parents[2]
-PAGE = (ROOT / "sbmig" / "web" / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 NODE = shutil.which("node")
 ENV = contract.IMAGE_VERSION_ENV

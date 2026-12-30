@@ -18238,3 +18238,19 @@ new colour variables for marks (the page's text colours are too dark on a mark t
 
 **Limits.** The mark is colour only (the state is written in the row beside it). Not looked at with a real sign-on, in a
 cluster, or in a browser other than Chromium.
+
+## v2.1z-gk — the page before the workspace page is no longer served
+
+**What the user asked.** Keep the admin page and the main page, delete the rest; this is what is deployed.
+
+**Change.** `GET /classic` is gone (404), and the old page's file is no longer in the package, so `/static/index.html` is
+404 too. `sbmig/web/static/` holds `agent.html` and `admin.html`. `PAGE_PATHS` is `("/", "/index.html", "/admin")`;
+`GET /` and `GET /index.html` serve the main page as before. No API route changed.
+
+**What no page offers any more.** The old page was the only one with: the form that resumes a remediation waiting for
+confirmation (also one stopped or interrupted that can be resumed), the downloads `result-verified.zip` and `fix.patch`,
+and the log view. The routes behind them are unchanged: a waiting remediation is resumed with
+`POST /api/remediations/{id}/resume`, and the two files are still served under the run's files. The main page keeps
+its sentence that tells the requester to ask the operator.
+
+**Unchanged.** The main page, the admin page, sign-on, every API route.

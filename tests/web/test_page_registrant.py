@@ -1,4 +1,4 @@
-"""v2.1z-ei, the main page (`sbmig/web/static/index.html`): with the registry of registrants on, each signed-on person
+"""v2.1z-ei, the main page (`tests/web/pages/classic.html`): with the registry of registrants on, each signed-on person
 sees only the runs they registered. The page says whose runs the list shows (`person` in the list answer), shows the
 server's Korean sentence when the registry cannot be reached (503 `registry_unavailable`) or the person is unknown
 (403 `no_person`) where the person looks, and a run address that is not the person's (404 `{"error": "unknown run"}`,
@@ -16,9 +16,8 @@ from pathlib import Path
 
 import pytest
 
-import sbmig.web
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 STYLE = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
 NODE = shutil.which("node")

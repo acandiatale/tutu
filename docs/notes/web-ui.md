@@ -45,7 +45,7 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   the phases from a LangGraph `StateGraph` (`sbmig/graph/`, nodes intake → analyze → plan → phase×N → finalize;
   `inline` is the old loop, reports are identical by test); the web UI is FastAPI (`uvicorn sbmig.web.app:app` or
   `sbmig serve`), runs migrations in-process through `stream_graph` (one worker thread per run, per-run `sbmig.log`
-  by thread filter) and streams `node` / `journal` / `log` / `report` events over SSE to `sbmig/web/static/index.html`
+  by thread filter) and streams `node` / `journal` / `log` / `report` events over SSE to the page
   (one file, vanilla HTML / CSS / JS, no web font or CDN — the company network is offline; redesigned 2026-11-05 in the
   company's blue: drop zone → stage rail → 진행 기록 / 로그 tabs → two download buttons report.md / result.zip; the log
   pane keeps a ring buffer and renders ≤ 1,500 lines, the fix for the browser lag). The config files every upload runs with
@@ -79,7 +79,7 @@ while the tab is visible. Rules that came out of it: (1) polling, not a stream: 
 (2) the log route never walks the output folder (one `lstat` of the run's own folder), and `live` rescans folders
 only every 30 s; (3) no person's id in either answer; (4) the remediation log is withheld until its final redaction
 pass exactly as the log ZIP withholds it, so in Job mode it cannot be followed live (`sbmig.log` can); (5) the words
-on a card are the upload card's words (a test compares the value words with `index.html`); 아니요 and no answer to
+on a card are the upload card's words (a test compares the value words with the page's); 아니요 and no answer to
 the framework question cannot be told apart, because the upload sends nothing for either; (6) time on a card is
 since the upload (the server knows no other start), so it includes waiting. Not verified in Job mode on a cluster.
 The review of the same evening (v2.1z-fg) found four cards saying what was not so: a remediation that never
@@ -194,13 +194,16 @@ how many it left out.
   Not built: assigning old runs to a person; an administrator's view of everything on the main page; sharing a
   run with a colleague; removing registry rows when run folders are deleted.
 
-### The page is a workspace, and the page before it stays at `/classic` (2026-12-30, v2.1z-gh).
+### The page is a workspace (2026-12-30, v2.1z-gh).
 - Asked: the front-end design the company confirmed, as the main page. `/` and `/index.html` serve
-  `sbmig/web/static/agent.html`; the page before it is kept unchanged at `/classic` (`index.html`, linked from nowhere). The
-  trial chat-style page (v2.1z-fe) is gone; its rules live on here (contract `docs/INTERFACES.md` "v2.1z-gh").
+  `sbmig/web/static/agent.html`; with `/admin` it is all the server serves. The trial chat-style page (v2.1z-fe) is gone; its
+  rules live on here (contract `docs/INTERFACES.md` "v2.1z-gh"). The page before it is not served either (v2.1z-gk): what
+  only that page offered has no page now, namely the form resuming a remediation that waits for confirmation or was stopped
+  (the API stays), `result-verified.zip`, `fix.patch` and the log view.
 - Rules that are easy to break:
-  (1) **Two pages, one wording.** The functions that word a run, `CodeDiff`, `MdView`, `mdInto`, `cdChips` and their
-  styles are COPIES of `index.html`'s; `tests/web/test_agent_page.py` compares them: change both files together.
+  (1) **The wording of a run has a reference copy.** The functions that word a run, `CodeDiff`, `MdView`, `mdInto`, `cdChips`
+  and their styles came from the page before; `tests/web/test_agent_page.py` compares them with `tests/web/pages/classic.html`,
+  which many page tests read. It is not in the package: a change here is made there too.
   (2) **Four steps are drawn from the engine's steps, never from time.** `stepItems` says what each engine step came to,
   `fourSteps` groups them: job and intake; analyze and plan; the phases before `verify`; `verify` and the remediation.
   A remediation-only run has the remediation third and `finalize` fourth. A step that did not run is never drawn done.
@@ -209,8 +212,8 @@ how many it left out.
   (4) **A choice is sent only when the person made it.** The first card and "취약점 조치만" send no `framework_mode`.
   Reading back is harder: a finished run reports `framework_mode` also when nobody chose one (the report holds the
   server's default), so `wayOf` takes a value equal to the default as a choice only with a record of the framework.
-  (5) **No server log line for a requester.** The page does not read the `log` and `console` events; `/classic` shows them.
-  Resuming a remediation that waits is also only there.
+  (5) **No server log line for a requester.** The page does not read the `log` and `console` events; the admin
+  page shows the log.
   (6) **The ZIP check before the run is a hint.** The page reads the poms out of the ZIP in the browser and asks
   `POST /api/inspect`; the answer is one line under the input and stops nothing. The check answers `true` only for what
   the run itself counts (a matching `<parent>` alone is `null`). A pom the browser could not read is "cannot tell".
@@ -226,7 +229,7 @@ how many it left out.
   remediation's files for 「취약점 조치」; a button is `disabled` until its own file exists. Only a
   remediation-only run whose remediation wrote no report (a refused one) opens the run's own report there.
   (11) **The hint of a run that waits to start does not say where it executes**: a sentence about a pod or a cluster
-  (`hint_ko`) is replaced by a general one; `/classic` still shows it. A stop or abort reason is never replaced: "컨테이너"
+  (`hint_ko`) is replaced by a general one. A stop or abort reason is never replaced: "컨테이너"
   or "job" in it may be the project's own word, and the requester would read a false cause.
   (12) **The round mark of a sidebar row** comes from `markOf` only: blue = going on, green = succeeded, orange = ended
   midway (also a whole run whose remediation did not finish), red = left nothing (a refusal, an error). It is decoration: the

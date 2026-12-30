@@ -49,7 +49,7 @@
 
 ## 3. 브라우저가 지나는 길
 
-1. 세션 없이 화면(`/`, `/index.html`, `/classic`, `/admin` 의 GET)을 열면 303 으로 로그인 주소에 보낸다.
+1. 세션 없이 화면(`/`, `/index.html`, `/admin` 의 GET)을 열면 303 으로 로그인 주소에 보낸다.
    주소는 로그인 주소(기본 주소 + `LOGIN_PATH`. `REDIRECT_URL` 이 있으면 그 값) + `?`(이미 `?` 가 있으면 `&`) + `redir_url=<인코딩한 돌아올 주소>` 다. 이미 남은 `sbmig_sso` 쿠키는 지운다.
 2. SSO 는 로그인 뒤 브라우저를 `/valid` 로 돌려보낸다. 회사 SSO 는 `application/x-www-form-urlencoded` 폼 POST 로 보낸다(GET 도 받는다).
    `/valid` 는 `SsoGuard` 가 직접 처리하고 앱이나 다른 사이트 검사에 가지 않는다.
@@ -69,7 +69,7 @@
    - 다른 화면 요청은 1 처럼 로그인 주소로 보낸다. API 는 401 JSON `{"error": "SSO sign-on required: …", "sso": true}`.
    - 웹소켓은 1008 로 닫는다. SSE 는 순수 ASGI 라 그대로 흐른다.
 6. 이동하는 곳은 설정한 로그인 주소, `/?sso=ok`, 그리고 표시를 뺀 같은 화면 주소(경로는 화면 주소 목록의 값)뿐이다. 요청에서 온 값이 다른 호스트로 보내지 않는다.
-7. 페이지(`index.html`, `admin.html`)는 `fetch` 를 한 번 감싼다. 401 의 JSON 에 `sso: true` 가 있으면 `location.assign('/')` 로 다시 로그인하게 한다(10 초에 한 번까지).
+7. 페이지(`agent.html`, `admin.html`)는 `fetch` 를 한 번 감싼다. 401 의 JSON 에 `sso: true` 가 있으면 `location.assign('/')` 로 다시 로그인하게 한다(10 초에 한 번까지).
 
 `SBMIG_SSO_RETURN_URL` 이 없으면 돌아올 주소를 요청의 `Host` 로 만든다. `Host` 에 `[A-Za-z0-9.:-[]]` 밖의 문자가 있으면 400 안내 화면이다.
 
@@ -161,7 +161,7 @@ SSO 로그인 위에서 동작한다. 누가 어느 실행을 올렸는지 웹 �
   답의 항목 수, 찾은 번호, 어긴 규칙만 있고 값은 없다. 번호가 틀렸다면 6 절의 `sso user:` 줄에서 사용자 ID 가 몇 번째인지 보고 `SBMIG_SSO_PERSON_ITEM` 을 고친다.
 - **지키는 주소**: `/api/runs/<id>…` 와 `/api/remediations/<id>…`(정확히 `/api/remediations/readiness` 는 빼고). 그 사람이 등록하지 않은 id 는 남의 것이든,
   기록이 없든, 없는 실행이든 모두 같은 404 `{"error": "unknown run"}`(`Cache-Control: no-store`)이고 앱까지 가지 않는다. 목록(`GET /api/runs`,
-  `GET /api/remediations`)은 그 사람의 실행만으로 만들고, 실행 목록의 답에는 `person` 이 붙는다. 이전 화면(`/classic`)은 목록 위에 「<사용자 ID> 님이 등록한 프로젝트만 보입니다.」를 보인다.
+  `GET /api/remediations`)은 그 사람의 실행만으로 만들고, 실행 목록의 답에는 `person` 이 붙는다.
   메인 화면에서는 관리자도 자기 실행만 본다. 관리자 페이지(`/admin/api/…`)는 지키지 않으며 모든 실행과 등록자 칸을 보인다(기록이 없으면 `-`, 단독 조치는 그 표의 줄이 아니다).
   켜져 있는 동안 스레드 덤프 `GET /api/threads` 는 403 이다. 대신 `kubectl -n agent exec deploy/sbmig -- sh -c 'kill -USR1 1'`(이미지에 `kill` 프로그램이
   없어 셸을 거친다. `-c` 가 없으면 파드 주석으로 `agent` 컨테이너에 가고, 서버가 그 컨테이너의 PID 1)을 보내면 로그에 `thread dump written to out/threads-<시각>.txt …` 가 남는다(컨테이너 안 `/app/out`; 못 쓰면 덤프가 로그에 나온다).

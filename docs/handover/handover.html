@@ -326,7 +326,7 @@ h2,h3{break-after:avoid}.flow>li,tr,.callout,.intro{break-inside:avoid}thead{dis
 <p>아래 파일은 처음부터 끝까지 읽지 마세요. <a href="../workflow/codemap.html">코드맵</a>이나 <code>docs/workflow/</code>의 호출 표에서 함수를 찾고 그 자리만 읽습니다.</p>
 <ul><li>8,000줄이 넘는 파일: <code>sbmig/loop/orchestrator.py</code>(약 9,600), <code>sbmig/loop/fixloop.py</code>(약 8,600)</li>
 <li>5,000줄이 넘는 파일: <code>sbmig/restructure/restructurer.py</code>(약 7,400), <code>sbmig/report/markdown.py</code>(약 5,300), <code>sbmig/report/i18n.py</code>(약 5,100)</li>
-<li>3,500줄이 넘는 파일: <code>sbmig/remediations/graph.py</code>(약 4,300), <code>sbmig/web/static/index.html</code>(약 4,200), <code>sbmig/report/guide_ko.py</code>(약 4,000), <code>sbmig/web/runs.py</code>(약 3,700)</li></ul>
+<li>3,500줄이 넘는 파일: <code>sbmig/remediations/graph.py</code>(약 4,300), <code>sbmig/report/guide_ko.py</code>(약 4,000), <code>sbmig/web/runs.py</code>(약 3,700)</li></ul>
 <h3 id="먼저-읽을-파일-열-개">먼저 읽을 파일 열 개</h3>
 <ol><li><code>sbmig/graph/engine.py</code>: 짧습니다. 단계가 어떤 순서로 이어지는지 한눈에 보입니다.</li>
 <li><code>sbmig/core/models.py</code>: 보고서, 오류, 시도, 계획의 모양입니다. 다른 코드가 모두 이 이름을 씁니다.</li>
@@ -348,7 +348,7 @@ h2,h3{break-after:avoid}.flow>li,tr,.callout,.intro{break-inside:avoid}thead{dis
 <tr><td>라이브러리의 Jakarta 빌드 찾기</td><td><code>sbmig/build/jakarta_discovery.py</code>, <code>knowledge/libraries/jakarta_libraries.yml</code></td></tr>
 <tr><td>요청자 보고서 문장 바꾸기</td><td><code>sbmig/report/guide_ko.py</code>, <code>sbmig/report/i18n.py</code></td></tr>
 <tr><td>결과 줄과 종료 코드</td><td><code>sbmig/report/result_line.py</code></td></tr>
-<tr><td>화면과 관리자 페이지</td><td><code>sbmig/web/static/agent.html</code>(메인 화면), <code>sbmig/web/static/index.html</code>(이전 화면, <code>/classic</code>), <code>sbmig/web/app.py</code>, <code>sbmig/web/static/admin.html</code>, <code>sbmig/web/admin.py</code></td></tr>
+<tr><td>화면과 관리자 페이지</td><td><code>sbmig/web/static/agent.html</code>(메인 화면), <code>sbmig/web/app.py</code>, <code>sbmig/web/static/admin.html</code>, <code>sbmig/web/admin.py</code></td></tr>
 <tr><td>Job이 뜨지 않을 때</td><td><code>sbmig/web/k8s.py</code>, <code>sbmig/web/worker.py</code>, <code>deploy/k8s/81-web-job.template.yaml</code></td></tr>
 <tr><td>올릴 버전 고르는 규칙</td><td><code>sbmig/remediations/planner.py</code></td></tr>
 </tbody></table></div>
@@ -497,7 +497,7 @@ JAVA21_HOME=&lt;JDK 21 폴더&gt; JAVA8_HOME=&lt;JDK 8 폴더&gt; scripts/e2e.sh
 <li>자동 변환 단계가 10분쯤 걸린 실행의 원인을 찾습니다. <code>script.md</code> 17번 명령으로 재시도한 줄이 있는지 봅니다.</li></ul>
 <h3 id="결정이-필요한-것">결정이 필요한 것</h3>
 <ul><li>업그레이드가 만드는 시작 클래스의 <code>scanBasePackages</code> 값을 바꿀지 정해야 합니다. 지금은 실행이 만든 클래스들의 패키지입니다.</li>
-<li>이전 메인 화면을 <code>/classic</code>에 계속 둘지 정해야 합니다. 대기 중인 취약점 조치를 이어서 진행하는 입력은 그 화면에만 있습니다.</li>
+<li>확인을 기다리는 취약점 조치를 이어서 진행하는 입력을 메인 화면에 넣을지 정해야 합니다. 지금은 그 입력이 있는 화면이 없고 <code>POST /api/remediations/{id}/resume</code> 호출로만 이어 갈 수 있습니다.</li>
 <li>프로젝트 밖 파일을 옮기지 못하면 멈추는 규칙이 원하는 동작인지 확인해야 합니다. 멈추는 조건은 좁혀 둔 상태입니다.</li>
 <li>스크립트만 있는 배치 폴더와 WAR에 의존하는 EAR을 실행에서 뺄지 정해야 합니다. 지금은 함께 빌드합니다.</li>
 <li>조치의 저장소 경계 점검 <code>remediation.foreign_repository</code>를 회사 설정에서 어떤 값으로 둘지 정해야 합니다.</li>

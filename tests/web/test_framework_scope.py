@@ -15,11 +15,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 import sbmig.core.config as config_mod
-import sbmig.web
 from sbmig.core.config import PACKAGE_ROOT
 from sbmig.web import RunManager, create_app
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 def _notice(card: str, el_id: str) -> str:
     return card.split(f'id="{el_id}"', 1)[1].split("</div>\n    </div>", 1)[0]

@@ -10,7 +10,6 @@ switch the token on there.
 
 Routes:
     GET  /                               the page (static/agent.html), also /index.html; /static/* = sbmig/web/static
-    GET  /classic                        the page before it (static/index.html), linked from nowhere
     GET  /api/configs                    config/*.yml names ("configs") and the server's default choice
                                          ("default": `sbmig serve --config` / $SBMIG_WEB_CONFIGS, else
                                          artifacts.yml / artifacts.local-e2e.yml when present); "max_parallel"
@@ -180,9 +179,8 @@ COOKIE_MAX_AGE_S = 7 * 24 * 3600   # 브라우저가 일주일 동안 접근을 
 _LOOPBACK_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
 ADMIN_PAGE = "admin.html"          # GET /admin이 보여 주는 관리자 페이지(static/admin.html)
 MAIN_PAGE = "agent.html"           # GET /가 보여 주는 화면(static/agent.html)
-CLASSIC_PAGE = "index.html"        # GET /classic이 보여 주는 이전 화면(static/index.html)
 # 사이트 토큰 검사에서 페이지로 다루는 주소. ?token= 뒤 이동과 안내 HTML은 이 주소에만 적용된다
-PAGE_PATHS = ("/", "/index.html", "/admin", "/classic")
+PAGE_PATHS = ("/", "/index.html", "/admin")
 # 등록자 기록을 켰을 때 스레드 덤프를 거절하는 문장. 덤프는 실행 중인 모든 실행의 id를 보여 준다
 THREADS_REFUSED = ("the thread dump is not served while the registry of registrants is on (it names every running "
                    "run): send SIGUSR1 to the server process instead")
@@ -679,10 +677,6 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
     @app.get("/index.html", include_in_schema=False)
     def page():
         return static_page(MAIN_PAGE)
-
-    @app.get("/classic", include_in_schema=False)
-    def classic_page():
-        return static_page(CLASSIC_PAGE)
 
     @app.get("/admin", include_in_schema=False)
     def admin_page():

@@ -353,7 +353,7 @@ def test_the_two_routes_write_nothing(web, tmp_path):
 # ---------------------------------------------------------------------------------------------------- the page
 STATIC = Path(sbmig.web.__file__).parent / "static"
 PAGE = (STATIC / "admin.html").read_text(encoding="utf-8")
-MAIN = (STATIC / "index.html").read_text(encoding="utf-8")
+MAIN = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 LIVE = PAGE.split("---- 실시간\n", 1)[1].split("---- 시작\n", 1)[0]
 
 

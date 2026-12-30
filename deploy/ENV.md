@@ -69,7 +69,7 @@
 | `SBMIG_JOB_MAX_PARALLEL` | `3` (매니페스트 값) / `1` (변수가 없을 때) | 동시에 도는 빌드 파드(Job) 수. 넘는 업로드는 올린 순서대로 `queued` 로 기다리고 화면에 대기 순번이 보인다. 자리(1 · 2 · 3)마다 Maven 로컬 저장소를 따로 쓴다(`/data/.m2` 안의 `repository`, `repository-slot2`, `repository-slot3`). 웹 파드가 시작할 때 읽는다(바꾸면 재시작). `in-process` 모드는 언제나 1. 1 이상의 정수가 아니면 경고를 찍고 1. 81 틀에는 줄이 필요 없다(README §3 "동시에 여러 건") |
 | `SBMIG_JOB_SLOT` | (웹 파드가 Job 마다 넣는다) | 그 Job 의 자리 번호(1 부터). 손으로 넣지 않는다 — Worker 가 2 번 자리부터 `SBMIG_BUILD__LOCAL_REPO` 를 그 자리의 저장소로 바꿔 `sbmig run` 에 넘긴다(저널 `worker_slot`) |
 | `SBMIG_FLOW` | (웹 파드가 Job 마다 넣는다) | 그 실행의 진행 방식 `full`(전체 진행) / `remediation`(취약점 해결). 손으로 넣지 않는다 — 화면에서 고른 값이 `request.json` 에 고정되고 Worker 가 대조한 뒤 `sbmig run --flow` 로 넘긴다. 81 틀에 줄이 필요 없다 |
-| `SBMIG_FRAMEWORK_MODE` | (웹 파드가 Job 마다 넣는다, 화면에서 「프레임워크 프로젝트인가요?」에 예를 고르고 처리 방법을 고른 경우만. 없으면 `framework.mode`, 기본 `upgrade`) | 사내 프레임워크 프로젝트의 처리 방법 `reduced`(JDK 21, Jakarta만 적용) / `convert`(사내 규정으로 전환) / `upgrade`(프레임워크 업그레이드). 손으로 넣지 않는다 — 화면에서 고른 값이 `request.json` 에 고정되고 Worker 가 대조한 뒤 `sbmig run --framework-mode` 로 넘긴다. 81 틀에 줄이 필요 없다 |
+| `SBMIG_FRAMEWORK_MODE` | (웹 파드가 Job 마다 넣는다, 화면에서 프레임워크를 유지하거나 전환하는 방식을 고른 경우만. 없으면 `framework.mode`, 기본 `upgrade`) | 사내 프레임워크 프로젝트의 처리 방법 `reduced`(JDK 21, Jakarta만 적용) / `convert`(사내 규정으로 전환) / `upgrade`(프레임워크 업그레이드). 손으로 넣지 않는다 — 화면에서 고른 값이 `request.json` 에 고정되고 Worker 가 대조한 뒤 `sbmig run --framework-mode` 로 넘긴다. 81 틀에 줄이 필요 없다 |
 | `SBMIG_SOURCE_ZIP` / `SBMIG_OUT` / `SBMIG_RUN_ID` / `SBMIG_CONFIG` / `SBMIG_JOB_ATTEMPT` / `SBMIG_WORKER_ACTION` / `SBMIG_STOP_AFTER` / `SBMIG_LLM_PROVIDER` | (웹 파드가 Job 마다 넣는다) | 그 실행의 업로드 파일 위치, 출력 폴더, 실행 ID, 설정 파일(`/app/config/<이름>`), 이 Job 이 맡은 시도 번호. `SBMIG_WORKER_ACTION` 은 이관이 아닌 일을 맡길 때만 들어간다(취약점 조치를 새 파드에서 이어 갈 때 `remediation-resume`). `SBMIG_STOP_AFTER` / `SBMIG_LLM_PROVIDER` 는 실행을 시작한 요청에 멈출 단계(`stop_after`)나 LLM 방식(`llm_provider`)이 들어 있었을 때만 들어간다. 81 틀의 주석에는 이름만 있고, 값은 웹 파드가 Job 을 만들면서 채워 넣는다. 손으로 넣지 않는다. 비밀이 아니다 |
 | `SBMIG_JOB_POLL_S` | `2` | Job 상태 조회 간격(초) |
 | `SBMIG_JOB_STOP_GRACE_S` | `2700` | 멈춤 요청(stop.request) 뒤 Job 을 지우기까지 기다리는 시간(초) — Maven 빌드 + OpenRewrite 한 번보다 길게. 파드가 아직 시작하지 않았으면(`ContainerCreating` 등) 기다리지 않고 바로 지운다 |
@@ -169,7 +169,7 @@ JDK 와 Maven 의 세 줄(`/opt/java21`, `/opt/java8`, `mvn`)은 빌드 이미�
 
 `SBMIG_REDACT_OUTPUT` 은 경로가 아니라 스위치다(2026-11-10). `1` 이면 sbmig 가 로그 줄·저널 줄·예외 traceback·화면 이벤트에서 비밀 값
 (이름에 TOKEN / PASSWORD / SECRET / API_KEY 가 든 환경 변수의 값, 실행 중에 교환해 받은 게이트웨이 토큰, URL 의 `user:pass@`)을 **쓰는 순간**
-`***` 로 바꾼다 — 파드 로그와 화면의 로그 탭에도 값이 나가지 않는다. 실행이 끝날 때 실행 폴더(보고서, `logs/` 의 Maven 출력)를 한 번 더 훑으므로
+`***` 로 바꾼다 — 파드 로그와 관리자 페이지의 로그에도 값이 나가지 않는다. 실행이 끝날 때 실행 폴더(보고서, `logs/` 의 Maven 출력)를 한 번 더 훑으므로
 실행 중에는 `sbmig.log` / `journal.jsonl` 만 내려받을 수 있다(나머지는 HTTP 409). 실패하면 닫힌다: 정제기를 걸 수 없으면 `sbmig` 은 exit 3, 웹 서버는
 뜨지 않고, 한 줄을 지우다 실패하면 그 줄 대신 `line withheld` 가 든 고정 문구가 나간다. 끄지 않는다.
 

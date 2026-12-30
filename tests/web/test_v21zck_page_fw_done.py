@@ -15,9 +15,8 @@ from pathlib import Path
 
 import pytest
 
-import sbmig.web
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 CSS = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
 NODE = shutil.which("node")

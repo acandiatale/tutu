@@ -1,4 +1,4 @@
-"""v2.1z-au: the code-change view on the page (`sbmig/web/static/index.html`). One block 「코드 변경」 in the result card
+"""v2.1z-au: the code-change view on the page (`tests/web/pages/classic.html`). One block 「코드 변경」 in the result card
 (after 「취약점 조치」, the last block of the card), shown when the run status carries `code_diff`, closed until opened;
 inside it the self-contained component `CodeDiff` (`mount(host, runId)` / `unmount()`, styles under `.cdiff`) so a
 dialog can host it later. Static checks on the page source, like `test_page_remediation.py`."""
@@ -7,9 +7,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import sbmig.web
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 STYLE = PAGE.split("<style>", 1)[1].split("</style>", 1)[0]
 

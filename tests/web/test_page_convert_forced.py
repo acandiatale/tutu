@@ -11,9 +11,8 @@ from pathlib import Path
 
 import pytest
 
-import sbmig.web
 
-PAGE = (Path(sbmig.web.__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+PAGE = (Path(__file__).resolve().parent / "pages" / "classic.html").read_text(encoding="utf-8")
 SCRIPT = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 
