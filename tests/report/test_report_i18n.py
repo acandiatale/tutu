@@ -540,6 +540,9 @@ def handover_lines(tmp_path, cfg) -> list[str]:
     # v2.1z-eo: a pom that cannot be read as XML and that no parsed pom lists or names as parent
     from sbmig.analyze.pom_only import UNREADABLE_LINE
     lines += [UNREADABLE_LINE.format(pom="APP/BATCH/pom.xml")]
+    # v2.1z-gl: jars inside the project that do not support Jakarta
+    from .test_javax_only_jars_report import all_lines
+    lines += all_lines()
     return lines
 
 
@@ -883,6 +886,7 @@ REWRITTEN_GROUPS = {"w", "pom", "r", "why", "abort", "jk", "tail", "path", "poms
                     "places", "tasks", "gone", "carried", "label", "did", "unknown",
                     "kinds",                                        # web.xml declarations: kind words in Korean
                     "elements", "checks", "made",                   # XML elements moved by rule: tags, clauses, backticked classes
+                    "what", "at", "traced",         # v2.1z-gl: the clause and the error places of a javax-only jar
                     "conv"}                                         # v2.1z-ef: the conversion's clause as a Korean sentence
 # the pom path of a source-encoding correction: the line is printed after "`<pom>`:" already
 LEFT_OUT = {("^source encoding written: ", "p"),

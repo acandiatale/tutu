@@ -3330,7 +3330,9 @@ LEFT_LEAD_KO = "옮기지 않은 원본 코드"        # 원본 코드를 옮기
 PORTED_LEAD_KO = "LLM이 다시 작성한 클래스"    # 프레임워크를 쓰던 클래스를 옮겨 쓴 인계 줄의 머리
 # tr_line으로 옮기는 영어 줄 가운데 첫머리로 종류를 확실히 알 수 있는 줄에만 굵은 머리를 붙인다
 UNCONVERTED_LEAD = "변환되지 않은 파일"       # OpenRewrite가 읽지 못해 변환되지 않은 파일 항목의 머리
-_LEADS = ((re.compile(r"^test sources (were neither compiled nor run|do not compile)"), "테스트"),
+JAVAX_JAR_LEAD = "Jakarta를 지원하지 않는 jar"
+_LEADS = ((re.compile(r"^jar `[^`]+` does not support Jakarta: "), JAVAX_JAR_LEAD),
+          (re.compile(r"^test sources (were neither compiled nor run|do not compile)"), "테스트"),
           (re.compile(r"^test fails at runtime"), "실행할 때 실패하는 테스트"),
           (re.compile(r"^\d+ externalized (setting|key)\(s\) "), "외부 설정 값"),
           (re.compile(r"^bundled jar `"), "프로젝트에 포함된 jar"),
@@ -3547,6 +3549,12 @@ def _items_before_stop(r: RunReport) -> list[str]:
         rest = [x for x in items if x not in unconverted]
         at = len([x for x in rest if x in top])
         items = rest[:at] + unconverted + rest[at:]
+    # 남은 오류의 원인으로 찾은 jar는 남은 오류를 가리키는 항목 바로 뒤에 둔다
+    javax_jars = [x for x in items if x.startswith(f"**{JAVAX_JAR_LEAD}**")]
+    if javax_jars and top:
+        rest = [x for x in items if x not in javax_jars]
+        at = max(rest.index(x) for x in top) + 1
+        items = rest[:at] + javax_jars + rest[at:]
     # 자동 변환 실패는 결과 전체에 걸린다. 그래서 언제나 첫 항목으로 둔다
     failed = [x for x in items if x.startswith("**자동 변환 실패**")]
     items = failed + [x for x in items if x not in failed]

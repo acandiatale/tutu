@@ -18259,3 +18259,55 @@ the line under the steps, the log view) went with it. Of the main page, the defa
 and the person line are drawn but no test reads them as directly as the old page's tests did.
 
 **Unchanged.** The main page, the admin page, sign-on, every API route.
+
+## v2.1z-gl — the report names the jar that does not support Jakarta
+
+A jar that sits in the project as a file keeps its classes as they were compiled. When those classes use the
+enterprise API under its old `javax` names, code that uses the jar does not compile after the conversion to Jakarta,
+and the compiler names the `javax` type, not the jar. The report now names the jar file.
+
+**The check.** `sbmig/analyze/javax_jars.py find_javax_jars`, called once at the end of a run
+(`Orchestrator._finalize_javax_only_jars`, after the remaining errors are known). It runs when the run converted the
+code to Jakarta: a Jakarta recipe was planned and OpenRewrite ran, or the framework conversion ran. It does not run
+for a remediation-only run or a dry run. It needs no fix loop.
+
+**The jars read.** Every jar file of the final tree that the build uses: the bundled-jar inventory, and the jars a pom
+declares with `system` scope at a path inside the project (also inside a `<profile>`). The same content is read once.
+Not read, and never named: a framework artifact (by configured name, by the run's framework evidence, or because half
+of its classes are under `convert.framework_packages`), a jar the run replaced with a Jakarta build, a jar the
+restructure classed superseded, container API or unused, a `provided` jar.
+
+**What is read in a jar.** The class references and descriptors of each class file's constant pool, and its
+superclass and interfaces. `sbmig/core/ee_packages.py moved_package` says whether a type moved to `jakarta`: the
+enterprise packages, without `javax.transaction.xa`, without the `javax` packages the JDK keeps, and in
+`javax.annotation` only the classes that moved. A copy of the API under another library's package is not the API. A
+jar that refers to both `javax` and `jakarta` types is not named.
+
+**Two cases.**
+- `build_error`: a remaining error (unresolved or blocked) uses a class of the jar, on its line or as the declared
+  type of a variable on it, and that class or a supertype in the same jar refers to a moved package. `package … does
+  not exist` and `cannot find symbol` are never tied to a jar. When several jars fit the same error, each is named as
+  a possible cause.
+- `loaded`: no error is tied to the jar, and a class in it extends or implements a moved type. Such a class compiles
+  and fails when the application loads it, so this is said on a passed build too.
+
+**The record.** `RunReport.javax_only_jars` (`path`, `packages`, `classes`, `strength`, `all_errors`, `candidate`,
+`places`, `unread`). The key is left out of `report.json` when the list is empty. A jar that could not be read to its
+end has only `path` and `unread`; the report says nothing about it.
+
+**The report.** English: one Handover line per jar (`sbmig/report/handover.py javax_jar_lines`), the `build_error`
+lines before the `loaded` lines; a `build_error` line stays when the Handover reaches its length limit. Korean: the
+same lines through `sbmig/report/i18n.py`, as items of 「확인해 주세요」; a `build_error` item starts with
+「Jakarta를 지원하지 않는 jar」 and comes right after the items that point at the remaining errors. The jar is named by
+its path in the delivered tree, with the `javax` packages it uses and up to three places of the errors.
+
+**Limits.** At most 400 jars, 50,000 entries and 1 GiB of unpacked bytes per run, and 20 seconds in all; a jar past a
+limit is recorded as unread. The check catches every exception and logs one warning: it cannot fail a run.
+
+**Unchanged.** `success`, the exit code, `build=` and the flags of a run. A run without such a jar: the report in both
+languages, `report.json`, the journal and the result line are byte for byte what they were.
+`sbmig/build/jakarta_discovery.py scan_jar` and the three older package lists keep their behaviour.
+
+**Not covered.** A supertype that is in another jar; a type reached only by reflection; a jar that only refers to a
+moved package, with no error tied to it; a framework jar under a hand-made name when `convert.framework_packages` is
+empty. Not verified with the company's project.

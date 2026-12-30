@@ -2634,6 +2634,20 @@ class LayoutNormalization(BaseModel):
         return data
 
 
+class JavaxOnlyJar(BaseModel):
+    """프로젝트 안의 jar 가운데 예전 javax API로 컴파일되어 Jakarta를 지원하지 않는 것 하나를 담는 데이터 클래스.
+    끝까지 읽지 못한 jar는 경로와 ``unread``(이유)만 있고, 보고서는 그 jar를 말하지 않는다."""
+    path: str                                                    # 결과 트리에서의 경로
+    packages: list[str] = Field(default_factory=list)            # 참조하는 옮겨진 패키지. 예: javax.servlet
+    classes: list[str] = Field(default_factory=list)             # 근거가 된 jar의 클래스 일부
+    # build_error는 남은 빌드 오류가 이 jar의 클래스를 쓰는 경우, loaded는 오류는 없지만 옮겨진 타입을 상속하는 경우다
+    strength: Literal["build_error", "loaded", ""] = ""
+    all_errors: bool = False                                     # 남은 오류가 모두 이 jar와 관련된 것인지
+    candidate: bool = False                                      # 같은 오류에 다른 jar도 해당해 원인을 하나로 정하지 못했는지
+    places: list[str] = Field(default_factory=list)              # 오류의 위치. 파일:줄
+    unread: str = ""
+
+
 class RunReport(BaseModel):
     """실행 한 번의 최종 보고서(report.json, report.md의 원본)를 담는 데이터 클래스.
     오케스트레이터가 단계마다 채우고, 마무리 단계에서 인수인계, 운영자 확인, 오류 목록을 붙인다.
@@ -2682,6 +2696,8 @@ class RunReport(BaseModel):
     properties: Optional[PropertyInventory] = None               # 외부 설정 목록과 기록한 플레이스홀더
     flags: list[str] = Field(default_factory=list)               # 예: "test-compile-skipped"
     javax_api_jars: list[JavaxApiJar] = Field(default_factory=list)   # report.javax_api_inventory 결과
+    # Jakarta를 지원하지 않는 프로젝트 안의 jar와, 읽지 못해 판단하지 못한 jar. 없으면 report.json에 쓰지 않는다
+    javax_only_jars: list[JavaxOnlyJar] = Field(default_factory=list)
     # 이전 형식의 빌드 오류 기록. 지금은 비어 있다
     error_cases: list[ErrorCaseRecord] = Field(default_factory=list)
     error_case_counts: dict[str, int] = Field(default_factory=dict)   # 상태별 개수
@@ -2698,6 +2714,14 @@ class RunReport(BaseModel):
     remediation: Optional[dict[str, Any]] = None
     outputs: dict[str, str] = Field(default_factory=dict)        # project_dir, zip, diff, journal 등의 경로
     timings_s: dict[str, float] = Field(default_factory=dict)
+
+    @model_serializer(mode="wrap")
+    def _ser(self, handler: Any) -> dict[str, Any]:
+        # 그런 jar가 없는 실행의 report.json이 달라지지 않도록 키를 뺀다
+        data = handler(self)
+        if isinstance(data, dict) and not data.get("javax_only_jars"):
+            data.pop("javax_only_jars", None)
+        return data
 
 
 # MigrationPlan은 아래에서 정의하는 LLMUsage를 문자열로 참조한다. 그래서 모든 모델을 정의한 뒤에 다시 빌드한다

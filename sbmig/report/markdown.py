@@ -3685,10 +3685,14 @@ def handover_lines(r: RunReport, lang: str = "en", cfg: Any = None) -> list[str]
         # 사용 방식 기록이 있는 권고 줄은 할 일과 의심 문장이 잘리지 않게 길게 둔다
         heads = tuple(f"{f.title}: " for f in findings if f.usage is not None)
 
+        from .handover import javax_jar_lines
         from .removed_jars import CLEANUP_PREFIX, LINE_MAX, MOVED_CLAUSE
+        jar_lines = {x for group in javax_jar_lines(r) for x in group}
 
         def cap(x: str) -> int:
             if x.startswith(HTTP_BLOCKED_PREFIX):
+                return 1000
+            if x in jar_lines:                    # 경로와 할 일이 잘리지 않게 한다
                 return 1000
             if x.startswith(CLEANUP_PREFIX) or MOVED_CLAUSE in x:     # 파일 이름이나 끝의 수가 잘리지 않게 한다
                 return LINE_MAX

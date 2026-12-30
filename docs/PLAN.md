@@ -3634,3 +3634,16 @@ Contract: docs/INTERFACES.md "v2.1z-gj".
 | Resuming a remediation that waits for confirmation from a page | not built: the API only |
 
 Contract: docs/INTERFACES.md "v2.1z-gk".
+
+## Status — 2026-12-30, the report names the jar that does not support Jakarta (v2.1z-gl)
+
+| Part | State |
+|---|---|
+| A check at the end of a run reads the jars inside the project (also the ones a pom declares with `system` scope) and records the ones compiled against the moved `javax` API | done |
+| A jar that a remaining build error uses is named in 「확인해 주세요」 right after the pointers to the remaining errors, and in the Handover | done |
+| A jar with a class that extends or implements a moved type, with no error traced to it, is named too (also when the build passed) | done |
+| A run without such a jar writes the same report, `report.json` and result line as before | done |
+| A supertype in another jar, a type used by reflection, a jar that only refers to a moved package | not covered |
+| The company's project | not verified |
+
+Contract: docs/INTERFACES.md "v2.1z-gl".

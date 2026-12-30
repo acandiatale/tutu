@@ -395,6 +395,54 @@ def _versions(profile: ProjectProfile, final: list[PomInfo], cfg: Any,
             "spring_boot_before": profile.spring_boot_version, "spring_boot_after": boot_after}
 
 
+JAVAX_JAR_PLACES = 3                    # Jakarta를 지원하지 않는 jar 줄에 보여 줄 오류 위치 수
+
+
+def _final_build_failed(report: RunReport) -> bool:
+    # 최종 빌드를 실행하지 않고 멈춘 실행은 최종 빌드가 실패했다고 말하지 않는다
+    if report.success or report.final_build is None:
+        return False
+    return report.build_passed is False or not report.final_build.ok
+
+
+def javax_jar_lines(report: RunReport) -> tuple[list[str], list[str]]:
+    """Jakarta를 지원하지 않는 jar의 줄을 (남은 오류와 이어진 것, 이어진 오류가 없는 것)으로 반환한다.
+    읽지 못한 jar는 어느 쪽인지 알 수 없어 말하지 않는다. Contract: docs/INTERFACES.md "v2.1z-gl"."""
+    failed = _final_build_failed(report)
+    errors: list[str] = []
+    loaded: list[str] = []
+    for j in report.javax_only_jars:
+        api = ", ".join(f"`{p}`" for p in j.packages)
+        if j.unread or not api:
+            continue
+        path = " ".join(j.path.replace("`", "").split())
+        if j.strength == "loaded":
+            traced = "no error of this build was traced to it, but " if failed else ""
+            loaded.append(f"jar `{path}` uses the old {api} API: {traced}the features that use this API may not work on "
+                          "Jakarta — check whether a version that supports Jakarta exists")
+            continue
+        if j.strength != "build_error":
+            continue
+        shown = []
+        for p in j.places[:JAVAX_JAR_PLACES]:
+            file, _, line = p.rpartition(":")
+            shown.append(f"`{file.replace('`', '').rsplit('/', 1)[-1]}` line {line}")
+        if len(j.places) > JAVAX_JAR_PLACES:
+            shown.append(f"+{len(j.places) - JAVAX_JAR_PLACES} more")
+        where = f" ({', '.join(shown)})" if shown else ""
+        if j.candidate:
+            what = "errors left in this run may come from it"
+        elif not failed:
+            what = "errors left in this run come from it"
+        elif j.all_errors:
+            what = "the final build failed because of it"
+        else:
+            what = "some errors of the final build come from it"
+        errors.append(f"jar `{path}` does not support Jakarta: its classes are compiled against the old {api} API and "
+                      f"{what}{where} — ask the provider of the jar for a version that supports Jakarta and replace it")
+    return errors, loaded
+
+
 def _dedupe_add(out: list[str], item: str) -> None:
     """할 일 목록에 한 줄을 추가한다.
     같은 문장이 이미 있거나 한쪽이 다른 쪽의 앞부분이면 넣지 않는다. 권고와 후속 작업이 같은 말을 자주 반복한다."""
@@ -972,6 +1020,10 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
     # 미해결 개수는 오류 목록의 open, unresolved를 센다. 오류 목록이 없을 때만 unresolved를 쓴다
     if left:
         _dedupe_add(out, f"{left} unresolved error(s) — see Error list")
+    # Jakarta를 지원하지 않는 jar. 남은 오류의 원인인 것은 바로 여기, 오류와 이어지지 않은 것은 그 뒤에 둔다
+    broken, loaded = javax_jar_lines(report)
+    for line in [*broken, *loaded]:
+        _dedupe_add(out, line)
     jars = list(getattr(report, "javax_api_jars", None) or [])
     if jars and not any(_JAVAX_FOLLOWUP_RE.match(m) for m in report.manual_followups):
         # 오케스트레이터의 후속 작업 줄이 없을 때만 그 섹션을 가리키는 줄을 대신 넣는다
@@ -1016,7 +1068,8 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
     cap = int(getattr(adv_cfg, "max_from_here", 0) or 0) if adv_cfg is not None else 0
     if cap > 0 and len(out) > cap:
         rest = len(out) - (cap - 1)
-        out = out[: cap - 1] + [f"… and {rest} more — see Manual follow-ups / Blocked / Error list"]
+        cut = [x for x in out[cap - 1:] if x in broken][:cap - 1]     # 빌드가 실패한 원인은 줄 수 상한에 걸려도 남긴다
+        out = out[: cap - 1 - len(cut)] + cut + [f"… and {rest} more — see Manual follow-ups / Blocked / Error list"]
     return out
 
 

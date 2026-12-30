@@ -54,6 +54,7 @@ sbmig 는 사내 Maven 프로젝트를 **JDK 21 + Spring Boot 4.1** 로 옮기�
 | [33-jdk-tools-jar.md](33-jdk-tools-jar.md) | JDK 의 `tools.jar` 를 `system` scope 로 선언한 의존성을 접수가 지우는 규칙: 대상, 올린 그대로 빌드에 다시 넣는 조건, 플래그와 저널, `intake.drop_jdk_tools_jar`, 지운 뒤 남는 컴파일 오류 | 빌드 오류에 `systemPath` 가 `must specify an absolute path` 라는 줄이 있을 때, 플래그 `jdk-tools-jar-removed` 가 보일 때 |
 | [34-xml-elements-by-rule.md](34-xml-elements-by-rule.md) | XML 빈을 Java 로 옮기는 단계가 LLM 없이 규칙으로 옮기는 요소: `<alias>`, `context:annotation-config`, `context:component-scan`, `aop:aspectj-autoproxy` 의 조건과 Java 형태, 놓이는 곳, 기록의 `by_rule`, 원래와 다른 점 | 빈은 옮겨졌는데 XML 파일과 `@ImportResource` 가 남았을 때, 결과에 `…Aliases` 클래스나 `@ComponentScan` 줄이 보일 때 |
 | [35-unlisted-poms.md](35-unlisted-poms.md) | 어느 `<modules>` 에도 없는 pom: 부모가 애플리케이션 안의 pom 이면 함께 바꾸고 빌드하는 조건, 그 밖의 pom 을 보고서에 적는 문장, 설정 `intake.parent_linked_poms` | 따로 빌드하는 배치 폴더가 결과에서 바뀌었는지 묻는 문의가 왔을 때, 보고서에 묶이지 않은 pom 문장이 나왔을 때 |
+| [36-jars-without-jakarta.md](36-jars-without-jakarta.md) | 프로젝트 안의 jar 가 예전 `javax` API 로 컴파일되어 Jakarta 를 지원하지 않을 때 보고서가 그 jar 의 이름을 적는 규칙: 두 가지 문장, 대상과 대상이 아닌 jar, 기록 `javax_only_jars`, 한계 | 빌드가 `javax` 타입 때문에 실패했는데 어느 jar 때문인지 물을 때, 보고서의 「Jakarta를 지원하지 않는 jar」 항목이 맞는지 확인할 때 |
 
 새 주제는 다음 번호(16, 17 …)로 더하고 이 표와 아래 "일 종류별" 표에 한 줄씩 적는다. 날짜·버전 꼬리표는 여전히 10 번에만 쓴다.
 

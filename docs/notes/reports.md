@@ -69,3 +69,14 @@ Long form of `CLAUDE.md` (see `docs/notes/README.md`); entries in their original
   answer now needs the note a finished fit leaves. The same pass found two more of the same family: an empty string
   on both sides of a comparison (an allowed-origins entry with no host matched an unreadable `Origin`), and a
   duplicate filter keyed without the thing the notice is about (the pom). Contract: `docs/INTERFACES.md` "v2.1z-ev".
+
+### The report names the jar that does not support Jakarta (2026-12-30, v2.1z-gl)
+- **The report names the jar that does not support Jakarta (2026-12-30, v2.1z-gl).** An upgrade run failed because of a
+  jar in `lib`; the user: the report never said WHICH jar. `sbmig/analyze/javax_jars.py` reads the class references of the
+  jars the final poms declare as `system` and of the jars in `WEB-INF/lib` (the bundled-jar inventory alone is not enough:
+  it drops `system` jars) and writes `RunReport.javax_only_jars`. A jar is named as the cause only when a remaining error
+  uses one of its classes and that class (or a supertype in the jar) refers to a moved package; without such an error only
+  when a class of it extends or implements a moved type. `package … does not exist` and `cannot find symbol` are never
+  tied to a jar: they have other causes. The moved packages are an own strict list (`sbmig/core/ee_packages.py`), because
+  the wider lists of the other checks also match `javax.transaction.xa`, JSR-305 and shaded copies. A jar that could not
+  be read completely is recorded with the reason and not mentioned. Contract: `docs/INTERFACES.md` "v2.1z-gl".

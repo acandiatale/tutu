@@ -9179,6 +9179,22 @@ class Orchestrator:
         self._javax_prefetch = self._javax_jars(report)
         self._javax_prefetched = True
 
+    def _finalize_javax_only_jars(self, report: RunReport, errors: list[BuildError]) -> None:
+        """프로젝트 안의 jar 가운데 Jakarta를 지원하지 않는 것을 찾아 보고서에 남긴다. 실패해도 실행에는 영향이 없다.
+        ``errors``는 최종 빌드에 남은 오류다. Jakarta로 바꾸지 않은 실행과 dry run에서는 하지 않는다. Contract: docs/INTERFACES.md "v2.1z-gl"."""
+        if self._dry_run or not any(pr.phase in (Phase.SPRING, Phase.TRANSFORM) for pr in report.phases):
+            return
+        try:
+            from sbmig.analyze.javax_jars import find_javax_jars, jakarta_run
+            if not jakarta_run(report, self.cfg):
+                return
+            loop = getattr(self, "loop", None)
+            replaced = loop._system_swapped() if loop is not None else []
+            left = [*errors, *(e for b in report.blocked for e in b.errors)]     # 막힌 항목은 오류를 일부만 담는다
+            report.javax_only_jars = find_javax_jars(self.ws, self.cfg, self.profile, left, replaced)
+        except Exception as e:  # noqa: BLE001 - 안내 한 줄 때문에 실행이 실패하지 않게 한다
+            log.warning("javax-only jar check failed: %s: %s", type(e).__name__, e)
+
     def _finalize_javax_inventory(self, report: RunReport) -> None:
         """최종 빌드 뒤 classpath에 남은 javax EE API jar를 ``mvn dependency:tree``로 찾는다.
         그 jar를 끌어오는 직접 의존성도 찾는다. 보고서 섹션, 플래그 ``javax-api-on-classpath``, 후속 조치를 남긴다.
@@ -9567,6 +9583,7 @@ class Orchestrator:
 
             report.flags.append(f"blocked-finalize-failed: {e}")
         report.unresolved = [e for e in unresolved if not self.blocked.is_blocked_error(e)]
+        self._finalize_javax_only_jars(report, unresolved)
         self._finalize_webxml_disabled(report)
         self._no_fix_loop_followup(report)
         # 변환 실패 줄은 프레임워크 줄보다 앞에 와야 한다. 그래서 나중에 같은 위치에 넣는다

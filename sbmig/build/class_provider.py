@@ -130,9 +130,9 @@ MAX_SUPERTYPES = 16              # 근거를 찾으며 따라가는 상위 타�
 _CP_SIZES = {3: 4, 4: 4, 5: 8, 6: 8, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
 
 
-def _class_head(data: bytes) -> tuple[dict[int, str], list[str], int] | None:
-    """class 파일의 앞부분을 읽어 (문자열 상수, 상위 타입 이름, 필드 목록이 시작하는 위치)를 반환한다.
-    상위 타입만 볼 때와 필드, 메서드까지 볼 때 같이 쓴다. class 파일이 아니면 None이고, 깨졌으면 예외를 던진다."""
+def _constant_pool(data: bytes) -> tuple[dict[int, str], dict[int, int], list[int], int] | None:
+    """class 파일의 상수 풀을 읽어 (문자열 상수, 클래스 상수, 디스크립터 번호, 상수 풀이 끝나는 위치)를 반환한다.
+    class 파일이 아니거나 모르는 상수가 있으면 None이고, 깨졌으면 예외를 던진다."""
     import struct
     if data[:4] != b"\xca\xfe\xba\xbe":
         return None
@@ -140,6 +140,7 @@ def _class_head(data: bytes) -> tuple[dict[int, str], list[str], int] | None:
     pos, i = 10, 1
     utf8: dict[int, str] = {}
     classes: dict[int, int] = {}
+    descs: list[int] = []
     while i < count:
         tag = data[pos]
         if tag == 1:
@@ -149,15 +150,57 @@ def _class_head(data: bytes) -> tuple[dict[int, str], list[str], int] | None:
         elif tag in _CP_SIZES:
             if tag == 7:
                 classes[i] = struct.unpack(">H", data[pos + 1:pos + 3])[0]
+            elif tag == 12:                         # NameAndType의 둘째 값이 디스크립터다
+                descs.append(struct.unpack(">H", data[pos + 3:pos + 5])[0])
+            elif tag == 16:                         # MethodType
+                descs.append(struct.unpack(">H", data[pos + 1:pos + 3])[0])
             pos += 1 + _CP_SIZES[tag]
             if tag in (5, 6):
                 i += 1                              # long과 double은 두 칸을 차지한다
         else:
             return None
         i += 1
+    return utf8, classes, descs, pos
+
+
+def _class_head(data: bytes) -> tuple[dict[int, str], list[str], int] | None:
+    """class 파일의 앞부분을 읽어 (문자열 상수, 상위 타입 이름, 필드 목록이 시작하는 위치)를 반환한다.
+    상위 타입만 볼 때와 필드, 메서드까지 볼 때 같이 쓴다. class 파일이 아니면 None이고, 깨졌으면 예외를 던진다."""
+    import struct
+    pool = _constant_pool(data)
+    if pool is None:
+        return None
+    utf8, classes, _descs, pos = pool
     _flags, _this, sup, n_if = struct.unpack(">HHHH", data[pos:pos + 8])
     idx = [sup] + [struct.unpack(">H", data[pos + 8 + 2 * k:pos + 10 + 2 * k])[0] for k in range(n_if)]
     return utf8, [utf8[classes[x]] for x in idx if x in classes and classes[x] in utf8], pos + 8 + 2 * n_if
+
+
+_DESC_TYPE_RE = re.compile(r"L([^;<>()\[]+);")
+
+
+def class_references(data: bytes) -> tuple[list[str], set[str]] | None:
+    """class 파일의 (상위 타입, 참조하는 모든 타입)을 내부 이름(``a/b/C``)으로 반환한다. 읽지 못하면 None이다.
+    클래스 상수와 디스크립터만 본다. 문자열 상수나 애너테이션에 나온 이름은 참조로 보지 않는다."""
+    shape = class_shape(data)
+    if shape is None:
+        return None
+    try:
+        pool = _constant_pool(data)
+        if pool is None:
+            return None
+        utf8, classes, descs, _pos = pool
+        out: set[str] = set()
+        for name in (utf8[i] for i in classes.values()):
+            if name.startswith("["):
+                out.update(_DESC_TYPE_RE.findall(name))
+            else:
+                out.add(name)
+        for d in (*shape[1], *(utf8[i] for i in descs)):
+            out.update(_DESC_TYPE_RE.findall(d))
+        return shape[0], out
+    except Exception:  # noqa: BLE001 - 깨진 class 파일은 읽지 못한 것으로 둔다
+        return None
 
 
 def supertypes(data: bytes) -> list[str]:

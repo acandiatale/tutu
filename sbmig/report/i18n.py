@@ -3119,8 +3119,39 @@ def _norm_refused_ko(m: re.Match[str]) -> str:
             f"{_norm_why_ko(m.group('why'))}.")
 
 
+def _javax_jar_ko(m: re.Match[str]) -> str:
+    """Jakarta를 지원하지 않는 jar가 남은 오류와 이어졌다는 줄을 한국어로 바꾼다. 오류 위치는 ``N번째 줄``로 적는다."""
+    at = ""
+    if m.group("at"):
+        at = re.sub(r"(`[^`]*`) line (\d+)", r"\1 \2번째 줄", m.group("at"))
+        at = "(" + re.sub(r", \+(\d+) more$", r" 외 \1곳", at) + ")"
+    end = {"the final build failed because of it": f" 최종 빌드가 실패했습니다{at}.",
+           "some errors of the final build come from it": f", 최종 빌드에 이 jar 때문에 생긴 오류가 있습니다{at}.",
+           "errors left in this run come from it": f", 이 jar 때문에 생긴 오류가 남아 있습니다{at}.",
+           "errors left in this run may come from it": f", 남은 오류의 원인일 수 있습니다{at}."}[m.group("what")]
+    return (f"`{m.group('jar')}` 파일은 Jakarta를 지원하지 않습니다. 이 jar의 클래스가 예전 {m.group('api')} API로 컴파일되어 "
+            f"있어{end} jar를 제공한 곳에 Jakarta 지원 버전을 요청해 교체해 주세요.")
+
+
+def _javax_loaded_ko(m: re.Match[str]) -> str:
+    """오류와 이어지지는 않았지만 예전 javax API를 쓰는 jar의 줄을 한국어로 바꾼다."""
+    use = "이 API를 쓰는 기능은"
+    if m.group("traced"):
+        use = "이번 빌드 오류와 연결된 것은 찾지 못했지만, 이 API를 쓰는 기능은"
+    return (f"`{m.group('jar')}` 파일은 예전 {m.group('api')} API를 사용합니다. {use} Jakarta 환경에서 동작하지 "
+            "않을 수 있습니다. Jakarta 지원 버전이 있는지 확인해 주세요.")
+
+
 PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[str]], str]]]]] = {"ko": [
     (re.compile(p), t) for p, t in (
+    # Jakarta를 지원하지 않는 프로젝트 안의 jar(sbmig.report.handover.javax_jar_lines)
+    (r"^jar `(?P<jar>[^`]+)` does not support Jakarta: its classes are compiled against the old (?P<api>`[^`]+`(?:, `[^`]+`)*) "
+     r"API and (?P<what>the final build failed because of it|some errors of the final build come from it|errors left in this "
+     r"run (?:may )?come from it)(?: \((?P<at>.+)\))? — ask the provider of the jar for a version that supports Jakarta and "
+     r"replace it$", _javax_jar_ko),
+    (r"^jar `(?P<jar>[^`]+)` uses the old (?P<api>`[^`]+`(?:, `[^`]+`)*) API: (?P<traced>no error of this build was traced to "
+     r"it, but )?the features that use this API may not work on Jakarta — check whether a version that supports Jakarta "
+     r"exists$", _javax_loaded_ko),
     # 접수나 조치 시작 단계에서 실행이 중단된 사유. 웹 화면도 저널 abort의 reason을 이 표로 번역한다
     (r"^vulnerability remediation not started \(not ready\): (?P<m>.+)$",
      r"취약점 조치를 시작하지 못했습니다. 실행 환경이 갖춰지지 않았습니다: \g<m>"),
