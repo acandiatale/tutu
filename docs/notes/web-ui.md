@@ -219,8 +219,9 @@ how many it left out.
   half a minute). Text from an upload is read once, in bounded pieces, before any pattern or the run's parser sees it.
   (8) **The person's name goes only to that person** (`GET /api/me`): memory only, no log line, no registry, no run folder;
   `sso user:` is the one existing line that may show it. Which answer item holds it is a setting.
-  (9) **The product's name is a setting** (`SBMIG_WEB_BRAND`, `SBMIG_WEB_BRAND_SUB`, in `brand` of `GET /api/configs`), and
-  the framework's name comes from the server's framework setting. Neither is written in the page, a test or a doc.
+  (9) **The product's name is two constants of the page** (`BRAND`, `BRAND_SUB`, near the top of the script), no setting; the
+  texts stand nowhere else, and a test reads them from those lines. The framework's name comes from the server's framework
+  setting and is not written in the page, a test or a doc.
   (10) **The two parts' results are separate records.** `outsOf` reads the run's files for 「업그레이드」 and the
   remediation's files for 「취약점 조치」; a button is `disabled` until its own file exists. Only a
   remediation-only run whose remediation wrote no report (a refused one) opens the run's own report there.

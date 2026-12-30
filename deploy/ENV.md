@@ -45,8 +45,6 @@
 | `SBMIG_WEB_CONFIGS` | `artifacts.yml` | 모든 업로드가 이 설정으로 돈다(= `sbmig serve --config`). 이미지 `/app/config/` 아래 파일 이름, 쉼표로 여러 개 |
 | `SBMIG_WEB_OPEN` | `1` | 사내망 전용 페이지라 토큰 없이 연다. 토큰 보호를 켜려면 이 변수를 지우고 Secret 의 `SBMIG_WEB_TOKEN` 을 채운다. SSO(`SBMIG_SSO_BASE_URL` 아래)를 켜면 이 값과 토큰은 접근에 쓰이지 않는다 |
 | `SBMIG_MAX_UPLOAD_MB` | `1024` | 업로드 zip 상한(MB). 기본 512, `0` = 없음 |
-| `SBMIG_WEB_BRAND` | `sbmig` | 화면 왼쪽 위에 쓰는 제품 이름. 첫 글자는 이름 옆 네모 안에 소문자로 보인다. 줄을 지우거나 비우면 `sbmig` |
-| `SBMIG_WEB_BRAND_SUB` | `Migration Agent` | 화면에서 제품 이름 아래의 작은 글자. 줄을 지우거나 비우면 `Migration Agent` |
 | `SBMIG_SSO_BASE_URL` | `http://CHANGE_ME_SSO_HOST` (자리표시) | 회사 SSO 서버 기본 주소(http/https). 웹 파드가 세션을 확인할 때 이 뒤에 경로를 붙여 POST 한다. **`SBMIG_SSO_` 줄이 하나라도 값이 있으면 SSO 가 켜지고 SSO 로그인이 유일한 출입구가 된다**(화면·API 모두, 이 PC 도 예외 아님; `SBMIG_WEB_OPEN` / `SBMIG_WEB_TOKEN` 은 접근에 쓰이지 않는다). `CHANGE_ME` 가 남았거나 필수 값이 빠졌거나 http/https 가 아니면 웹 파드가 `SSO_CONFIG_INVALID` 로 뜨지 않는다. 끄려면 `SBMIG_SSO_` 줄을 모두 지우고 재시작. 웹 파드만 읽는다(81 틀 · 대조 대상 아님). 확인: `python -m sbmig.cli sso-probe` (README §2 "SSO 로그인") |
 | `SBMIG_SSO_VALID_PATH` | `CHANGE_ME_SSO_VALID_PATH` (자리표시) | 세션 확인(validcheck) 경로. 기본 주소 뒤에 붙는다. 필수 |
 | `SBMIG_SSO_LOGIN_PATH` | `CHANGE_ME_SSO_LOGIN_PATH` (자리표시) | 브라우저를 보낼 로그인 경로. 경로만 적는다: 기본 주소 뒤에 붙고, 그 뒤의 `?redir_url=<돌아올 주소>` 는 sbmig 가 붙인다. logincheck(`sso-probe --login`)도 이 경로다. `SBMIG_SSO_REDIRECT_URL` 을 적지 않으면 필수 |

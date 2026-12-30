@@ -181,20 +181,11 @@ _LOOPBACK_NAMES = {"localhost", "localhost.localdomain", "ip6-localhost"}
 ADMIN_PAGE = "admin.html"          # GET /admin이 보여 주는 관리자 페이지(static/admin.html)
 MAIN_PAGE = "agent.html"           # GET /가 보여 주는 화면(static/agent.html)
 CLASSIC_PAGE = "index.html"        # GET /classic이 보여 주는 이전 화면(static/index.html)
-BRAND_ENV = "SBMIG_WEB_BRAND"             # 화면 왼쪽 위에 쓰는 제품 이름
-BRAND_SUB_ENV = "SBMIG_WEB_BRAND_SUB"     # 제품 이름 아래의 작은 글자
-DEFAULT_BRAND, DEFAULT_BRAND_SUB = "sbmig", "Migration Agent"
 # 사이트 토큰 검사에서 페이지로 다루는 주소. ?token= 뒤 이동과 안내 HTML은 이 주소에만 적용된다
 PAGE_PATHS = ("/", "/index.html", "/admin", "/classic")
 # 등록자 기록을 켰을 때 스레드 덤프를 거절하는 문장. 덤프는 실행 중인 모든 실행의 id를 보여 준다
 THREADS_REFUSED = ("the thread dump is not served while the registry of registrants is on (it names every running "
                    "run): send SIGUSR1 to the server process instead")
-
-
-def brand_info() -> dict[str, str]:
-    """화면에 쓸 제품 이름과 그 아래 글자를 환경 변수에서 읽는다. 없거나 빈 값이면 기본값을 쓴다."""
-    return {"name": os.environ.get(BRAND_ENV, "").strip() or DEFAULT_BRAND,
-            "sub": os.environ.get(BRAND_SUB_ENV, "").strip() or DEFAULT_BRAND_SUB}
 
 
 def _ip_is_loopback(addr: str) -> bool:
@@ -733,9 +724,7 @@ def create_app(out_dir: Path, repo_root: Path = PACKAGE_ROOT, max_upload_mb: int
                 # 기본 설정이 사내 프레임워크를 지정하면 화면이 업로드 전에 줄인 범위를 알린다
                 "framework": mgr.framework_info(),
                 # 화면 맨 아래에 어느 빌드가 실행 중인지 보여 준다
-                "build": build_info(),
-                # 화면 왼쪽 위의 제품 이름과 그 아래 글자
-                "brand": brand_info()}
+                "build": build_info()}
 
     # 실행 목록과 함께 동시 실행 현황을 반환한다. 화면이 슬롯 부족 알림과 대기 순번을 보여 줄 때 쓴다
     @app.get("/api/runs")

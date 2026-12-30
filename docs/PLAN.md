@@ -3607,3 +3607,12 @@ Contract: docs/INTERFACES.md "v2.1z-gg".
 | A cluster, a run whose build passes | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-gh".
+
+## Status — 2026-12-30, the main page carries its own name (v2.1z-gi)
+
+| Part | State |
+|---|---|
+| Two constants of the page for the name and the small text under it | done |
+| The two brand settings and the `brand` item of `GET /api/configs` removed | done |
+
+Contract: docs/INTERFACES.md "v2.1z-gi".

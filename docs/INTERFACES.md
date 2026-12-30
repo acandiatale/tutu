@@ -18165,8 +18165,7 @@ already make; the trial page at `/temp` goes.
 (`index.html`, unchanged, linked from nowhere). `/temp` and `chat.html` are removed (404). Every page address is behind the
 sign-on when it is on. The admin page's run links open the run on the new page.
 
-**Settings.** `SBMIG_WEB_BRAND` (default `sbmig`) and `SBMIG_WEB_BRAND_SUB` (default `Migration Agent`) are the two texts beside
-the brand square; `GET /api/configs` answers them as `brand: {name, sub}`. The web server alone reads them. No other route
+**Brand.** The two texts beside the brand square are two constants of the page (v2.1z-gi); there is no setting and no route
 changed.
 
 **What the page sends to `POST /api/runs`.**
@@ -18202,3 +18201,15 @@ log view. The new page tells the requester to ask the operator.
 
 **Limits.** Not seen here: a run whose build passes, a completed remediation, a signed-on name, the Job mode of a cluster, a
 browser other than Chromium. Colours and spacing follow photographs of the design, not its source.
+
+## v2.1z-gi — the page carries its own name
+
+**What the user asked.** No setting for the name at the top left of the main page: the page shows the name of the confirmed
+design.
+
+**Change.** `sbmig/web/static/agent.html` has two constants, `BRAND` and `BRAND_SUB`; the brand square's letter, the name, the
+small text under it, the tab title and the sidebar foot's letter without sign-on come from them. `SBMIG_WEB_BRAND`,
+`SBMIG_WEB_BRAND_SUB` and the `brand` item of `GET /api/configs` are removed, with their lines in the ConfigMap and the
+deploy documents. A deployment that had set the two variables needs no change: nothing reads them.
+
+**Unchanged.** Everything else of v2.1z-gh. The framework's name on the three cards still comes from the configuration.

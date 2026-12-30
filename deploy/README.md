@@ -416,7 +416,6 @@ Secret 의 `SBMIG_WEB_TOKEN` 을 채운다 — 그때는 `http://<host>:8765/?to
 | `SBMIG_WEB_CONFIGS` | ConfigMap | `artifacts.yml` | 업로드가 돌 설정 파일 — 이미지 `/app/config/` 아래 이름(쉼표로 여러 개) |
 | `SBMIG_WEB_OPEN` | ConfigMap | `1` | 사내망 전용이라 토큰 없이 연다. 토큰을 쓰면 지우고 `SBMIG_WEB_TOKEN`. SSO 를 켜면 쓰이지 않는다 |
 | `SBMIG_MAX_UPLOAD_MB` | ConfigMap | `1024` (기본 512) | 큰 프로젝트 zip 이 거절될 때. 0 = 없음 |
-| `SBMIG_WEB_BRAND`, `SBMIG_WEB_BRAND_SUB` | ConfigMap | `sbmig`, `Migration Agent` | 화면 왼쪽 위의 제품 이름과 그 아래 작은 글자. 웹 파드만 읽는다 |
 | `SBMIG_SSO_BASE_URL` / `SBMIG_SSO_VALID_PATH` / `SBMIG_SSO_LOGIN_PATH` / `SBMIG_SSO_COOKIE` / `SBMIG_SSO_RETURN_URL` / `SBMIG_SSO_TOKEN_FIELD` | ConfigMap | `CHANGE_ME_…` 자리표시 | 회사 SSO 값으로 채운다. 남아 있으면 웹 파드가 뜨지 않는다. 줄을 모두 지우면 SSO 가 꺼진다(§2 "SSO 로그인") |
 | `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` | ConfigMap(선택) | 프록시 주소 / 게이트웨이·Nexus 호스트 | 클러스터에서 프록시로 나가야 할 때만 |
 | `LLM_GATEWAY` | ConfigMap | `agent` | 게이트웨이 모양이 바뀔 때(옛 모양 = 지움) |

@@ -16,11 +16,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 import sbmig.web
-from sbmig.web import app as app_mod
-from sbmig.web.app import create_app
 
 STATIC = Path(sbmig.web.__file__).parent / "static"
 PAGE = (STATIC / "agent.html").read_text(encoding="utf-8")
@@ -558,15 +555,15 @@ def test_the_waiting_hint_is_general_and_a_stop_reason_is_shown_as_it_is(tmp_pat
 
 
 # ------------------------------------------------------------------------------------------------ the brand
-def test_brand_comes_from_two_settings(tmp_path, monkeypatch):
-    c = TestClient(create_app(tmp_path / "out", tmp_path))
-    for name, sub, want in ((None, None, ("sbmig", "Migration Agent")), ("  ", "", ("sbmig", "Migration Agent")),
-                            (" Acme ", "Upgrade", ("Acme", "Upgrade"))):
-        for key, value in ((app_mod.BRAND_ENV, name), (app_mod.BRAND_SUB_ENV, sub)):
-            monkeypatch.delenv(key, raising=False)
-            if value is not None:
-                monkeypatch.setenv(key, value)
-        assert c.get("/api/configs").json()["brand"] == {"name": want[0], "sub": want[1]}
+def test_the_brand_is_two_constants_of_the_page():
+    lines = re.findall(r"^  const (BRAND|BRAND_SUB) = '([^'\n]+)';$", SCRIPT, re.MULTILINE)
+    assert [k for k, _ in lines] == ["BRAND", "BRAND_SUB"]
+    # the texts stand on those two lines only, and the script paints them without asking the server
+    rest = re.sub(r"(?m)^  const BRAND(?:_SUB)? = .*$", "", PAGE)
+    for _, text in lines:
+        assert f"'{text}'" not in rest and f">{text}<" not in rest
+    assert "setText('brand', BRAND); setText('brandsub', BRAND_SUB); document.title = BRAND;" in SCRIPT
+    assert ".brand" not in SCRIPT and re.search(r"\n  paintBrand\(\);", SCRIPT)
 
 
 # ------------------------------------------------------------------------------------------------ labels and the request
