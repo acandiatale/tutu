@@ -1,10 +1,11 @@
 """프로젝트에서 지운 jar 파일의 기록(``RunReport.removed_jars``)을 두 보고서의 문장으로 만드는 모듈.
-최종 빌드 뒤에 저장소의 라이브러리로 바꾼 jar를 다룬다.
+최종 빌드 뒤에 저장소의 라이브러리로 바꾼 jar와, 전환이 복사했지만 결과가 쓰지 않는 jar를 다룬다.
 
 The record has the shape of ``logs/removed-jars.json``. The English hand-over line has its Korean pattern in
 `sbmig/report/i18n.py`; a changed sentence here needs the same change there."""
 from __future__ import annotations
 
+import posixpath
 from typing import Any, Optional
 
 from .i18n import jar_cleanup_left_ko, jar_cleanup_not_done_ko
@@ -12,6 +13,9 @@ from .i18n import jar_cleanup_left_ko, jar_cleanup_not_done_ko
 CLEANUP_PREFIX = "bundled jar clean-up"        # 인수인계 줄의 머리. 한국어 안내서는 이 줄 대신 전환 내용의 절을 쓴다
 CLEANUP_FILE = "logs/removed-jars.json"        # 남긴 이유까지 담은 전체 기록(실행 폴더 기준)
 CLEANUP_TITLE_KO = "저장소의 라이브러리로 바꾼 jar 파일"
+UNUSED_TITLE_KO = "결과에서 쓰지 않아 지운 jar 파일"
+UNUSED_WHY = "copied-not-used"                 # 전환이 복사했지만 쓰이지 않아 지운 행의 이유 코드. sbmig/restructure/jar_cleanup.py의 값과 같다
+UNUSED_NAMES = 5                               # 인수인계 줄에 적는 파일 이름 수
 NOT_RESTORED = "not-restored"                  # 지웠다가 되돌리지 못한 파일이 있는 실행의 상태
 NOT_DONE_STATES = ("unconfirmed", "skipped", NOT_RESTORED)
 LEFT_LINE = (f"{CLEANUP_PREFIX}: the result without the jar files was not confirmed and some files could not be put back, so no build "
@@ -87,6 +91,34 @@ def _text(row: dict[str, Any], key: str) -> str:
     return " ".join(str(row.get(key) or "").split())
 
 
+def is_unused(row: dict[str, Any]) -> bool:
+    """전환이 복사했지만 결과의 pom이 쓰지 않아 지운 파일의 행이면 True를 반환한다. 대신 쓰는 라이브러리가 없는 행이다."""
+    return _text(row, "why") == UNUSED_WHY
+
+
+def replaced_rows(report: Any) -> list[dict[str, Any]]:
+    """지운 jar 가운데 빌드가 저장소에서 같은 라이브러리를 받는 것의 행을 반환한다."""
+    return [x for x in removed_rows(report) if not is_unused(x)]
+
+
+def unused_rows(report: Any) -> list[dict[str, Any]]:
+    """지운 jar 가운데 전환이 복사했지만 결과가 쓰지 않는 것의 행을 반환한다."""
+    return [x for x in removed_rows(report) if is_unused(x)]
+
+
+def unused_line(report: Any) -> Optional[str]:
+    """전환이 복사한 jar 가운데 결과가 쓰지 않아 지운 것을 알리는 인수인계 한 줄을 영어로 만든다. 그런 파일이 없으면 None이다."""
+    from .markdown import md_span
+    rows = unused_rows(report)
+    if not rows:
+        return None
+    paths = [_text(x, "path") for x in rows]
+    folder = md_span(posixpath.dirname(paths[0]), 200)
+    head = (f"{CLEANUP_PREFIX}: {len(rows)} jar file(s) the conversion had copied into {folder} removed, no pom of the result "
+            "uses them; the upload still has them, declare one from there when the program needs it at run time: ")
+    return head + _fit([posixpath.basename(x) for x in paths], UNUSED_NAMES, LINE_MAX - len(head))
+
+
 def coordinates(row: dict[str, Any]) -> str:
     """지운 jar 대신 빌드가 저장소에서 받는 라이브러리를 ``g:a:버전``으로 쓴다. 버전을 모르면 ``g:a``만 쓴다."""
     return ":".join(x for x in (_text(row, "ga"), _text(row, "version")) if x)
@@ -129,7 +161,9 @@ def handover_line(report: Any) -> Optional[str]:
         head = (f"{CLEANUP_PREFIX} was put back, no jar file was removed" if state == "unconfirmed" else
                 f"{CLEANUP_PREFIX} did not run, no jar file was removed")
         return head + (f": {why}" if why else "")
-    rows, kept = removed_rows(report), len(_rows(rec, "kept"))
+    rows, kept = replaced_rows(report), len(_rows(rec, "kept"))
+    if not rows and unused_rows(report):       # ``unused_line``이 말한다
+        return None
     if not rows:
         return f"{CLEANUP_PREFIX}: no jar file was removed, {kept} kept — the reasons are in `{CLEANUP_FILE}`"
     line = (f"{CLEANUP_PREFIX}: {len(rows)} jar file(s) removed, the build takes the same libraries from the repository "
@@ -146,15 +180,36 @@ def handover_line(report: Any) -> Optional[str]:
 
 
 def removed_jars_ko(report: Any) -> list[str]:
-    """안내서의 ``## 전환 내용`` 끝에 붙일 jar 정리 결과를 만든다. 지운 파일의 표와 이유, ``provided`` 설정을 해제한 라이브러리다.
+    """안내서의 ``## 전환 내용`` 끝에 붙일 jar 정리 결과를 만든다. 지운 파일의 표와 이유, ``provided`` 설정을 해제한 라이브러리,
+    전환이 복사했지만 결과가 쓰지 않아 지운 파일이다.
     되돌렸거나 건너뛴 실행에는 지운 파일이 없다는 것과 이유만 쓴다. 쓸 기록이 없으면 빈 목록이다."""
-    from .markdown import md_cell_span, md_span
     rec = record(report)
     if rec is None or not_put_back(report):      # 되돌리지 못한 실행은 첫 확인 항목이 말한다
         return []
     if rec.get("state") in NOT_DONE_STATES:
         return [jar_cleanup_not_done_ko(str(rec["state"]), _text(rec, "why"), known_only=True), ""]
-    rows = removed_rows(report)
+    return _replaced_ko(replaced_rows(report)) + _unused_ko(unused_rows(report))
+
+
+def _unused_ko(rows: list[dict[str, Any]]) -> list[str]:
+    """전환이 복사했지만 결과가 쓰지 않아 지운 jar의 절을 만든다. 그런 파일이 없으면 빈 목록이다."""
+    from .markdown import md_span
+    if not rows:
+        return []
+    folder = md_span(posixpath.dirname(_text(rows[0], "path")), 200)
+    L = [f"### {UNUSED_TITLE_KO}", "",
+         f"전환하면서 {folder} 폴더에 복사했던 jar 파일 {len(rows)}개를 지웠습니다. 결과 프로젝트의 어느 pom도 이 파일을 쓰지 않기 "
+         "때문입니다. 지운 뒤 다시 빌드해 성공을 확인했습니다. 올려 주신 프로젝트에는 그대로 있으니, 실행할 때 필요한 jar가 있으면 "
+         "거기서 가져와 pom에 추가해 주세요.", ""]
+    L += [f"- {md_span(_text(x, 'upload_path') or _text(x, 'path'), 200)}" for x in rows[:ROWS_MAX_KO]]
+    if len(rows) > ROWS_MAX_KO:
+        L.append(f"- 외 {len(rows) - ROWS_MAX_KO}개")
+    return [*L, ""]
+
+
+def _replaced_ko(rows: list[dict[str, Any]]) -> list[str]:
+    """저장소의 라이브러리로 바꾸고 지운 jar의 절을 만든다. 그런 파일이 없으면 빈 목록이다."""
+    from .markdown import md_cell_span, md_span
     if not rows:
         return []
     L = [f"### {CLEANUP_TITLE_KO}", "",

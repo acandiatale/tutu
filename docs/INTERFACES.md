@@ -18077,3 +18077,44 @@ original`.
 copy, a file under another name that no pom has as its parent) is not read. A project repository inside the tree
 (`<repository>` with a `file:` URL) whose jar the WAR carried is not followed: the proof fails and the step is undone. Not
 verified with the company's project.
+
+## v2.1z-gf — a conversion does not deliver the jar files it copied and the result does not use
+
+The conversion copies every undeclared jar of the upload to `<boot>/lib/<name>`, because the build may need any of them. The
+ordinary clean-up ("v2.1z-ex") keeps a file no module resolves (`not-resolved`), one without coordinates (`no-coordinates`)
+and one from outside `WEB-INF/lib/` that no artifact holds (`not-packaged`), so the result's `lib` folder was full of jars
+its poms do not name.
+
+**Rule.** At the end of a conversion run a file the conversion copied stays only when a pom of the result names it: a
+`<systemPath>` resolves to it (`system`), or its file name is in a pom outside comments (`named-in-pom`). A file that is not in
+the commit the step starts from stays too (`not-restorable`). Every other copied file goes. An emptied folder goes with it.
+
+**Which files.** `jar_cleanup_step.copied_files` reads `jars.files` (source -> result path) of `<run dir>/convert/carry.json`.
+A file whose bytes are no longer those of its source, one that is not at its recorded place, and a jar that is not in the
+record are not the conversion's copies: the ordinary rules alone apply to them.
+
+**When.** `report.conversion.converted`, `layout.remove_bundled_jars` on, no dry run, no `--stop-after`, not aborted,
+`final_builds_passed()`. Not asked: `not_for` (a veto of the ordinary part, an analysis that listed no jar), and the build's
+library list (when Maven cannot give it, the ordinary candidates that are not copies stay as `not-tried`).
+
+**How.** One step with the ordinary removals: one commit, one confirming build (`jars1`), the same put-back. A copied file has
+no library to look for; `changed_elsewhere` compares every artifact with the one before the removal. An artifact that lost the
+file's bytes puts that file back (`not-confirmed`, build `jars2`); a failed build puts everything back (`jars-base`). A file the
+ordinary part can replace by a repository library is removed by it and keeps its ordinary row. The commit says `jars: files the
+conversion copied and the result does not use removed` when it holds only such files.
+
+**Record.** Such a `removed` row has `"why": "copied-not-used"`, `version` "" and `artifacts` []; an ordinary row has no `why`.
+The flag `bundled-jars-removed` still means a file replaced by a repository library.
+
+**Reports.** One hand-over line (`removed_jars.unused_line`; Korean pattern in `sbmig/report/i18n.py`): `bundled jar clean-up:
+<n> jar file(s) the conversion had copied into `<folder>` removed, no pom of the result uses them; the upload still has them,
+declare one from there when the program needs it at run time: <first five names> and <k> more`. The Korean guide lists the
+files in a section of their own under 「전환 내용」. The status cell of the bundled jars table says `removed, no pom of the
+result uses it`; the line about the copied jars says the rest were removed.
+
+**Unchanged.** An in-place run (full migration, upgrade, reduced) and a remediation; `plan_bundled_jars`; `carry_jars`.
+
+**Limits.** `only-copy`, `repository-not-asked`, `content-differs` and the other ordinary reasons do not keep a copied file: the
+upload is its other copy. A boot module folder the restructure renames after the conversion is not followed (the files stay). A
+class of the result that reads a file of `lib/` by path is not noticed. When the confirming build fails because of an ordinary
+removal, the copied files go back with it. Not verified with the company's project.

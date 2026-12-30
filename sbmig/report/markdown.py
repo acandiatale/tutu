@@ -1594,7 +1594,9 @@ def carry_lines(r: RunReport) -> list[str]:
                 line += ": " + ", ".join(md_span(x, 200) for x in jars[:CARRY_LIBRARIES_MAX])
                 if len(jars) > CARRY_LIBRARIES_MAX:
                     line += f" (+{len(jars) - CARRY_LIBRARIES_MAX} more)"
-            line += ("; the build connects only those a class of the result needs, the rest lie there unused (the "
+            from .removed_jars import unused_rows
+            rest = "were removed after the final build" if unused_rows(r) else "lie there unused"
+            line += (f"; the build connects only those a class of the result needs, the rest {rest} (the "
                      "Handover's bundled-jar lines name the connected ones)")
             L.append(line)
         if res_logging:
@@ -4476,7 +4478,7 @@ def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
     최종 빌드 뒤에 지운 jar는 상태 칸에 지웠다는 것과 대신 쓰는 라이브러리를 적는다.
     라이브러리가 아닌 용도로 쓰일 수 있어 남긴 jar는 상태 칸에 그 이유를 적는다.
     없으면 빈 목록을 반환한다."""
-    from .removed_jars import coordinates, removed_rows, row_for
+    from .removed_jars import coordinates, is_unused, removed_rows, row_for, unused_rows
     jars = list(getattr(getattr(r, "profile", None), "bundled_jars", None) or [])
     if not jars:
         return []
@@ -4505,7 +4507,9 @@ def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
            if any("restructure:" in (j.note or "") for j in jars) else []),
          *([tr(lang, "A jar marked as removed is no longer in the result: after the final build passed, sbmig removed "
                      "the files whose libraries the build takes from the repository, and a rebuild confirmed it."), ""]
-           if gone else []),
+           if gone and not unused_rows(r) else
+           [tr(lang, "A jar marked as removed is no longer in the result: sbmig removed the file after the final build "
+                     "passed, and a rebuild confirmed it. The status says why."), ""] if gone else []),
          tr(lang, "| jar | coordinates | packages | used | wired | status |"), "|---|---|---|---|---|---|"]
     for j in jars:
         coords = (f"`{j.group_id}:{j.artifact_id}:{j.version}`" if j.group_id and j.artifact_id and j.version
@@ -4530,7 +4534,9 @@ def bundled_jars_lines(r: RunReport, lang: str = "en") -> list[str]:
                   else tr(lang, "unused") if unused and not m and name not in wired
                   else tr(lang, "coordinates known") if known else tr(lang, "coordinates unknown"))
         row = row_for(gone, j.path)
-        if row is not None:
+        if row is not None and is_unused(row):
+            status = tr(lang, "removed, no pom of the result uses it")
+        elif row is not None:
             status = tr(lang, "removed, now {lib} from the repository", lib=md_cell_span(coordinates(row), 200))
         elif (stays := row_for(kept, j.path)) is not None:
             status = (tr(lang, "kept, the result packages it outside the library folder") if stays["why"] == _KEPT_ELSEWHERE

@@ -893,10 +893,13 @@ def _from_here(h: HandoverSummary, report: RunReport, cfg: Any, view: Any = None
     if packaged:
         _dedupe_add(out, packaged)
     # 저장소의 라이브러리로 바꾸고 지운 jar 파일. 정리 단계의 기록이 있는 실행에만 있다
-    from .removed_jars import CLEANUP_PREFIX, handover_line as jar_cleanup_line
+    from .removed_jars import CLEANUP_PREFIX, handover_line as jar_cleanup_line, unused_line
     cleanup = jar_cleanup_line(report)
     if cleanup:
         _dedupe_add(out, cleanup)
+    unused = unused_line(report)
+    if unused:
+        _dedupe_add(out, unused)
     # 메이저 업그레이드는 막지 않는 대신 사람이 꼭 확인하도록 앞에 둔다
     checks = list(getattr(report, "operator_checks", None) or [])
     if checks:

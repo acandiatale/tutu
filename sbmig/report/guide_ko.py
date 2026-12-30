@@ -56,6 +56,7 @@ from .removed_jars import (
     not_put_back_item_ko,
     record as jar_cleanup,
     removed_jars_ko,
+    unused_rows,
     scope_poms,
 )
 from .i18n import WEBXML_KIND_KO, code_span_parts, tr, tr_line
@@ -1319,7 +1320,8 @@ def carry_lines(r: RunReport) -> list[str]:
                 shown = ", ".join(md_span(x, 200) for x in jars[:CARRY_LIBRARIES_MAX_KO])
                 more = f" 외 {len(jars) - CARRY_LIBRARIES_MAX_KO}개" if len(jars) > CARRY_LIBRARIES_MAX_KO else ""
                 line += f" 복사한 jar: {shown}{more}."
-            line += (" 빌드에는 결과 프로젝트의 클래스가 쓰는 jar만 연결하고, 나머지는 연결하지 않은 채 그 폴더에 둡니다. 연결한 "
+            rest = "최종 빌드 뒤에 지웠습니다" if unused_rows(r) else "연결하지 않은 채 그 폴더에 둡니다"
+            line += (f" 빌드에는 결과 프로젝트의 클래스가 쓰는 jar만 연결하고, 나머지는 {rest}. 연결한 "
                      "jar가 있으면 「확인해 주세요」의 「프로젝트에 포함된 jar」 항목에 적혀 있습니다.")
             L.append(line)
         L.append("")

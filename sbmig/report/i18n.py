@@ -809,6 +809,11 @@ STRINGS: dict[str, dict[str, str]] = {"ko": {
     "libraries the build takes from the repository, and a rebuild confirmed it.":
         "상태가 파일 지움인 jar는 결과 프로젝트에 없습니다. 같은 라이브러리를 저장소에서 받아 오므로 최종 빌드가 성공한 뒤 "
         "파일을 지웠고, 다시 빌드해 성공을 확인했습니다.",
+    "A jar marked as removed is no longer in the result: sbmig removed the file after the final build passed, and a "
+    "rebuild confirmed it. The status says why.":
+        "상태가 파일 지움인 jar는 결과 프로젝트에 없습니다. 최종 빌드가 성공한 뒤 파일을 지웠고, 다시 빌드해 성공을 확인했습니다. 지운 "
+        "이유는 상태 칸에 있습니다.",
+    "removed, no pom of the result uses it": "파일 지움 (결과의 pom이 쓰지 않음)",
     "removed, now {lib} from the repository": "파일 지움 (저장소에서 받음: {lib})",
     "Jars in the tree that no pom declares: the as-is IDE build compiled against them, Maven does not. When a build error "
     "needs one, sbmig wires it into the module pom (`sbmig-bundled`, no LLM call).":
@@ -2460,6 +2465,14 @@ def _jar_cleanup_ko(m: re.Match[str]) -> str:
     return " ".join(out + ["「프로젝트에 포함된 jar」를 봐 주세요."])
 
 
+def _jar_unused_ko(m: re.Match[str]) -> str:
+    """전환이 복사했지만 결과가 쓰지 않아 지운 jar 파일을 알리는 인수인계 줄을 한국어로 만든다."""
+    more = f" 외 {m.group('more')}개" if m.group("more") else ""
+    return (f"전환하면서 {m.group('dir')} 폴더에 복사했던 jar 파일 {m.group('n')}개를 지웠습니다. 결과 프로젝트의 어느 pom도 이 파일을 "
+            "쓰지 않습니다. 올려 주신 프로젝트에는 그대로 있으니, 실행할 때 필요한 jar가 있으면 거기서 가져와 pom에 추가해 주세요. "
+            f"지운 파일: {m.group('files')}{more}")
+
+
 def _name_search_several_ko(m: re.Match[str]) -> str:
     """파일 이름으로 찾은 아티팩트가 여럿이라 쓰지 않았다는 문장을 한국어로 만든다."""
     # 줄여 쓴 수 뒤에는 남은 수 대신 "and more"가 온다. "외 다수"로 쓴다
@@ -3799,6 +3812,9 @@ PATTERNS: dict[str, list[tuple[re.Pattern[str], Union[str, Callable[[re.Match[st
       r"(?P<libs>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<more>\d+) more)?)?"
       r"(?:; (?P<k>\d+) jar file\(s\) kept \(reasons in (?P<log>`[^`]+`)\))? — see \"Bundled jars \(declared by no "
       r"pom\)\"$"), _jar_cleanup_ko),
+    ((r"^bundled jar clean-up: (?P<n>\d+) jar file\(s\) the conversion had copied into (?P<dir>`[^`]+`) removed, no pom of "
+      r"the result uses them; the upload still has them, declare one from there when the program needs it at run time: "
+      r"(?P<files>`[^`]+`(?:, `[^`]+`)*)(?: and (?P<more>\d+) more)?$"), _jar_unused_ko),
     ((r"^bundled jar clean-up: no jar file was removed, (?P<k>\d+) kept — the reasons are in (?P<log>`[^`]+`)$"),
      r"프로젝트 안의 jar 파일은 지우지 않았습니다. 확인한 jar 파일 \g<k>개는 그대로 있습니다(이유는 \g<log> 파일에 있습니다)."),
     ((r"^bundled jar clean-up was put back, no jar file was removed(?:: (?P<why>.+))?$"),

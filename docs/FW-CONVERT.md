@@ -620,7 +620,8 @@ dropped by the restructure → 7.0.8 managed).
 **Jars of the upload.** A `*.jar` of the upload that no pom declares (the analysis' rule for bundled jars), and the
 jar of a `system` dependency whose `<systemPath>` resolves inside the tree, is copied byte for byte to
 `{p}-boot/lib/<name>` and declared nowhere: the ordinary analysis finds it after the conversion and the restructure
-(`layout.wire_bundled_jars`) or the fix loop's `sbmig-bundled` wires it when the build needs it. A framework jar, a
+(`layout.wire_bundled_jars`) or the fix loop's `sbmig-bundled` wires it when the build needs it. After the final build
+passed, the jar clean-up removes every copied file no pom of the result names (docs/INTERFACES.md "v2.1z-gf"). A framework jar, a
 container API jar and a second jar of the same name are rows instead; an unresolved `system` jar stays the row
 `library:system`; a `system` dependency on a framework artifact is one `library:framework` row.
 

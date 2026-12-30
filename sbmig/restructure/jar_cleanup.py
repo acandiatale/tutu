@@ -9,7 +9,10 @@ an unpackaged one) every deployable built from its module or a module depending 
 library must come from a repository other machines can reach (v2.1z-fg): the local repository alone or a repository folder
 of the project does not count (`FileRepositories`, `Reachable`). `plan`
 says for which files that can hold, `failed` for which files the rebuilt artifacts do not show it, `changed_elsewhere`
-which artifacts lost a jar no removed file explains."""
+which artifacts lost a jar no removed file explains.
+
+A conversion run (v2.1z-gf) adds the files the conversion itself copied (`find_copied`): whatever the rules above say, one
+goes when no pom of the result names it (`named_reason`), as a `Planned` row with `unused` and no library to look for."""
 from __future__ import annotations
 
 import hashlib
@@ -25,6 +28,7 @@ from urllib.parse import unquote
 from lxml import etree
 
 from sbmig.analyze.packaged import ArtifactJars, JarEntry, maven_roots, module_of
+from sbmig.core.models import JarCoordinate
 
 from .bundled_jars import TRUSTED_SOURCES
 from .pom_editor import PomEditError, PomEditor
@@ -49,6 +53,8 @@ PACKAGED_ELSEWHERE = "packaged-elsewhere"      # 산출물이 라이브러리 �
 NOT_PACKAGED = "not-packaged"                  # 어느 산출물에도 없고 WEB-INF/lib에 올린 것도 아닌 파일
 ONLY_COPY = "only-copy"                        # 다른 PC에서 접근할 수 있는 저장소에 없는 파일
 NOT_ASKED = "repository-not-asked"             # 원격 저장소에 있는지 확인하지 못한 파일
+# 지운 이유 코드. 사내 규정 전환이 복사했지만 결과의 pom이 쓰지 않는 파일이다
+COPIED_NOT_USED = "copied-not-used"
 # 분석이 저장소의 jar와 내용을 비교해 좌표를 정한 출처. 파일 이름이 달라도 그 라이브러리다
 PROVEN_SOURCES = ("name_lookup",)
 
@@ -121,6 +127,7 @@ class Planned:
     edits: tuple[ScopeEdit, ...] = ()
     version: str = ""         # 다시 만든 산출물에서 읽은 버전
     artifacts: list[str] = field(default_factory=list)  # 다시 만든 산출물 가운데 라이브러리가 든 것
+    unused: bool = False      # 전환이 복사했지만 결과의 pom이 쓰지 않는 파일. 대신할 라이브러리가 없다
 
 
 @dataclass
@@ -173,6 +180,15 @@ def find_files(root: Path, tree_jars: Iterable[str], listed: Iterable[Any], uplo
             out.append(JarFile(rel, upload_of(rel, jar.path), hashlib.sha256(data).hexdigest(), len(data), jar,
                                module_of(rel, module_dirs) or ""))
     return out
+
+
+def find_copied(root: Path, tree_jars: Iterable[str], listed: Iterable[Any], copied: Mapping[str, str],
+                module_dirs: set[str]) -> list[JarFile]:
+    """전환이 복사한 파일(``copied``는 결과 경로와 원본 경로) 가운데 지금도 그 자리에 있는 것을 경로순으로 반환한다.
+    분석이 찾지 않은 파일은 좌표 없이 넣는다."""
+    here = [p for p in set(tree_jars) if p in copied]
+    known = [*listed, *(JarCoordinate(path=p) for p in here)]
+    return find_files(root, here, known, lambda rel, _listed: copied[rel], module_dirs)
 
 
 @dataclass(frozen=True)
@@ -316,20 +332,28 @@ def _without_comments(text: str) -> str:
     return _COMMENT_RE.sub(lambda m: " " if m.group(0).startswith("<!--") else m.group(0), text)
 
 
-def never_reason(file: JarFile, *, system: set[str], pom_texts: Iterable[str], roots: set[str],
-                 restorable: bool, repositories: FileRepositories | None = None) -> str:
-    """지울 후보가 될 수 없는 이유 코드를 반환한다. 빈 문자열이면 후보다.
+def named_reason(file: JarFile, *, system: set[str], pom_texts: Iterable[str]) -> str:
+    """결과의 pom이 파일을 가리키면 그 이유 코드를 반환한다. 빈 문자열이면 어느 pom도 파일을 가리키지 않는다.
     pom의 주석에만 나오는 파일 이름은 빌드가 쓰지 않으므로 이유가 되지 않는다.
     Windows처럼 대소문자를 가리지 않는 디스크에서는 pom이 다른 표기로 적어도 같은 파일이라 대소문자를 무시하고 비교한다."""
-    name = posixpath.basename(file.path).casefold()
     if file.path.casefold() in {p.casefold() for p in system}:
+        return SYSTEM
+    name = posixpath.basename(file.path).casefold()
+    return NAMED_IN_POM if any(name in _without_comments(t).casefold() for t in pom_texts) else ""
+
+
+def never_reason(file: JarFile, *, system: set[str], pom_texts: Iterable[str], roots: set[str],
+                 restorable: bool, repositories: FileRepositories | None = None) -> str:
+    """지울 후보가 될 수 없는 이유 코드를 반환한다. 빈 문자열이면 후보다."""
+    named = named_reason(file, system=system, pom_texts=pom_texts)
+    if named == SYSTEM:
         return SYSTEM
     if repositories is not None and (repositories.holds(file.path) or repositories.holds(file.upload_path)):
         return PROJECT_REPOSITORY
     if not file.ga:
         return NO_COORDINATES
-    if any(name in _without_comments(t).casefold() for t in pom_texts):
-        return NAMED_IN_POM
+    if named:
+        return named
     if _served(file.path, roots) or _served(file.upload_path, roots):
         return WEB_CONTENT
     return "" if restorable else NOT_RESTORABLE
@@ -762,6 +786,8 @@ def failed(rows: Sequence[Planned], artifacts: Sequence[ArtifactJars], local: Lo
     by_name = {a.artifact: a for a in artifacts}
     bad: list[Planned] = []
     for r in rows:
+        if r.unused:                       # 대신할 라이브러리가 없다. 산출물이 그대로인지는 ``changed_elsewhere``가 본다
+            continue
         # 파일이 저장소의 jar와 바이트까지 같으면 라이브러리 자신이 사본으로 보인다. 산출물마다 하나는 라이브러리다
         same = r.file.sha256 == local.sha(r.lib.ga, r.lib.version, r.lib.classifier)
         left = [sum(1 for e in a.jars if _is_copy(e, r.file)) for a in artifacts if _belongs(a, r.file, copies)]
@@ -836,10 +862,12 @@ def changed_elsewhere(rows: Sequence[Planned], before: Iterable[ArtifactJars],
 def record(state: str, why: str = "", removed: Iterable[Planned] = (),
            kept: Iterable[dict[str, str]] = (), not_restored: Iterable[str] | None = None) -> dict[str, Any]:
     """``logs/removed-jars.json``과 ``RunReport.removed_jars``에 넣는 기록을 만든다. 같은 파일은 한 번만 넣는다.
+    전환이 복사했지만 쓰이지 않아 지운 파일의 행에만 이유 코드 ``why``가 있다.
     ``not_restored``는 되돌리지 못한 파일과 pom의 경로다. None이면 그 상태가 아니라서 키도 넣지 않는다."""
     rows = [{"path": r.file.path, "upload_path": r.file.upload_path, "ga": r.file.ga,
              "file_version": r.file.jar.version or "", "version": r.version, "module": r.file.module,
-             "artifacts": list(r.artifacts), "scope_edit": r.edits[0].pom if r.edits else ""} for r in removed]
+             "artifacts": list(r.artifacts), "scope_edit": r.edits[0].pom if r.edits else "",
+             **({"why": COPIED_NOT_USED} if r.unused else {})} for r in removed]
     seen: dict[str, dict[str, str]] = {}
     for k in kept:
         seen[k["path"]] = dict(k)

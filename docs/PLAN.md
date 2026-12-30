@@ -3567,3 +3567,16 @@ Contract: docs/INTERFACES.md "v2.1z-gd".
 | The company's project | not verified here |
 
 Contract: docs/INTERFACES.md "v2.1z-ge".
+
+## Status — 2026-12-30, a conversion does not deliver the jar files its result does not use (v2.1z-gf)
+
+| Part | State |
+|---|---|
+| The leftover jars reproduced with real Maven: unused, managed by the parent, no coordinates, outside `WEB-INF/lib` | done |
+| At the end of a conversion only the copied jars a pom names stay; a rebuild confirms the removal | done |
+| It also runs when the build's library list cannot be read or the analysis listed no jar | done |
+| Record row with its own reason, one hand-over line in English and Korean, a section in the Korean guide | done |
+| In-place runs and remediation | unchanged; one in-place fixture compared with the commit before, same tree and record |
+| The company's project | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-gf".

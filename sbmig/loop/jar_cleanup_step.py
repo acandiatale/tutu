@@ -5,7 +5,11 @@ Contract "v2.1z-ex", part S. `run(orch, report, stop_after)` is called once by `
 tidy and before the packaging check. No Exception leaves it; a KeyboardInterrupt / SystemExit is put back, recorded and raised
 again. Record: `logs/removed-jars.json` = `RunReport.removed_jars`. At most
 two confirming builds; when everything goes back one more build follows, so that the last build is always one of the tree
-the run delivers. The fix loop, the error list and the KB never see these builds."""
+the run delivers. The fix loop, the error list and the KB never see these builds.
+
+After a framework conversion (v2.1z-gf) the same removal and the same confirming build also take the jar files the
+conversion copied and no pom of the result names (`copied_files`), also in a run `not_for` leaves out and when the
+libraries of the build cannot be read."""
 from __future__ import annotations
 
 import hashlib
@@ -29,6 +33,7 @@ log = logging.getLogger(__name__)
 RECORD_FILE = "removed-jars.json"
 COMMIT = "jars: files the build takes from the repository removed"
 PARTIAL_COMMIT = "jars: files the rebuild did not confirm put back"
+COPIED_COMMIT = "jars: files the conversion copied and the result does not use removed"
 REVERT_COMMIT = "jars: removed files put back"
 LEFT_COMMIT = "jars: some removed files could not be put back"
 FLAG_REMOVED = "bundled-jars-removed"
@@ -71,18 +76,42 @@ def not_for(orch: Any, report: Any, stop_after: Any) -> bool:
     return bool(why)
 
 
+def copied_files(orch: Any, report: Any, stop_after: Any) -> dict[str, str]:
+    """사내 규정 전환이 결과로 복사한 jar 파일을 전환 기록(convert/carry.json)에서 읽어 결과 경로와 원본 경로로 반환한다.
+    전환한 실행이 아니거나, 설정을 껐거나, 끝까지 가지 않았거나, 최종 빌드가 통과하지 않았으면 빈 dict다.
+    기록을 읽지 못해도 빈 dict이고, 그때는 아무 파일도 전환이 복사한 것으로 보지 않는다."""
+    from .convert import CARRY_FILE, CONVERT_DIR
+    from .orchestrator import _aborted
+    if not getattr(getattr(report, "conversion", None), "converted", False) \
+            or not getattr(orch.cfg.layout, "remove_bundled_jars", True) \
+            or stop_after is not None or orch._dry_run or "dry-run" in report.flags \
+            or orch.abort_reason is not None or _aborted(report.flags) or not orch.final_builds_passed():
+        return {}
+    path = Path(orch.ws.run_dir) / CONVERT_DIR / CARRY_FILE
+    if not path.is_file():
+        return {}
+    try:
+        files = json.loads(path.read_text(encoding="utf-8"))["jars"]["files"]
+        return {str(dest): str(source) for source, dest in files.items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        log.warning("jar clean-up: the jar files the conversion copied could not be read: %s: %s", type(e).__name__, e)
+        return {}
+
+
 def run(orch: Any, report: Any, stop_after: Any) -> None:
     """jar 정리를 한 번 실행하고 결과를 보고서, 저널, ``logs/removed-jars.json``에 남긴다. 예외를 던지지 않는다.
     Ctrl+C처럼 실행을 끝내는 중단은 모두 되돌리고 기록한 뒤 그대로 다시 던진다.
     되돌리지 못한 파일이 있을 때만 실행을 성공으로 보지 않는다."""
     try:
-        if not_for(orch, report, stop_after):
+        ordinary = not not_for(orch, report, stop_after)
+        copied = copied_files(orch, report, stop_after)
+        if not ordinary and not copied:
             return
     except Exception as e:  # noqa: BLE001 - 정리 때문에 실행 결과가 바뀌지 않게 한다
         log.warning("jar clean-up not started: %s: %s", type(e).__name__, e)
         return
     t0 = orch.clock()
-    step = _Step(orch, report)
+    step = _Step(orch, report, copied, ordinary)
     try:
         rec = step.run()
     except Exception as e:  # noqa: BLE001 - 정리 때문에 실행 결과가 바뀌지 않게 한다
@@ -109,8 +138,9 @@ def _record(orch: Any, report: Any, rec: dict[str, Any], step: _Step) -> None:
 def _write(orch: Any, report: Any, rec: dict[str, Any], step: _Step) -> None:
     """기록을 보고서, 파일, 저널, 로그 한 줄에 남기고 플래그를 붙인다."""
     report.removed_jars = rec
-    if rec["removed"]:
+    if any("why" not in r for r in rec["removed"]):       # 플래그는 저장소의 라이브러리로 바꾼 파일이 있다는 뜻이다
         orch._flag(FLAG_REMOVED)
+    if rec["removed"]:
         orch._removed_jar_paths = {p for r in rec["removed"] for p in (r["path"], r["upload_path"]) if p}
         orch._removed_jar_paths |= {r.file.jar.path for r in step.rows}
         drop_lines(orch, report, rec["removed"])
@@ -153,8 +183,11 @@ def _remote_lookup(cfg: Any, root: Path) -> Any:
 class _Step:
     """jar 정리 한 번의 상태를 담는 클래스. 되돌릴 때 쓸 원본과 지금까지 한 빌드 수를 들고 있다."""
 
-    def __init__(self, orch: Any, report: Any):
+    def __init__(self, orch: Any, report: Any, copied: dict[str, str] | None = None, ordinary: bool = True):
         self.orch, self.report, self.ws = orch, report, orch.ws
+        self.copied = dict(copied or {})        # 전환이 복사한 파일의 결과 경로와 원본 경로. 전환한 실행에만 있다
+        self.ordinary = ordinary                # 저장소의 라이브러리로 바꿀 파일도 찾을지
+        self.unused: list[jc.JarFile] = []      # 전환이 복사했지만 결과의 pom이 가리키지 않는 파일
         self.root = Path(orch.ws.root)
         self.rows: list[jc.Planned] = []        # 지운 파일. 되돌린 파일은 뺀다
         self.planned: list[jc.Planned] = []     # 처음에 지우기로 한 파일 전부
@@ -188,7 +221,7 @@ class _Step:
 
     def not_tried(self) -> list[dict[str, str]]:
         """아무것도 바꾸기 전에 그만둔 실행의 남긴 파일 목록을 반환한다. 후보는 시도하지 않은 것으로 적는다."""
-        return [*(jc.kept_row(f, jc.NOT_TRIED) for f in self.candidates), *self.kept]
+        return [*(jc.kept_row(f, jc.NOT_TRIED) for f in [*self.unused, *self.candidates]), *self.kept]
 
     def ended(self, why: str) -> dict[str, Any]:
         """단계가 끝까지 가지 못했을 때의 기록을 반환한다. 디스크의 파일이 모두 원래대로인지 다시 보고 정한다."""
@@ -240,7 +273,7 @@ class _Step:
         """후보를 고르고, 지우고, 빌드로 확인한 뒤 기록을 반환한다."""
         with stage("verify"):
             files = self.candidates = self._candidates()
-            if not files:
+            if not files and not self.unused:
                 return jc.record("nothing", kept=self.kept)
             try:
                 self._plan(files)
@@ -285,7 +318,8 @@ class _Step:
             return next((p for p in (rel, listed) if p in same), "") or next(iter(sorted(named) or sorted(same)), "")
 
         dirs = {posixpath.dirname(p) for p in poms}
-        files = jc.find_files(self.root, tree, self.orch.profile.bundled_jars, upload_of, dirs)
+        listed = list(getattr(self.orch.profile, "bundled_jars", None) or [])
+        files = jc.find_files(self.root, tree, listed, upload_of, dirs) if self.ordinary else []
         self.copies = jc.tree_copies(self.root, tree, dirs)
         self.bundled = {f.sha256 for f in files}
         system = {d.resolved for d in system_dependencies(ws, parse_poms(ws)[0]) if d.inside and d.resolved}
@@ -295,16 +329,27 @@ class _Step:
         self.repositories = jc.file_repositories([*uploaded, *texts.items()])
         roots = jc.web_roots(self.root, poms, [*upload, *committed])
         out: list[jc.JarFile] = []
+
+        def restorable(f: jc.JarFile) -> bool:
+            entry, p = committed.get(f.path), self.root / f.path
+            return entry is not None and not p.is_symlink() and entry[1] == _blob_sha(p)
+
         for f in files:
-            entry = committed.get(f.path)
-            p = self.root / f.path
-            restorable = entry is not None and not p.is_symlink() and entry[1] == _blob_sha(p)
-            why = jc.never_reason(f, system=system, pom_texts=texts.values(), roots=roots, restorable=restorable,
+            why = jc.never_reason(f, system=system, pom_texts=texts.values(), roots=roots, restorable=restorable(f),
                                   repositories=self.repositories)
             if why:
                 self.kept.append(jc.kept_row(f, why))
             else:
                 out.append(f)
+        for f in jc.find_copied(self.root, tree, listed, self.copied, dirs) if self.copied else []:
+            source = upload.get(f.upload_path)
+            if source is not None and source[1] != _blob_sha(self.root / f.path):
+                continue                        # 복사한 뒤에 내용이 바뀌었으면 전환이 복사한 파일이 아니다
+            if why := jc.named_reason(f, system=system, pom_texts=texts.values()) \
+                    or ("" if restorable(f) else jc.NOT_RESTORABLE):
+                self.kept.append(jc.kept_row(f, why))
+            else:
+                self.unused.append(f)
         return out
 
     def _artifacts(self) -> list[Any]:
@@ -320,7 +365,8 @@ class _Step:
         return pom_chain(self.ws, pom)
 
     def _plan(self, files: list[jc.JarFile]) -> None:
-        """산출물과 Maven이 받는 라이브러리를 읽고 지울 파일을 정한다. 읽지 못하면 _Skip을 던진다."""
+        """산출물과 Maven이 받는 라이브러리를 읽고 지울 파일을 정한다. 읽지 못하면 _Skip을 던진다.
+        전환이 복사했지만 쓰이지 않는 파일은 라이브러리 목록이 필요 없어서, 그 목록만 읽지 못했으면 그런 파일은 지운다."""
         from sbmig.build.mvn import local_repo_path
         if why := self._stop():
             raise _Skip(why)
@@ -329,14 +375,27 @@ class _Step:
         except Exception as e:  # 산출물을 모르면 아무것도 지우지 않는다
             self.detail = f"{type(e).__name__}: {e}"[:300]
             raise _Skip(WHY_ARTIFACTS) from e
-        libs = self._libs()
+        libs: dict[str, jc.ModuleLibs] = {}
+        if files:
+            try:
+                libs = self._libs()
+            except _Skip as s:
+                if not self.unused:
+                    raise
+                log.warning("jar clean-up: %s (%s); only the files the conversion copied and no pom names are removed",
+                            s, self.detail)
+                self.kept += [jc.kept_row(f, jc.NOT_TRIED) for f in files]
+                files = []
         if why := self._stop():
             raise _Skip(why)
         self.local = jc.LocalJars(local_repo_path(self.orch.cfg))
         plan = jc.plan(files, self.kept, root=self.root, libs=libs, artifacts=artifacts, chain_of=self._chain,
                        local=self.local, bundled=self.bundled, copies=self.copies,
                        repositories=self.repositories, ask=self._ask)
-        self.planned, self.kept = plan.rows, plan.kept
+        gone = {r.file.path for r in plan.rows}
+        unused = [jc.Planned(f, jc.Lib("", "", ""), unused=True) for f in self.unused if f.path not in gone]
+        gone |= {r.file.path for r in unused}
+        self.planned, self.kept = [*plan.rows, *unused], [k for k in plan.kept if k["path"] not in gone]
         self.before = artifacts
 
     def _ask(self, lib: jc.Lib) -> str:
@@ -391,7 +450,7 @@ class _Step:
         self.poms = {p: (self.root / p).read_bytes() for p in self.ws.pom_files() if (self.root / p).is_file()}
         self.store = Path(tempfile.mkdtemp(prefix=".jars-", dir=str(self.ws.run_dir)))
         self.changed = True
-        self._remove(self.planned, COMMIT)
+        self._remove(self.planned, COPIED_COMMIT if all(r.unused for r in self.planned) else COMMIT)
         log.info("jar clean-up: %d file(s) removed → rebuilding", len(self.rows))
         results, bad = self._confirm()
         if bad:

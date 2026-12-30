@@ -15,7 +15,15 @@ from sbmig.report import render_markdown
 from sbmig.report.handover import _from_here
 from sbmig.report.i18n import tr_line
 from sbmig.report.markdown import bundled_jars_lines, flag_help
-from sbmig.report.removed_jars import MOVED_CLAUSE, NOT_RESTORED, handover_line, record, removed_jars_ko
+from sbmig.report.removed_jars import (
+    MOVED_CLAUSE,
+    NOT_RESTORED,
+    UNUSED_WHY,
+    handover_line,
+    record,
+    removed_jars_ko,
+    unused_line,
+)
 from sbmig.report.result_line import attention_codes
 from sbmig.restructure import jar_cleanup as jc
 from sbmig.restructure import normalize as nz
@@ -70,6 +78,15 @@ LINES = [handover_line(with_record(x)) for x in (
 LOST = [f"{LIB}commons-cli-1.2.jar", "pom.xml"]
 LINES += [handover_line(with_record({**rec(NOT_RESTORED, step.WHY_LEFT), "not_restored": x})) for x in (
     LOST, [f"{LIB}lib{i}.jar" for i in range(13)])]
+
+
+def idle(n: int = 1, **kw) -> list[dict]:
+    """Rows of files a conversion copied and the result does not use."""
+    return [row(f"com.example:idle{i}", new="", why=jc.COPIED_NOT_USED, path=f"desk-boot/lib/idle{i}-1.2.jar", **kw)
+            for i in range(n)]
+
+
+LINES += [unused_line(with_record(rec(removed=idle(n)))) for n in (1, 7)]
 WHYS = {k: v for k, v in vars(step).items() if k.startswith("WHY_")}
 LINES += [handover_line(with_record(rec(s, w))) for s in ("unconfirmed", "skipped") for n, w in WHYS.items()
           if n != "WHY_LEFT"]
@@ -265,6 +282,29 @@ def test_a_long_library_list_does_not_push_the_end_of_the_english_line_out():
 def test_values_from_the_project_cannot_break_the_table():
     ko, en = both(rec(removed=[row(new="1|4`x")]))
     assert "1\\|4x" in ko and "1\\|4x" in en
+
+
+# ------------------------------------------------------------------------------------------------ v2.1z-gf
+def test_files_a_conversion_copied_and_the_result_does_not_use():
+    assert UNUSED_WHY == jc.COPIED_NOT_USED
+    value = rec(removed=[row(), *idle(7, upload_path=f"{LIB}commons-csv-1.8.jar")])
+    ko, en = both(value)
+    hand = sec(en, "## Handover")
+    assert "clean-up: 1 jar file(s) removed, the build takes" in hand
+    assert ("clean-up: 7 jar file(s) the conversion had copied into `desk-boot/lib` removed, no pom of the result uses "
+            "them; the upload still has them") in hand and "`idle4-1.2.jar` and 2 more" in hand
+    assert "| removed, no pom of the result uses it |" in en and "The status says why." in en
+    conv = sec(ko, "## 전환 내용")
+    assert "jar 파일 1개를 지웠습니다. 같은 라이브러리를" in conv and "jar 파일 7개를 지웠습니다. 결과 프로젝트의" in conv
+    assert "| 파일 지움 (결과의 pom이 쓰지 않음) |" in ko and "copied-not-used" not in ko
+    assert not _wording_problems("\n".join(removed_jars_ko(with_record(value))))
+
+
+def test_only_unused_files_give_only_their_own_line():
+    ko, en = both(rec(removed=idle(2)))
+    assert en.count("bundled jar clean-up: ") == 1 and "no jar file was removed" not in en
+    assert "### 저장소의 라이브러리로 바꾼" not in ko and "### 결과에서 쓰지 않아 지운 jar 파일" in ko
+    assert unused_line(with_record(rec())) is None and unused_line(with_record(rec("unconfirmed", removed=idle()))) is None
 
 
 # ------------------------------------------------------------------------------------------------ translation, flags
