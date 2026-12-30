@@ -11,7 +11,7 @@
 | `sbmig/` | 에이전트 본체(Python 패키지). 아래 §2 |
 | `config/` | 설정. `config/default.yml`(모든 키의 기본값), `config/artifacts.example.yml`(회사 좌표 자리표시자 — 회사는 복사해 `config/artifacts.yml` 을 만든다), `config/artifacts.local-e2e.yml`(로컬 e2e 용 공개 대역 좌표), `config/llm-anthropic.yml`, `config/llm-plugin.example.yml`, `config/settings.nexus.example.xml` |
 | `knowledge/` | 코드와 함께 배포되는 지식 데이터(YAML / md): 레시피 카탈로그 `knowledge/recipes/catalog.yml`, 라이브러리 표·권고 `knowledge/libraries/`, 마이그레이션 노트 `knowledge/notes/`, 규칙 표 `knowledge/config/`, 마스킹 규칙 `knowledge/kb/redact.yml` |
-| `docs/` | 설계·계약 문서(영어 위주). `docs/INTERFACES.md`(계약), `docs/PLAN.md`(라운드별 상태), `docs/v2/PLAN-v2.md`, `docs/migration-agent/README.md`(한국어 설계), `docs/PROGRESS.md`(진행 내역 체크리스트) |
+| `docs/` | 설계·계약 문서(영어 위주). `docs/INTERFACES.md`(계약), `docs/PLAN.md`(라운드별 상태), `docs/v2/PLAN-v2.md`, `docs/migration-agent/README.md`(한국어 설계), `docs/PROGRESS.md`(진행 내역 체크리스트), `docs/agent-doc-company/`(이 묶음의 사내 보관용 사본) |
 | `tests/` | pytest. `tests/<패키지>/` 가 `sbmig/<패키지>/` 를 따라간다. 아래 §6 |
 | `fixtures/` | 테스트용 실제 Maven 프로젝트(`fixtures/projects/`), 가짜 사내 라이브러리(`fixtures/libs/`), pom 없는 웹앱(`fixtures/webapps/`), 플릿 매니페스트 예(`fixtures/fleet/manifest.example.yml`) |
 | `scripts/` | e2e(`scripts/e2e.sh`, `scripts/e2e.py`), KB 데모(`scripts/demo-kb/run.sh`), 플릿 데모(`scripts/fleet-demo.sh`), 흐름 안내 덱 · KB 지도 빌드(`scripts/handbook/`) |

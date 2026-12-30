@@ -605,6 +605,7 @@ JAVA21_HOME=<JDK 21 폴더> scripts/e2e.sh --skip-libs --only pure-java
 |---|---|
 | `docs/handover/` | 처음 이어받을 때. 이 문서와 웹 페이지, 발표 자료입니다 |
 | `agent-doc/` | 오류 원인을 찾거나 기능을 고칠 때 가장 먼저. 주제마다 파일 하나입니다. 사내 LLM에 붙여 넣어 물어볼 때도 씁니다 |
+| `docs/agent-doc-company/` | `agent-doc/`의 사내 보관용 사본입니다. 외부 LLM 제품의 이름과 그 설정 설명만 뺐고 나머지는 같습니다. `agent-doc/`을 고쳐도 사본은 바뀌지 않으므로 함께 고칩니다 |
 | `docs/workflow/` | 고칠 함수를 찾을 때. 함수가 불리는 순서가 있습니다 |
 | `docs/migration-agent/` | 이관 설계 전체를 볼 때, 담당자에게 발표할 때 |
 | `docs/INTERFACES.md` | 계약을 찾을 때. 매우 길어서 파일 맨 위의 주제 표에서 절 이름을 찾아 검색합니다. 두 절이 다르면 뒤에 나오는 절이 맞습니다 |

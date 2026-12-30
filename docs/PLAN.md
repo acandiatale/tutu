@@ -3659,3 +3659,14 @@ Contract: docs/INTERFACES.md "v2.1z-gl".
 | `agent-doc/` and the wording of the deck | not part of this pass |
 
 No behaviour and no contract changed.
+
+## Status — 2026-12-30, a copy of `agent-doc/` to keep at the company (v2.1z-gn)
+
+| Part | State |
+|---|---|
+| `docs/agent-doc-company/`: the 38 files of `agent-doc/` as they are today, without the names of outside LLM products and without the rows that describe the settings for them; the working-notes file at the repository root is not named, its pointers lead to the same facts inside the pack (the invariants in `00`, the standing rules in `08`) | done |
+| The links that leave the folder are rewritten for the new place; `tests/docs/test_agent_doc_company.py` checks the words, the links, the size of each file and that the index lists every file | done |
+| The copy is not generated: an edit of `agent-doc/` does not reach it | as designed |
+| It sits under `docs/`, which both `.dockerignore` files already leave out, so no image changes | done |
+
+No behaviour and no contract changed.
