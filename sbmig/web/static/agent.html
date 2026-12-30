@@ -13,6 +13,7 @@
     --ink: #1A2233; --muted: #626D84; --faint: #8A94A8; --line: #E3E7EF; --line-soft: #EDF0F5; --edge: #C3CBDA;
     --go: #1D4ED8; --go-hover: #1A43B8; --blue: #2F5FE0; --blue-deep: #1D3F9E; --blue-mid: #6E90EC; --blue-tint: #E8EEFC; --blue-soft: #F3F6FE;
     --ok: #1C7A45; --ok-tint: #E6F4EB; --warn: #8F5600; --warn-tint: #FBF1DF; --bad: #A82A22; --bad-tint: #FBEAE8;
+    --mark-ok: #1E9E57; --mark-part: #D96C00; --mark-fail: #D3312A;
     --radius: 14px; --radius-s: 8px;
     --sans: system-ui, -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
     --mono: ui-monospace, Consolas, "Cascadia Mono", "D2Coding", Menlo, monospace;
@@ -52,7 +53,7 @@
   .run .st { justify-content: space-between; } .run .st span:last-child { flex: none; }
   .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--edge); }
-  .dot.on { background: var(--blue); }
+  .run .dot.on { background: var(--blue); } .run .dot.ok { background: var(--mark-ok); } .run .dot.part { background: var(--mark-part); } .run .dot.fail { background: var(--mark-fail); }
   .link { padding: 2px 0; border: 0; background: none; color: var(--muted); font-size: 12px; cursor: pointer; }
   .link:hover { color: var(--ink); text-decoration: underline; }
   .list .link { padding: 8px 10px; }
@@ -658,6 +659,18 @@
     const r = st.remediation;
     if (!r || typeof r !== 'object') return '';
     return REM_SHORT[r.status] ? `취약점 ${REM_SHORT[r.status]}` : '';
+  }
+  // 목록 줄의 동그란 표시. on은 진행 중, ok는 성공, part는 도중에 끝난 실행, fail은 결과 없이 끝난 실행이다. 그 밖에는 빈 문자열이다
+  function markOf(run) {
+    if (run.state === 'running') return 'on';
+    if (run.state !== 'finished') return '';
+    if (run.remediation_job && run.remediation_job.active === true) return 'on';
+    const cls = headline(run).cls;
+    if (cls === 'bad' || (run.exit_code === 3 && abortText(run) && engineRefusal(run))) return 'fail';
+    if (cls === 'warn') return 'part';
+    if (cls !== 'ok') return '';
+    const status = run.flow !== FLOW_REM && run.remediation ? run.remediation.status : '';
+    return ['INCOMPLETE', 'STOPPED', 'INTERRUPTED', 'FAILED'].includes(status) ? 'part' : 'ok';
   }
   function abortText(st) {
     // 서버가 보고서와 같은 번역표로 옮긴 한국어(abort_reason_ko)를 먼저 쓰고, 없으면 엔진의 문장을 그대로 쓴다
@@ -3032,7 +3045,7 @@
     const now = Date.now(), rows = runs.map((run) => (sentMode[run.run_id] && !run.framework_mode ? { ...run, framework_mode: sentMode[run.run_id] } : run)).map((run) => ({
       id: String(run.run_id), hint: { project: run.project || '', upload: run.upload || '', flow: run.flow, framework_mode: run.framework_mode },
       name: String(run.project || run.upload || run.run_id), day: dayOf(run.started || 0, now) === '오늘' ? '오늘' : '이전 프로젝트', when: fmtWhen(run.started || 0),
-      on: run.state === 'running', way: wayLabel(wayOf(run, fwServerMode()), (run.framework && run.framework.name) || fwCfgName()), state: [headline(run).short, remShort(run)].filter(Boolean).join(', ') }));
+      mark: markOf(run), way: wayLabel(wayOf(run, fwServerMode()), (run.framework && run.framework.name) || fwCfgName()), state: [headline(run).short, remShort(run)].filter(Boolean).join(', ') }));
     const key = JSON.stringify([rows, hidden, refused, runsAll]);
     if (key === runsKey) { paintCurrent(); return; }
     runsKey = key;
@@ -3044,7 +3057,7 @@
       if (w.day !== day) { day = w.day; ul.appendChild(el('li', 'day', day)); }
       const li = el('li'), b = button('run', null, () => openRun(w.id, w.hint)), a = el('span', 'nm'), c = el('span', 'st');
       b.dataset.run = w.id; b.title = [w.name, w.hint.upload, `${w.way} · ${w.state}`, w.when].filter(Boolean).join('\n');
-      a.append(el('span', 'dot' + (w.on ? ' on' : '')), el('span', 'cut', w.name)); c.append(el('span', 'cut', w.way), el('span', null, w.state));
+      a.append(el('span', 'dot' + (w.mark ? ' ' + w.mark : '')), el('span', 'cut', w.name)); c.append(el('span', 'cut', w.way), el('span', null, w.state));
       b.appendChild(a); if (w.hint.upload) { const u = el('span', 'up'); u.appendChild(el('span', 'cut', w.hint.upload)); b.appendChild(u); }
       b.appendChild(c); li.appendChild(b); ul.appendChild(li);
       if (w.id === focus) b.focus();

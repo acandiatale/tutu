@@ -228,3 +228,6 @@ how many it left out.
   (11) **The hint of a run that waits to start does not say where it executes**: a sentence about a pod or a cluster
   (`hint_ko`) is replaced by a general one; `/classic` still shows it. A stop or abort reason is never replaced: "컨테이너"
   or "job" in it may be the project's own word, and the requester would read a false cause.
+  (12) **The round mark of a sidebar row** comes from `markOf` only: blue = going on, green = succeeded, orange = ended
+  midway (also a whole run whose remediation did not finish), red = left nothing (a refusal, an error). It is decoration: the
+  row's text says the state, and the wording functions keep their own tone (a refusal is `warn` there).

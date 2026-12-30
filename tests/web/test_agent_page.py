@@ -554,6 +554,53 @@ def test_the_waiting_hint_is_general_and_a_stop_reason_is_shown_as_it_is(tmp_pat
     assert out[-1] == [w for w in whys for _ in range(2)]
 
 
+# ------------------------------------------------------------------------------------------------ the mark of a sidebar row
+@needs_node
+def test_the_mark_of_a_row_shows_how_the_run_ended(tmp_path):
+    end = {"state": "finished", "flow": "full", "exit_code": 2, "success": False}
+    ok = {**end, "exit_code": 0, "success": True}
+    solo = {**end, "flow": "remediation"}
+
+    def rem(status: str) -> dict:
+        return {"remediation": {"status": status}}
+
+    cases = [
+        ({"state": "running", "flow": "full"}, "on"),
+        ({**ok, **rem("STOPPED"), "remediation_job": {"active": True}}, "on"),
+        ({**ok, **rem("STOPPED"), "remediation_job": {"active": False}}, "part"),
+        ({**end, "exit_code": 3, "abort_reason": "no root pom", "abort_reason_ko": "최상위 pom이 없습니다."}, "fail"),
+        ({**end, "exit_code": 3, "abort_reason": "internal error: KeyError"}, "fail"),
+        ({**end, "exit_code": 3}, "fail"),                                    # cut off
+        ({**end, "exit_code": 137, "success": None}, "fail"),
+        ({**end, "open": 3}, "part"),
+        ({**end, "exit_code": 3, "user_stop": True, "abort_reason": "stopped"}, "part"),
+        ({**end, "exit_code": 3, "stop_requested": True}, "part"),
+        ({**end, "build_passed": True, "build_veto": {"flag": "hollow-reactor", "reason_ko": "소스가 없습니다."}}, "part"),
+        ({**end, "conversion_complete": True}, "ok"),
+        (ok, "ok"),
+        *[({**ok, **rem(s)}, "part") for s in ("INCOMPLETE", "STOPPED", "INTERRUPTED", "FAILED")],
+        *[({**ok, **rem(s)}, "ok") for s in ("SUCCEEDED", "AWAITING_CONFIRMATION", "QUEUED", "RUNNING", "skipped")],
+        ({**end, **rem("FAILED")}, "part"),
+        ({**solo, "exit_code": 0, "success": True, **rem("SUCCEEDED")}, "ok"),
+        *[({**solo, **rem(s)}, "part") for s in ("INCOMPLETE", "STOPPED", "AWAITING_CONFIRMATION")],
+        *[({**solo, **rem(s)}, "fail") for s in ("FAILED", "INTERRUPTED")],
+        ({"state": "queued", "flow": "full"}, ""), ({"state": "unknown", "exit_code": None}, ""), ({"state": "finished", "exit_code": None}, ""),
+    ]
+    assert _run(tmp_path, "return data.map(markOf);", [c for c, _ in cases]) == [want for _, want in cases]
+
+
+def test_the_marks_have_their_own_colours_and_stay_in_the_list():
+    light = _tokens(STYLE.split(":root {", 1)[1].split("\n  }", 1)[0])
+    assert [light["--mark-" + k] for k in ("ok", "part", "fail")] == ["#1E9E57", "#D96C00", "#D3312A"]
+    for name, color in (("on", "--blue"), ("ok", "--mark-ok"), ("part", "--mark-part"), ("fail", "--mark-fail")):
+        assert re.search(r"\.run \.dot\." + name + r" \{ background: var\(" + color + r"\); \}", STYLE), name
+    # the code-change view has marks of the same class: no rule of these looks without the row before it
+    assert not re.search(r"(?<!\.run )\.dot\.(?:on|ok|part|fail)\b", STYLE)
+    # the mark stands still: its colour alone tells the state
+    assert "mark-pulse" not in STYLE and not re.search(r"(?m)^[^\n{]*\.run \.dot[^\n]*animation", STYLE)
+    assert "mark: markOf(run)" in SCRIPT and "w.on" not in SCRIPT
+
+
 # ------------------------------------------------------------------------------------------------ the brand
 def test_the_brand_is_two_constants_of_the_page():
     lines = re.findall(r"^  const (BRAND|BRAND_SUB) = '([^'\n]+)';$", SCRIPT, re.MULTILINE)

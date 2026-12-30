@@ -3616,3 +3616,12 @@ Contract: docs/INTERFACES.md "v2.1z-gh".
 | The two brand settings and the `brand` item of `GET /api/configs` removed | done |
 
 Contract: docs/INTERFACES.md "v2.1z-gi".
+
+## Status — 2026-12-30, a sidebar row's mark shows how the run ended (v2.1z-gj)
+
+| Part | State |
+|---|---|
+| The round mark of a row: blue while running, green after success, orange after a partial end, red when nothing came out | done |
+| A real sign-on, a cluster, browsers other than Chromium | not verified here |
+
+Contract: docs/INTERFACES.md "v2.1z-gj".

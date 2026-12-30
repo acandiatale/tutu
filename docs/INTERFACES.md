@@ -18213,3 +18213,28 @@ small text under it, the tab title and the sidebar foot's letter without sign-on
 deploy documents. A deployment that had set the two variables needs no change: nothing reads them.
 
 **Unchanged.** Everything else of v2.1z-gh. The framework's name on the three cards still comes from the configuration.
+
+## v2.1z-gj — a sidebar row's mark shows how the run ended
+
+**What the user asked.** The round mark beside a project's name in the list: green for success, orange for a run that failed
+midway, red for a run that failed altogether, blue while it runs.
+
+**Change.** `sbmig/web/static/agent.html` only; no route and no answer of the server changed. One function, `markOf(run)`,
+gives the mark one of five looks from what `GET /api/runs` already returns for the row:
+
+| Look | When |
+|---|---|
+| blue | the run is running, or it has finished and its remediation is still going on in another build |
+| red | a finished run that left nothing: the engine refused the project, or the headline's tone is the error tone (an internal error, a run cut off, a failed remediation-only run) |
+| orange | any other finished run whose headline has the caution tone (the build did not pass to the end, a person stopped it, the build passed but the result was vetoed, a remediation-only run that ended partly, stopped or waits for confirmation); and a whole run that succeeded but whose remediation ended partly, stopped, was interrupted or failed |
+| green | any other finished run whose headline has the success tone; a remediation that waits for confirmation does not change it |
+| grey | a run waiting to start, an unknown state, a finished run whose headline has no tone |
+
+A refusal is red in the list although its headline keeps the caution tone: the list separates "something came out" from
+"nothing came out", the headline separates the project's unsuitability from the system's fault. Green, orange and red are three
+new colour variables for marks (the page's text colours are too dark on a mark this small); the mark does not move.
+
+**Unchanged.** The row's text and its tooltip, the headline, the step view, the result card.
+
+**Limits.** The mark is colour only (the state is written in the row beside it). Not looked at with a real sign-on, in a
+cluster, or in a browser other than Chromium.
