@@ -269,3 +269,13 @@ Select-String -Path "<실행 폴더>\journal.jsonl" -SimpleMatch -Pattern "layou
 Select-String -Path "<실행 폴더>\logs\*.log" -SimpleMatch -Pattern "at specified path" | Select-Object -First 3 | ForEach-Object { $_.Filename + " | " + $_.Line }
 (Select-String -Path "<실행 폴더>\logs\*.log" -SimpleMatch -Pattern "at specified path").Count
 ```
+
+## 28. 모듈 밖 폴더를 옮긴 뒤의 빌드가 어느 플러그인에서 왜 멈췄는지
+
+사유에 「옮긴 구조로 원래 산출물을 다시 만들지 못했습니다(빌드가 `…`에서 멈췄습니다)」가 나왔을 때 실행한다. 27번은 실행하지 않아도 된다.
+
+`<실행 폴더>`를 그 실행의 폴더(`out\web\<run id>`)로 바꾼다(꺾쇠까지 지운다). 폴더 정리 단계가 남긴 로그 줄이 순서대로 나온다. `the proof build failed:` 뒤가 Maven이 멈춘 플러그인과 이유다. `<systemPath>` 줄이 있으면 jar 경로는 새 자리로 바뀐 것이다.
+
+```powershell
+Select-String -Path "<실행 폴더>\sbmig.log" -SimpleMatch -Pattern "normalize:" | Select-Object -First 12 | ForEach-Object { $_.Line }
+```
